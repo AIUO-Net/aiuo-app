@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { BackHandler, Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
-import { KeyboardAvoidingView } from "react-native-keyboard-controller";
-import Animated, { Easing, runOnJS, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from "react-native-reanimated";
+import { KeyboardAvoidingView, useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
+import Animated, { Easing, interpolate, runOnJS, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { t } from "@/i18n";
@@ -20,6 +20,8 @@ export function Sheet({ open, title, onClose, children, tall }: { open: boolean;
   const still = useReducedMotion();
   const [shown, setShown] = useState(open);
   const progress = useSharedValue(0);
+  const keyboard = useReanimatedKeyboardAnimation();
+  const rest = Math.max(insets.bottom, space.l);
   if (open && !shown) setShown(true);
 
   useEffect(() => {
@@ -33,7 +35,9 @@ export function Sheet({ open, title, onClose, children, tall }: { open: boolean;
   }, [open, onClose]);
 
   const scrim = useAnimatedStyle(() => ({ opacity: progress.value }));
-  const panel = useAnimatedStyle(() => ({ transform: [{ translateY: (1 - progress.value) * 420 }], opacity: Math.min(1, progress.value * 2) }));
+  const panel = useAnimatedStyle(() => ({
+    transform: [{ translateY: (1 - progress.value) * 420 }], opacity: Math.min(1, progress.value * 2), paddingBottom: interpolate(keyboard.progress.value, [0, 1], [rest, 0]),
+  }));
   if (!shown) return null;
   return (
     <View style={StyleSheet.absoluteFill} accessibilityViewIsModal importantForAccessibility="yes">
@@ -43,7 +47,7 @@ export function Sheet({ open, title, onClose, children, tall }: { open: boolean;
       <KeyboardAvoidingView behavior="padding" pointerEvents="box-none" style={{ flex: 1, justifyContent: "flex-end" }}>
         <Animated.View style={[{
           width: "100%", maxWidth: 560, alignSelf: "center", maxHeight: (height - insets.top) * 0.86, ...(tall ? { height: (height - insets.top) * 0.72, flexShrink: 1 } : {}),
-          backgroundColor: c.plate, borderTopLeftRadius: radius.sheet, borderTopRightRadius: radius.sheet, paddingBottom: Math.max(insets.bottom, space.l), overflow: "hidden",
+          backgroundColor: c.plate, borderTopLeftRadius: radius.sheet, borderTopRightRadius: radius.sheet, overflow: "hidden",
         }, panel]}>
           <View style={{ flexDirection: "row", alignItems: "center", paddingLeft: space.l, paddingRight: space.xs, paddingTop: space.s }}>
             <Text accessibilityRole="header" numberOfLines={1} style={[type.lead, { color: c.ink, flex: 1 }]}>{title}</Text>

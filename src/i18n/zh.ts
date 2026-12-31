@@ -18,7 +18,7 @@ export const zh = {
   offlineNotice: "{name} 连不上，正在重试", connectingNotice: "正在连接 {name}", refusedNotice: "{name} 不再接受这台手机", identityNotice: "这个地址上的设备无法证明自己是 {name}，已停止连接", outdatedNotice: "请更新 App 和 {name} 上的 PI-Desktop", pairAgain: "重新配对",
   readOnly: "这个会话由其他程序写入，只能查看", archivedNotice: "已归档", archivedProject: "所属项目已归档，请在电脑上恢复", restore: "恢复", gone: "这个会话已被删除",
   needApprover: "这台手机没有审批权限，请在电脑上处理", rename: "重命名", pin: "置顶", unpin: "取消置顶", archive: "归档", deleteChat: "删除会话", deleteChatConfirm: "删除后无法恢复。",
-  chooseModel: "选择模型", searchModels: "搜索模型", thinking: "推理强度", modelBusy: "当前步骤结束后可更换",
+  chooseModel: "选择模型", defaultModel: "默认模型", searchModels: "搜索模型", thinking: "推理强度", modelBusy: "当前步骤结束后可更换",
   thinking_omit: "不发送", thinking_off: "关闭", thinking_minimal: "极低", thinking_low: "低", thinking_medium: "中", thinking_high: "高", thinking_xhigh: "很高", thinking_max: "最高",
   stopped: "已停止", cutOff: "已达到模型的长度上限",
   // Decisions

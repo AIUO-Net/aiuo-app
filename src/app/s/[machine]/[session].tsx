@@ -112,7 +112,7 @@ function Talk({ link, machine, sessionId }: { link: MachineLink; machine: Machin
       {view?.waiting && !decision && !closed ? <Notice icon="warning" text={t("needApprover")} /> : null}
       {closed ? <Dock><Notice {...closed} /></Dock> : decision ?? (
         <Composer id={sessionId} placeholder={view?.activeTurnId ? t("followUp") : t("message")} disabled={!online || !view} onSend={(text) => void talk.send(text)} onStop={view?.activeTurnId && online ? () => void talk.stop().catch(report) : undefined}>
-          {view?.canSelectModel ? <Choice name={t("model")} label={view.modelLabel ?? t("chooseModel")} disabled={busy || !online} onPress={() => setSheet("model")} /> : null}
+          {view?.canSelectModel ? <Choice name={t("model")} label={view.modelLabel ?? t("defaultModel")} disabled={busy || !online} onPress={() => setSheet("model")} /> : null}
           {view?.thinking && view.thinking.levels.length > 1 ? <Choice icon="thinking" name={t("thinking")} label={levelName(view.thinking.level)} disabled={busy || !online} onPress={() => setSheet("thinking")} /> : null}
         </Composer>
       )}
@@ -122,7 +122,7 @@ function Talk({ link, machine, sessionId }: { link: MachineLink; machine: Machin
   return (
     <View style={{ flex: 1 }}>
       <Screen header={(
-        <Header title={session?.title || t("untitled")} note={[machine.name, session ? session.projectLabel ?? t("temporary") : ""].filter(Boolean).join(" · ")}
+        <Header line title={session?.title || (session ? t("untitled") : "")} note={[machine.name, session ? session.projectLabel ?? t("temporary") : ""].filter(Boolean).join(" · ")}
           right={session ? <IconButton name="more" label={t("more")} disabled={!online} onPress={() => setSheet("more")} /> : null} />
       )}>{body}</Screen>
       <Models talk={talk} open={sheet === "model"} onClose={close} />

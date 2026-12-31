@@ -46,7 +46,7 @@ function Talk({ talk }: { talk: LocalConversation }) {
   };
   return (
     <View style={{ flex: 1 }}>
-      <Screen header={<Header title={chat.title || t("untitled")} note={t("phone")} right={<IconButton name="more" label={t("more")} onPress={() => setSheet("more")} />} />}>
+      <Screen header={<Header line title={chat.title || t("untitled")} note={t("phone")} right={<IconButton name="more" label={t("more")} onPress={() => setSheet("more")} />} />}>
         <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
           <Transcript entries={entries} onRetry={() => void talk.retry()} />
           <Composer id={chat.id} placeholder={t("message")} disabled={busy} onSend={(text) => void talk.send(text)} onStop={busy ? () => talk.stop() : undefined}>

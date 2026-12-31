@@ -90,7 +90,13 @@ const Block = memo(function Block({ block }: { block: MdBlock }) {
           <View key={index} style={{ flexDirection: "row" }}>
             {item.checked === null
               ? <Text style={[type.body, { color: c.ink3, minWidth: block.ordered ? 26 : 18, fontVariant: ["tabular-nums"] }]}>{block.ordered ? `${block.start + index}.` : "–"}</Text>
-              : <View style={{ width: 28, height: 25, justifyContent: "center" }}><Icon name={item.checked ? "check" : "close"} size={16} color={item.checked ? c.ink : c.ink3} /></View>}
+              : (
+                <View accessible accessibilityRole="checkbox" accessibilityState={{ checked: item.checked }} style={{ width: 28, height: 25, justifyContent: "center" }}>
+                  <View style={{ width: 16, height: 16, borderRadius: 4, borderWidth: item.checked ? 0 : 1.5, borderColor: c.ink3, backgroundColor: item.checked ? c.ink : undefined, alignItems: "center", justifyContent: "center" }}>
+                    {item.checked ? <Icon name="check" size={12} color={c.onInk} weight={3} /> : null}
+                  </View>
+                </View>
+              )}
             <View style={{ flex: 1 }}><Blocks blocks={item.blocks} /></View>
           </View>
         ))}

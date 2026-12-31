@@ -17,7 +17,7 @@ export const en: Copy = {
   offlineNotice: "Cannot reach {name}. Retrying", connectingNotice: "Connecting to {name}", refusedNotice: "{name} no longer accepts this phone", identityNotice: "The device at this address cannot prove to be {name}. Not connected", outdatedNotice: "Update the app and PI-Desktop on {name}", pairAgain: "Pair again",
   readOnly: "Another program writes this conversation. You can only read it", archivedNotice: "Archived", archivedProject: "Its project is archived. Restore it on the computer", restore: "Restore", gone: "This conversation was deleted",
   needApprover: "This phone may not approve. Decide on the computer", rename: "Rename", pin: "Pin", unpin: "Unpin", archive: "Archive", deleteChat: "Delete conversation", deleteChatConfirm: "This cannot be undone.",
-  chooseModel: "Choose a model", searchModels: "Search models", thinking: "Reasoning", modelBusy: "Available after the current step",
+  chooseModel: "Choose a model", defaultModel: "Default model", searchModels: "Search models", thinking: "Reasoning", modelBusy: "Available after the current step",
   thinking_omit: "Do not send", thinking_off: "Off", thinking_minimal: "Minimal", thinking_low: "Low", thinking_medium: "Medium", thinking_high: "High", thinking_xhigh: "Extra high", thinking_max: "Max",
   stopped: "Stopped", cutOff: "Reached the model's length limit",
   wantsTo: "Wants to run {name}", byAgent: "Asked by {name}", riskHigh: "High risk", moreWaiting: "{count} more", deny: "Deny", allowOnce: "Allow once",
