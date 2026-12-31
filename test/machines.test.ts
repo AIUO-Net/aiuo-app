@@ -1,0 +1,147 @@
+import { describe, expect, it } from "vitest";
+
+import { appendPage, applyFirstPage, mergeRecent } from "@/machines/catalog";
+import { LiveText } from "@/machines/live-text";
+import { isExpired, pairFailure, readEndpoint, readPairing, showEndpoint } from "@/machines/pairing";
+import { unrecorded, type Pending } from "@/machines/remote-conversation";
+import { layoutTranscript } from "@/machines/transcript";
+import { RacpError, formatPairingUri, type LanMessage, type LanSession } from "@/racp";
+
+const session = (id: string, day: number, status: LanSession["status"] = "idle"): LanSession => ({
+  id, projectId: null, title: id, pinned: false, archived: false, revision: "r", readOnly: false, status,
+  updatedAt: `2026-12-${String(day).padStart(2, "0")}T00:00:00.000Z`,
+});
+const ids = (sessions: readonly LanSession[]) => sessions.map(({ id }) => id);
+
+describe("a machine's list", () => {
+  it("keeps older pages below a fresh first page and drops what was removed", () => {
+    const loaded = [session("a", 20), session("gone", 19), session("b", 18), session("old", 10)];
+    const page = { items: [session("new", 21), session("a", 20), session("b", 18)], nextCursor: "3" };
+    const next = applyFirstPage(loaded, "9", page);
+    expect(ids(next.sessions)).toEqual(["new", "a", "b", "old"]);
+    expect(next.nextCursor).toBe("9");
+  });
+  it("starts over when nothing older is left", () => {
+    expect(applyFirstPage([session("a", 1)], "50", { items: [session("b", 2)], nextCursor: null })).toEqual({ sessions: [session("b", 2)], nextCursor: null });
+    expect(ids(appendPage([session("a", 3)], { items: [session("a", 3), session("b", 2)], nextCursor: null }))).toEqual(["a", "b"]);
+  });
+});
+
+describe("one list over several machines", () => {
+  it("stops where an unfinished machine stops, so rows never appear above the reader", () => {
+    const { rows, behind } = mergeRecent([
+      { machineId: "mini", sessions: [session("m1", 20), session("m2", 15)], hasMore: true },
+      { machineId: "i7", sessions: [session("i1", 18), session("i2", 5)], hasMore: false },
+    ]);
+    expect(rows.map(({ session: { id } }) => id)).toEqual(["m1", "i1", "m2"]);
+    expect(behind).toEqual(["mini"]);
+  });
+  it("puts running work first and never hides it", () => {
+    const { rows, behind } = mergeRecent([
+      { machineId: "a", sessions: [session("old-run", 1, "running"), session("a1", 20)], hasMore: true },
+      { machineId: "b", sessions: [session("b1", 25)], hasMore: false },
+    ]);
+    expect(rows.map(({ session: { id } }) => id)).toEqual(["old-run", "b1", "a1"]);
+    expect(behind).toEqual(["a"]);
+  });
+  it("handles machines without conversations", () => {
+    expect(mergeRecent([{ machineId: "a", sessions: [], hasMore: false }])).toEqual({ rows: [], behind: [] });
+  });
+});
+
+describe("the answer being written", () => {
+  it("does not take words back when an older view arrives", () => {
+    const live = new LiveText();
+    live.begin();
+    live.update({ stream: "delta", deltaText: "Hello" });
+    const mark = live.mark();
+    live.update({ stream: "delta", deltaText: " world" });
+    live.settle(mark, "Hello");
+    expect(live.text).toBe("Hello world");
+  });
+  it("takes the beginning from a view when it joins midway", () => {
+    const live = new LiveText();
+    live.update({ stream: "delta", deltaText: "world" });
+    expect(live.text).toBeNull();
+    live.settle(live.mark(), "Hello world");
+    live.update({ stream: "delta", deltaText: "!" });
+    expect(live.text).toBe("Hello world!");
+  });
+  it("stays until the record replaces it, and a stale view cannot erase the next message", () => {
+    const live = new LiveText();
+    live.begin();
+    live.update({ stream: "delta", deltaText: "one" });
+    live.end();
+    expect(live.text).toBe("one");
+    const mark = live.mark();
+    live.begin();
+    live.update({ stream: "delta", deltaText: "two" });
+    live.settle(mark, null);
+    expect(live.text).toBe("two");
+    live.end();
+    live.settle(live.mark(), null);
+    expect(live.text).toBeNull();
+  });
+  it("follows resets and full replacements", () => {
+    const live = new LiveText();
+    live.begin();
+    live.update({ stream: "delta", deltaText: "draft" });
+    live.update({ stream: "delta", resetText: true, deltaText: "final" });
+    expect(live.text).toBe("final");
+    live.update({ message: { content: "whole" } });
+    expect(live.text).toBe("whole");
+  });
+});
+
+describe("a transcript", () => {
+  const message = (id: string, role: LanMessage["role"], text = id, more: Partial<LanMessage> = {}): LanMessage => ({ id, role, text, ...more });
+  const shape = (messages: LanMessage[]) => layoutTranscript(messages).map((block) => (block.kind === "steps" ? [block.kind, block.tools, block.failed, block.names] : [block.kind, block.id]));
+
+  it("folds finished work and keeps the answer", () => {
+    expect(shape([
+      message("u", "user"), message("t1", "tool", "Read"), message("note", "assistant"), message("t2", "tool", "Bash", { failed: true }), message("answer", "assistant"),
+    ])).toEqual([["user", "u"], ["steps", 2, 1, ["Read", "Bash"]], ["text", "answer"]]);
+  });
+  it("leaves the latest note readable while work goes on", () => {
+    expect(shape([message("u", "user"), message("note", "assistant"), message("t1", "tool", "Read"), message("t2", "tool", "Read")]))
+      .toEqual([["user", "u"], ["text", "note"], ["steps", 2, 0, ["Read"]]]);
+  });
+  it("skips assistant messages that only called tools", () => {
+    expect(shape([message("a", "assistant", " "), message("b", "assistant", "hi")])).toEqual([["text", "b"]]);
+    expect(shape([])).toEqual([]);
+  });
+});
+
+describe("messages on their way", () => {
+  const entry = (id: string, more: Partial<Pending> = {}): Pending => ({ id, text: id, state: "sent", sentAt: 1_000, ...more });
+  it("go once the record or the queue shows them, and failures stay", () => {
+    const pending = [entry("recorded"), entry("queued", { turnId: "t1" }), entry("sending", { state: "sending" }), entry("failed", { state: "failed" }), entry("lost", { sentAt: 0 })];
+    const left = unrecorded(pending, [{ id: "recorded", role: "user", text: "" }], { queue: [{ id: "t1", text: "" }] }, 30_500);
+    expect(left.map(({ id }) => id)).toEqual(["sending", "failed"]);
+  });
+});
+
+describe("pairing", () => {
+  const pairing = {
+    endpoints: ["ws://192.168.5.37:3712/v1/racp/ws"], hostId: "h", hostPublicKey: "A".repeat(43), pairingToken: "ppt1.x", expiresAt: "2026-12-31T00:00:00.000Z",
+  };
+  it("reads a code with text around it and refuses others", () => {
+    expect(readPairing(` ${formatPairingUri(pairing)}\n`)).toEqual(pairing);
+    expect(readPairing("http://192.168.5.37:3712/#pair=123456")).toBeNull();
+    expect(isExpired(pairing, Date.parse(pairing.expiresAt))).toBe(true);
+    expect(isExpired(pairing, Date.parse(pairing.expiresAt) - 1)).toBe(false);
+  });
+  it("tells what the user can do about a failure", () => {
+    expect(pairFailure(new RacpError("REMOTE_CONNECTION_FAILED", ""))).toBe("unreachable");
+    expect(pairFailure(new RacpError("REMOTE_AUTH_FAILED", ""))).toBe("refused");
+    expect(pairFailure(new Error("x"))).toBe("failed");
+  });
+  it("completes an address and keeps a proxy's path", () => {
+    expect(readEndpoint("192.168.5.40:3712")).toBe("ws://192.168.5.40:3712/v1/racp/ws");
+    expect(readEndpoint("https://pi.example.com/")).toBe("wss://pi.example.com/v1/racp/ws");
+    expect(readEndpoint("wss://pi.example.com/desk/ws")).toBe("wss://pi.example.com/desk/ws");
+    expect(readEndpoint("not an address")).toBeNull();
+    expect(showEndpoint("ws://192.168.5.40:3712/v1/racp/ws")).toBe("192.168.5.40:3712");
+    expect(showEndpoint("wss://pi.example.com/v1/racp/ws")).toBe("wss://pi.example.com");
+  });
+});

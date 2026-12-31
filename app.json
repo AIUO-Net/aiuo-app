@@ -1,0 +1,48 @@
+{
+  "expo": {
+    "name": "AIUO",
+    "slug": "aiuo-app",
+    "version": "0.1.0",
+    "scheme": "aiuo",
+    "orientation": "default",
+    "userInterfaceStyle": "automatic",
+    "icon": "./assets/icon.png",
+    "locales": {
+      "en": "./assets/locales/en.json",
+      "zh-Hans": "./assets/locales/zh-Hans.json"
+    },
+    "ios": {
+      "bundleIdentifier": "net.aiuo.app",
+      "supportsTablet": true,
+      "infoPlist": {
+        "CFBundleAllowMixedLocalizations": true,
+        "NSLocalNetworkUsageDescription": "Connects to the computers you paired on your network.",
+        "NSAppTransportSecurity": {
+          "NSAllowsLocalNetworking": true,
+          "NSExceptionDomains": { "100.64.0.0/10": { "NSExceptionAllowsInsecureHTTPLoads": true } }
+        }
+      }
+    },
+    "android": {
+      "package": "net.aiuo.app",
+      "adaptiveIcon": {
+        "backgroundColor": "#ECECEC",
+        "foregroundImage": "./assets/android-foreground.png",
+        "monochromeImage": "./assets/android-monochrome.png"
+      }
+    },
+    "plugins": [
+      "expo-router",
+      ["expo-camera", { "cameraPermission": "Scans the pairing code on your computer.", "microphonePermission": false, "recordAudioAndroid": false }],
+      ["expo-secure-store", { "faceIDPermission": false }],
+      ["expo-splash-screen", {
+        "backgroundColor": "#F3F3F1", "image": "./assets/splash-light.png", "imageWidth": 160,
+        "dark": { "backgroundColor": "#141414", "image": "./assets/splash-dark.png" }
+      }],
+      ["expo-build-properties", { "android": { "usesCleartextTraffic": true } }],
+      "expo-localization",
+      "expo-sqlite"
+    ],
+    "experiments": { "reactCompiler": true }
+  }
+}

@@ -1,0 +1,233 @@
+import { isRacpError, type LanConversation, type LanMessage, type LanModelCatalog, type RacpEventEnvelope, type RacpPermissionMode } from "@/racp";
+import { newId } from "@/lib/id";
+import { createStore } from "@/lib/store";
+
+import type { MachineLink } from "./link";
+import { waitingOf } from "./link";
+import { LiveText, type TextUpdate } from "./live-text";
+
+const REFRESH_MS = 120;
+/** How long a delivered message may be missing from the record before its copy goes. */
+const DELIVERED_MS = 30_000;
+
+export type Pending = { id: string; text: string; state: "sending" | "sent" | "failed"; error?: string; turnId?: string; sentAt?: number };
+export type ConversationState = {
+  phase: "loading" | "ready" | "gone";
+  view: LanConversation | null;
+  messages: readonly LanMessage[];
+  hasOlder: boolean;
+  live: string | null;
+  /** The tool at work now. */
+  step: { id: string; name: string; detail: string } | null;
+  pending: readonly Pending[];
+};
+
+export const errorCode = (error: unknown): string => (isRacpError(error) ? error.code : "FAILED");
+
+const DETAIL_KEYS = ["command", "path", "file_path", "url", "pattern", "query", "description"];
+function detailOf(args: unknown): string {
+  const values = (args && typeof args === "object" ? args : {}) as Record<string, unknown>;
+  const found = DETAIL_KEYS.map((key) => values[key]).find((value): value is string => typeof value === "string" && value.trim() !== "");
+  return found?.trim().split("\n", 1)[0]?.slice(0, 200) ?? "";
+}
+
+/** A conversation on a computer, as one screen shows it. */
+export class RemoteConversation {
+  readonly state = createStore<ConversationState>({
+    phase: "loading", view: null, messages: [], hasOlder: false, live: null, step: null, pending: [],
+  });
+  private readonly live = new LiveText();
+  private older: LanMessage[] = [];
+  /** `undefined` until older messages were asked for. */
+  private olderCursor: string | null | undefined;
+  private leave: (() => void) | null = null;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private reading = false;
+  private readAgain = false;
+  private loadingOlder = false;
+
+  constructor(private readonly link: MachineLink, readonly sessionId: string) {}
+
+  open(): () => void {
+    this.leave = this.link.listen(this.sessionId, (event) => this.hear(event));
+    void this.refresh();
+    return () => {
+      this.leave?.();
+      this.leave = null;
+      if (this.timer) clearTimeout(this.timer);
+      this.timer = null;
+    };
+  }
+
+  async refresh(): Promise<void> {
+    if (this.reading) { this.readAgain = true; return; }
+    this.reading = true;
+    const mark = this.live.mark();
+    try {
+      const view = await this.link.call("session/conversation", { sessionId: this.sessionId });
+      this.live.settle(mark, view.liveText);
+      this.link.noteWaiting(this.sessionId, waitingOf(view));
+      this.state.set((state) => {
+        const messages = this.merge(view.messages.items);
+        return {
+          ...state, phase: "ready", view, messages,
+          hasOlder: (this.olderCursor === undefined ? view.messages.nextCursor : this.olderCursor) !== null,
+          live: this.live.text, step: view.activeTurnId ? state.step : null, pending: unrecorded(state.pending, messages, view),
+        };
+      });
+    } catch (error) {
+      if (errorCode(error) === "NOT_FOUND") this.state.set((state) => ({ ...state, phase: "gone" }));
+    } finally {
+      this.reading = false;
+      if (this.readAgain) { this.readAgain = false; this.schedule(); }
+    }
+  }
+
+  async loadOlder(): Promise<void> {
+    const { view } = this.state.get();
+    const cursor = this.olderCursor === undefined ? view?.messages.nextCursor ?? null : this.olderCursor;
+    if (!cursor || this.loadingOlder) return;
+    this.loadingOlder = true;
+    try {
+      const page = await this.link.call("session/transcript", { sessionId: this.sessionId, cursor });
+      this.older = [...page.items, ...this.older];
+      this.olderCursor = page.nextCursor;
+      this.state.set((state) => ({ ...state, messages: this.merge(state.view?.messages.items ?? []), hasOlder: page.nextCursor !== null }));
+    } catch {
+      // Scrolling on asks again.
+    } finally {
+      this.loadingOlder = false;
+    }
+  }
+
+  send(text: string): Promise<void> {
+    const id = newId();
+    this.state.set((state) => ({ ...state, pending: [...state.pending, { id, text, state: "sending" }] }));
+    return this.deliver(id, text);
+  }
+
+  /** The key stays the same, so a message that did arrive is not sent twice. */
+  retry(id: string): Promise<void> {
+    const entry = this.state.get().pending.find((candidate) => candidate.id === id);
+    if (!entry) return Promise.resolve();
+    this.patchPending(id, { state: "sending", error: undefined });
+    return this.deliver(id, entry.text);
+  }
+
+  discard(id: string): void {
+    this.state.set((state) => ({ ...state, pending: state.pending.filter((entry) => entry.id !== id) }));
+  }
+
+  async stop(): Promise<void> {
+    const turnId = this.state.get().view?.activeTurnId;
+    if (turnId) await this.settling(this.link.call("turn/interrupt", { turnId }));
+  }
+
+  cancelQueued(turnId: string): Promise<void> {
+    return this.settling(this.link.call("turn/cancel", { turnId }));
+  }
+
+  /** Throws `APPROVAL_STALE` when someone else decided first. */
+  async decide(approvalId: string, decision: "allow-once" | "deny" | "approve" | "reject", permissionMode?: RacpPermissionMode): Promise<void> {
+    await this.settling(this.link.call("approval/respond", {
+      approvalId, decision, ...(permissionMode ? { permissionMode } : {}), context: { requestId: newId() },
+    }).then((result) => {
+      if (result.alreadyResolved || result.status !== "resolved") throw Object.assign(new Error("decided elsewhere"), { code: "APPROVAL_STALE" });
+    }));
+  }
+
+  /** `null` skips a question. */
+  answer(inputId: string, answers: Array<string[] | null>): Promise<void> {
+    return this.settling(this.link.call("input/respond", { inputId, answers, context: { requestId: newId() } }));
+  }
+
+  confirm(confirmationId: string, actionId: string, note?: string): Promise<void> {
+    return this.settling(this.link.call("expert/confirmResolve", {
+      confirmationId, sessionId: this.sessionId, actionId, ...(note ? { note } : {}),
+    }));
+  }
+
+  models(): Promise<LanModelCatalog> {
+    return this.link.call("session/models", { sessionId: this.sessionId });
+  }
+
+  selectModel(choice: { providerId: string; modelId: string; revision: string }): Promise<void> {
+    return this.settling(this.link.call("session/selectModel", { sessionId: this.sessionId, ...choice }, { idempotencyKey: newId() }));
+  }
+
+  selectThinking(level: string, revision: string): Promise<void> {
+    return this.settling(this.link.call("session/selectThinking", { sessionId: this.sessionId, level, revision }, { idempotencyKey: newId() }));
+  }
+
+  organize(change: { name: string } | { pinned: boolean } | { archived: boolean }): Promise<void> {
+    const revision = this.state.get().view?.session.revision ?? "";
+    return this.settling(this.link.call("session/organize", { sessionId: this.sessionId, revision, ...change }, { idempotencyKey: newId() }));
+  }
+
+  private async settling(work: Promise<unknown>): Promise<void> {
+    try {
+      await work;
+    } finally {
+      await this.refresh();
+    }
+  }
+
+  private async deliver(id: string, text: string): Promise<void> {
+    try {
+      const { turn } = await this.link.call("turn/start", {
+        sessionId: this.sessionId, idempotencyKey: id, admission: "queue", input: { text, messageId: id }, context: { requestId: id },
+      }, { timeoutMs: 30_000 });
+      this.patchPending(id, { state: "sent", turnId: turn.id, sentAt: Date.now() });
+    } catch (error) {
+      this.patchPending(id, { state: "failed", error: errorCode(error) });
+    }
+    await this.refresh();
+  }
+
+  private patchPending(id: string, change: Partial<Pending>): void {
+    this.state.set((state) => ({ ...state, pending: state.pending.map((entry) => (entry.id === id ? { ...entry, ...change } : entry)) }));
+  }
+
+  private merge(current: readonly LanMessage[]): LanMessage[] {
+    const known = new Set(current.map(({ id }) => id));
+    return [...this.older.filter(({ id }) => !known.has(id)), ...current];
+  }
+
+  private schedule(): void {
+    this.timer ??= setTimeout(() => { this.timer = null; void this.refresh(); }, REFRESH_MS);
+  }
+
+  private hear(envelope: RacpEventEnvelope | null): void {
+    if (!envelope) return this.schedule();
+    // A subagent's own steps stay on the computer.
+    if (!envelope.parentToolCallId) this.play(envelope);
+    if (envelope.sequence !== undefined) this.schedule();
+  }
+
+  /** What changes on screen before the next full view: words and the current step. */
+  private play({ kind, payload }: RacpEventEnvelope): void {
+    const { event } = (payload ?? {}) as { event?: { type?: string; toolCallId?: string; toolName?: string; args?: unknown; message?: { role?: string } } & TextUpdate };
+    if (!event) return;
+    const assistant = event.message?.role === "assistant";
+    if (event.type === "message_start" && assistant) this.live.begin();
+    else if (event.type === "message_update" && assistant) this.live.update(event);
+    else if (event.type === "message_end" && assistant) this.live.end();
+    else if (event.type === "tool_start" && event.toolCallId) {
+      const step = { id: event.toolCallId, name: event.toolName ?? "", detail: detailOf(event.args) };
+      this.state.set((state) => ({ ...state, step }));
+      return;
+    } else if (event.type === "tool_end") {
+      this.state.set((state) => (state.step?.id === event.toolCallId ? { ...state, step: null } : state));
+      return;
+    } else if (kind !== "item.delta") return;
+    this.state.set((state) => (state.live === this.live.text ? state : { ...state, live: this.live.text }));
+  }
+}
+
+/** Messages of this phone the record does not show yet. */
+export function unrecorded(pending: readonly Pending[], messages: readonly LanMessage[], view: Pick<LanConversation, "queue">, now = Date.now()): Pending[] {
+  const recorded = new Set(messages.map(({ id }) => id));
+  const queued = new Set(view.queue.map(({ id }) => id));
+  return pending.filter(({ id, turnId, state, sentAt }) =>
+    !recorded.has(id) && !(turnId && queued.has(turnId)) && !(state === "sent" && now - (sentAt ?? now) > DELIVERED_MS));
+}

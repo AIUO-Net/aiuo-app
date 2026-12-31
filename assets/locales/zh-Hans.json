@@ -1,0 +1,4 @@
+{
+  "NSCameraUsageDescription": "用于扫描电脑上的配对码。",
+  "NSLocalNetworkUsageDescription": "用于连接同一网络中已配对的电脑。"
+}

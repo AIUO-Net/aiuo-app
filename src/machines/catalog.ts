@@ -1,0 +1,47 @@
+import type { LanPage, LanSession } from "@/racp";
+
+const at = (session: LanSession) => Date.parse(session.updatedAt) || 0;
+
+/** Running work leads every page, so only the rest tells how far back a list reaches. */
+function reach(sessions: readonly LanSession[]): number {
+  const settled = sessions.filter(({ status }) => status !== "running");
+  return settled.length ? Math.min(...settled.map(at)) : 0;
+}
+
+/**
+ * Put a fresh first page over what is loaded. Older pages stay; a row that
+ * should be on the first page but is not was deleted or archived meanwhile.
+ */
+export function applyFirstPage(
+  loaded: readonly LanSession[], cursor: string | null, page: LanPage<LanSession>,
+): { sessions: LanSession[]; nextCursor: string | null } {
+  if (page.nextCursor === null) return { sessions: page.items, nextCursor: null };
+  const fresh = new Set(page.items.map(({ id }) => id));
+  const edge = reach(page.items);
+  const older = loaded.filter((session) => !fresh.has(session.id) && session.status !== "running" && at(session) <= edge);
+  return { sessions: [...page.items, ...older], nextCursor: older.length ? cursor : page.nextCursor };
+}
+
+export function appendPage(loaded: readonly LanSession[], page: LanPage<LanSession>): LanSession[] {
+  const known = new Set(loaded.map(({ id }) => id));
+  return [...loaded, ...page.items.filter(({ id }) => !known.has(id))];
+}
+
+export type Source = { machineId: string; sessions: readonly LanSession[]; hasMore: boolean };
+export type Row = { machineId: string; session: LanSession };
+
+/**
+ * One list over several machines, newest first. A machine whose older pages are
+ * not loaded limits how far the list may go; otherwise its rows would later
+ * appear above what the reader has already passed. `behind` names the machines
+ * to load next.
+ */
+export function mergeRecent(sources: readonly Source[]): { rows: Row[]; behind: string[] } {
+  const partial = sources.filter(({ hasMore }) => hasMore).map(({ machineId, sessions }) => ({ machineId, edge: reach(sessions) }));
+  const edge = Math.max(0, ...partial.map((source) => source.edge));
+  const rows = sources
+    .flatMap(({ machineId, sessions }) => sessions.map((session) => ({ machineId, session })))
+    .filter(({ session }) => session.status === "running" || at(session) >= edge)
+    .sort((a, b) => Number(b.session.status === "running") - Number(a.session.status === "running") || at(b.session) - at(a.session));
+  return { rows, behind: partial.filter((source) => source.edge === edge).map(({ machineId }) => machineId) };
+}
