@@ -1,7 +1,18 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("@/i18n", () => ({
+  errorText: (code: string) => code,
+  t: (key: string) => key,
+}));
 
 import { parseInline, parseMarkdown } from "@/lib/markdown";
 import { colorizeMathSvg, renderTexToSvg } from "@/lib/math";
+import { remoteEntries } from "@/machines/entries";
+import type { MachineLink } from "@/machines/link";
+import { MAX_INCOMING_NOISE_FRAME_BYTES } from "@/machines/noise-transport";
+import type { RacpItemLike } from "@/machines/messages";
+import { RemoteConversation } from "@/machines/remote-conversation";
+import { NoiseInitiator, generateNoiseKeyPair, noisePrologue, respondNoise, type LanConversation } from "@/racp";
 import {
   buildImageFileName, clearMediaCache, decodeBase64, decodeSvgDataUrl, encodeBase64, extensionForImageMime,
   extractBlobRef, isLikelySvgUri, parseDataImageUri, resolveImageUri, sniffImageMime, svgDimensions,
@@ -9,6 +20,7 @@ import {
   type MediaCaller,
 } from "@/machines/media";
 import { mergeSnapshotItems, richMessageFromItem } from "@/machines/messages";
+import type { ConversationState } from "@/machines/remote-conversation";
 import { buildToolPresentation, extractToolImages } from "@/machines/tool-presentation";
 import { layoutTranscript } from "@/machines/transcript";
 
@@ -148,6 +160,72 @@ describe("RACP rich message hydration & transcript layout", () => {
       content: { id: "x", role: "assistant", content: "secret", modelSystem: { version: 1, messageJson: "{}" } },
     })).toBeNull();
   });
+
+  it("deduplicates running tools between snapshot activeItems and live step", () => {
+    const { messages } = mergeSnapshotItems(
+      [
+        {
+          id: "u1", itemType: "message", status: "completed", createdAt: "2027-01-01T00:00:01Z",
+          content: { id: "u1", role: "user", content: "Generate cat" },
+        },
+        {
+          id: "t-done", itemType: "tool", status: "completed", createdAt: "2027-01-01T00:00:02Z",
+          content: { id: "t-done", role: "tool", toolName: "Read", toolCallId: "tc-done", toolStatus: "success", toolArgs: { path: "cat.jpg" } },
+        },
+      ],
+      [
+        {
+          id: "active-done", itemType: "tool", status: "streaming", createdAt: "2027-01-01T00:00:02Z",
+          content: { id: "active-done", role: "tool", toolName: "Read", toolCallId: "tc-done", toolStatus: "running" },
+        },
+        {
+          id: "active-gen", itemType: "tool", status: "streaming", createdAt: "2027-01-01T00:00:03Z",
+          content: {
+            id: "active-gen", role: "tool", toolName: "GenerateImages", toolCallId: "tc-gen",
+            toolStatus: "running", toolArgs: { items: [{ prompt: "cat" }] },
+          },
+        },
+      ],
+    );
+
+    // Completed tool is not duplicated or downgraded by stale activeItems.
+    expect(messages.filter((m) => m.toolCallId === "tc-done")).toHaveLength(1);
+    expect(messages.find((m) => m.toolCallId === "tc-done")?.toolStatus).toBe("success");
+
+    const activeView = { activeTurnId: "turn-1", waiting: null } as unknown as ConversationState["view"];
+    const entries = remoteEntries({
+      phase: "ready",
+      view: activeView,
+      messages,
+      hasOlder: false,
+      live: null,
+      liveThinking: null,
+      step: { id: "tc-gen", name: "GenerateImages", detail: "", args: { items: [{ prompt: "cat" }] }, partialResult: "50%" },
+      pending: [],
+    });
+
+    // Running GenerateImages already hydrated via activeItems must NOT render a second "working" card.
+    expect(entries.filter((e) => e.kind === "working")).toHaveLength(0);
+    const stepsEntry = entries.find((e) => e.kind === "steps");
+    expect(stepsEntry?.kind).toBe("steps");
+    if (stepsEntry?.kind === "steps") {
+      const genStep = stepsEntry.steps.find((s) => s.toolCallId === "tc-gen");
+      expect(genStep?.toolResult).toBe("50%");
+    }
+
+    // When a brand-new tool_start arrives before refresh() includes it in messages, "working" still renders immediately.
+    const earlyEntries = remoteEntries({
+      phase: "ready",
+      view: activeView,
+      messages: messages.slice(0, 1),
+      hasOlder: false,
+      live: null,
+      liveThinking: null,
+      step: { id: "tc-new", name: "GenerateImages", detail: "", args: { items: [{ prompt: "dog" }] } },
+      pending: [],
+    });
+    expect(earlyEntries.filter((e) => e.kind === "working")).toHaveLength(1);
+  });
 });
 
 describe("structured tool presentation", () => {
@@ -219,5 +297,186 @@ describe("RACP media resolver", () => {
     // Workspace image uses workspace/read
     const ws = await resolveImageUri(caller, "m1", "s1", "./screenshots/a.jpg");
     expect(ws).toBe("data:image/jpeg;base64,/9j/4AAQ");
+  });
+});
+
+describe("RemoteConversation rich history pagination & large Noise frames", () => {
+  const makeItem = (id: string, text: string, extra: Record<string, unknown> = {}): RacpItemLike => ({
+    id,
+    turnId: `turn-${id}`,
+    itemType: "message",
+    status: "completed",
+    createdAt: "2026-12-01T00:00:00.000Z",
+    content: { id, role: "assistant", content: text, status: "complete", ...extra },
+  });
+
+  const baseView = (items: Array<{ id: string; text: string }>, nextCursor: string | null = null): LanConversation => ({
+    session: {
+      id: "s1",
+      title: "Chat",
+      projectId: null,
+      pinned: false,
+      archived: false,
+      revision: "r1",
+      readOnly: false,
+      status: "idle",
+      updatedAt: "2026-12-01T00:00:00.000Z",
+    },
+    messages: {
+      items: items.map(({ id, text }) => ({ id, role: "assistant" as const, text })),
+      nextCursor,
+    },
+    liveText: null,
+    activeTurnId: null,
+    waiting: null,
+    queue: [],
+    modelLabel: null,
+    canSelectModel: false,
+    thinking: null,
+    toolApproval: null,
+    proposal: null,
+    input: null,
+    confirmation: null,
+  });
+
+  it("advances past hidden modelSystem items and stops cleanly without looping on duplicate anchors", async () => {
+    const historyCalls: Array<{ beforeItemId?: string; limit?: number }> = [];
+    const link = {
+      machine: { id: "m1" },
+      state: { get: () => ({ status: "online", roles: ["owner"] }) },
+      listen: () => () => undefined,
+      noteWaiting: () => undefined,
+      supports: (op: string) => op === "session/attach" || op === "session/history" || op === "session/transcript",
+      call: async (op: string, params: Record<string, unknown>) => {
+        if (op === "session/conversation") return baseView([{ id: "m4", text: "four" }], "1");
+        if (op === "session/attach") {
+          return {
+            snapshot: {
+              items: [makeItem("sys-3", "hidden", { modelSystem: true }), makeItem("m4", "four")],
+              activeItems: [],
+              hasMoreHistory: true,
+            },
+          };
+        }
+        if (op === "session/history") {
+          historyCalls.push({ beforeItemId: params.beforeItemId as string, limit: params.limit as number });
+          if (params.beforeItemId === "sys-3") {
+            return { items: [makeItem("sys-2", "hidden2", { modelSystem: true })], hasMore: true, revision: 1 };
+          }
+          if (params.beforeItemId === "sys-2") {
+            return { items: [makeItem("m1", "one")], hasMore: true, revision: 1 };
+          }
+          // Host falls back to returning the newest page when anchor is missing (infinite-loop trap!)
+          return { items: [makeItem("sys-3", "hidden", { modelSystem: true }), makeItem("m4", "four")], hasMore: true, revision: 1 };
+        }
+        throw new Error(`Unexpected op ${op}`);
+      },
+    } as unknown as MachineLink;
+
+    const talk = new RemoteConversation(link, "s1", null);
+    await talk.refresh();
+    expect(talk.state.get().messages.map((m) => m.id)).toEqual(["m4"]);
+    expect(talk.state.get().hasOlder).toBe(true);
+
+    // First loadOlder skips the hidden-only page ("sys-2") and surfaces "m1" in one call.
+    await talk.loadOlder();
+    expect(historyCalls.map((c) => c.beforeItemId)).toEqual(["sys-3", "sys-2"]);
+    expect(talk.state.get().messages.map((m) => m.id)).toEqual(["m1", "m4"]);
+    expect(talk.state.get().hasOlder).toBe(true);
+
+    // Next loadOlder sees duplicate anchor "sys-3" and immediately terminates pagination instead of looping.
+    await talk.loadOlder();
+    expect(talk.state.get().hasOlder).toBe(false);
+    expect(talk.state.get().messages.map((m) => m.id)).toEqual(["m1", "m4"]);
+  });
+
+  it("halves history page limit on failure and falls back to session/transcript after repeated failures", async () => {
+    vi.useFakeTimers();
+    try {
+      const limits: number[] = [];
+      let transcriptCalls = 0;
+      const link = {
+        machine: { id: "m1" },
+        state: { get: () => ({ status: "online", roles: ["owner"] }) },
+        listen: () => () => undefined,
+        noteWaiting: () => undefined,
+        supports: (op: string) => op === "session/attach" || op === "session/history" || op === "session/transcript",
+        call: async (op: string, params: Record<string, unknown>) => {
+          if (op === "session/conversation") return baseView([{ id: "m3", text: "three" }], "2");
+          if (op === "session/attach") {
+            return {
+              snapshot: {
+                items: [makeItem("m3", "three")],
+                activeItems: [],
+                hasMoreHistory: true,
+              },
+            };
+          }
+          if (op === "session/history") {
+            limits.push(params.limit as number);
+            throw new Error("HOST_DISCONNECTED");
+          }
+          if (op === "session/transcript") {
+            transcriptCalls += 1;
+            return { items: [{ id: "m1", role: "assistant", text: "one" }, { id: "m2", role: "assistant", text: "two" }], nextCursor: null };
+          }
+          throw new Error(`Unexpected op ${op}`);
+        },
+      } as unknown as MachineLink;
+
+      const talk = new RemoteConversation(link, "s1", null);
+      await talk.refresh();
+
+      // Failure 1 -> halves 50 -> 25
+      await talk.loadOlder();
+      // Immediate retry within cooldown is ignored
+      await talk.loadOlder();
+      expect(limits).toEqual([50]);
+
+      vi.advanceTimersByTime(1500);
+      await talk.loadOlder(); // Failure 2 -> halves 25 -> 12
+      vi.advanceTimersByTime(1500);
+      await talk.loadOlder(); // Failure 3 -> disables rich history, switches to session/transcript
+      expect(limits).toEqual([50, 25, 12]);
+
+      vi.advanceTimersByTime(1000);
+      await talk.loadOlder(); // Uses compact session/transcript fallback
+      expect(transcriptCalls).toBe(1);
+      expect(talk.state.get().messages.map((m) => m.id)).toEqual(["m1", "m2", "m3"]);
+      expect(talk.state.get().hasOlder).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("decrypts incoming Noise frames larger than the old 2 MiB ceiling", () => {
+    const serverKey = generateNoiseKeyPair();
+    const prologue = noisePrologue("pi-racp.v1.noise", "host-1");
+    const initiator = new NoiseInitiator(serverKey.publicKey, { prologue });
+    const start = initiator.start();
+    const { reply, channel: serverChannel } = respondNoise(start, serverKey, { prologue });
+    const { channel: clientChannel } = initiator.finish(reply);
+
+    const bigPayload = JSON.stringify({ items: [{ text: "x".repeat(3 * 1024 * 1024) }] });
+    const records = serverChannel.seal(bigPayload);
+    expect(records.length).toBeGreaterThan(40);
+
+    let decoded: string | null = null;
+    for (const record of records) {
+      decoded = clientChannel.open(record, MAX_INCOMING_NOISE_FRAME_BYTES);
+    }
+    expect(decoded).toBe(bigPayload);
+  });
+
+  it("splits consecutive autonomous turns by turnId instead of collapsing them into one steps block", () => {
+    const blocks = layoutTranscript([
+      { id: "t1", role: "tool", text: "Bash", toolName: "Bash", turnId: "turn-1" },
+      { id: "a1", role: "assistant", text: "Turn 1 report", turnId: "turn-1" },
+      { id: "t2", role: "tool", text: "Read", toolName: "Read", turnId: "turn-2" },
+      { id: "a2", role: "assistant", text: "Turn 2 report", turnId: "turn-2" },
+    ]);
+    expect(blocks.map((b) => b.kind)).toEqual(["steps", "text", "steps", "text"]);
+    expect(blocks[1]?.kind === "text" ? blocks[1].message.text : "").toBe("Turn 1 report");
+    expect(blocks[3]?.kind === "text" ? blocks[3].message.text : "").toBe("Turn 2 report");
   });
 });

@@ -26,7 +26,9 @@
         "UIFileSharingEnabled": true,
         "LSSupportsOpeningDocumentsInPlace": true,
         "NSLocalNetworkUsageDescription": "Connects to the computers you paired on your local network.",
+        "NSMicrophoneUsageDescription": "Records your voice for speech-to-text input in conversations.",
         "NSPhotoLibraryAddUsageDescription": "Saves images from conversations to your photo library.",
+        "NSSpeechRecognitionUsageDescription": "Transcribes your voice into text in conversations.",
         "NSAppTransportSecurity": {
           "NSAllowsLocalNetworking": true
         }

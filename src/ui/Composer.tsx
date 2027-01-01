@@ -1,10 +1,19 @@
 import { feel } from "./feel";
-import { useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
-import { Image, Keyboard, LayoutAnimation, Platform, Pressable, ScrollView, Text, TextInput, View, type TextInputInstance } from "react-native";
+import { useCallback, useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
+import { ActivityIndicator, Image, Keyboard, LayoutAnimation, Linking, Platform, Pressable, ScrollView, Text, TextInput, View, type TextInputInstance } from "react-native";
 import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
-import Animated, { FadeIn, FadeOut, LinearTransition, ZoomIn, ZoomOut, interpolate, useAnimatedStyle, useReducedMotion, useSharedValue, withSpring } from "react-native-reanimated";
+import Animated, { FadeIn, FadeOut, LinearTransition, ZoomIn, ZoomOut, interpolate, useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
 
-import { joinLabel, t } from "@/i18n";
+import { currentLocale, joinLabel, t } from "@/i18n";
+import { nativeVoice } from "@/lib/native-voice";
+import {
+  chooseVoiceMode,
+  formatVoiceDuration,
+  mergeVoiceTranscript,
+  speechLocaleFor,
+  type RemoteVoiceTranscriber,
+  type VoiceMode,
+} from "@/lib/voice";
 import type { DraftAttachment } from "@/machines/attachments";
 import { mono, radius, space, type, useTheme } from "@/theme";
 
@@ -13,6 +22,8 @@ import { Fade, GLASS, GlassPanel } from "./Glass";
 import { Icon, type IconName } from "./Icon";
 import { CRISP_EASE, DURATION, PRESS_SPRING, usePressScale } from "./motion";
 import { GUTTER, column, useBarInset, useLow, useRest } from "./Screen";
+import { toast } from "./toast";
+import { VoiceWaveform } from "./VoiceWaveform";
 
 /** The height of one line at the bottom, whatever it holds: a composer at rest, a search field, the way to a new conversation. */
 export const LINE = 52;
@@ -161,6 +172,8 @@ export function Composer({
   onSteer,
   onStop,
   onAttach,
+  onTranscribe,
+  voice = true,
   suggestions,
   onOpenChange,
   disabled,
@@ -178,6 +191,10 @@ export function Composer({
   onStop?: (() => void) | undefined;
   /** Pick an image or file attachment from the device. */
   onAttach?: ((kind: "image" | "file") => Promise<DraftAttachment | null>) | undefined;
+  /** Optional remote RACP speech-to-text transcriber (`speech/transcribe`). */
+  onTranscribe?: RemoteVoiceTranscriber | undefined;
+  /** Enable microphone voice input when native audio/speech is supported. Defaults to true. */
+  voice?: boolean;
   /** Provide `/` command or `@` file/subagent suggestions. */
   suggestions?: ((trigger: "/" | "@", query: string) => Promise<ComposerSuggestion[]> | ComposerSuggestion[]) | undefined;
   onOpenChange?(open: boolean): void;
@@ -193,7 +210,21 @@ export function Composer({
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const [matches, setMatches] = useState<ComposerSuggestion[]>([]);
   const [focused, setFocused] = useState(Boolean(autoFocus));
+  const [voicePhase, setVoicePhase] = useState<"idle" | "listening" | "transcribing">("idle");
+  const [voiceMode, setVoiceMode] = useState<Exclude<VoiceMode, "unavailable"> | null>(null);
+  const [voiceSpoken, setVoiceSpoken] = useState("");
+  const [voiceElapsedMs, setVoiceElapsedMs] = useState(0);
+  const voiceLevel = useSharedValue(0);
+  const voiceRunRef = useRef(0);
+  const voicePrefixRef = useRef("");
+  const voiceSpokenRef = useRef("");
+  const voiceModeRef = useRef<Exclude<VoiceMode, "unavailable"> | null>(null);
+  const voiceUnsubRef = useRef<(() => void) | null>(null);
+  const voiceTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const voiceStartedAtRef = useRef(0);
   const input = useRef<TextInputInstance>(null);
+  const voiceEnabled = voice && nativeVoice.supported;
+  const voiceActive = voicePhase !== "idle";
   // Android puts the keyboard away and leaves the caret. Without a keyboard nobody is writing.
   useEffect(() => {
     if (Platform.OS !== "android") return;
@@ -201,13 +232,17 @@ export function Composer({
     return () => hidden.remove();
   }, []);
   const low = useLow();
-  const open = focused || text !== "" || attachments.length > 0 || attachMenuOpen || Boolean(expanded);
-  const change = (next: string) => { setText(next); if (next) drafts.set(id, next); else drafts.delete(id); };
-  const changeAttachments = (next: DraftAttachment[]) => {
+  const open = focused || text !== "" || attachments.length > 0 || attachMenuOpen || Boolean(expanded) || voiceActive;
+  const change = useCallback((next: string) => {
+    setText(next);
+    if (next) drafts.set(id, next);
+    else drafts.delete(id);
+  }, [id]);
+  const changeAttachments = useCallback((next: DraftAttachment[]) => {
     setAttachments(next);
     if (next.length) draftAttachments.set(id, next);
     else draftAttachments.delete(id);
-  };
+  }, [id]);
   useEffect(() => { onOpenChange?.(open); }, [onOpenChange, open]);
   useImperativeHandle(ref, () => ({
     setText(next: string, nextAttachments?: readonly DraftAttachment[]) {
@@ -219,7 +254,242 @@ export function Composer({
     focus() {
       input.current?.focus();
     },
-  }), [id]);
+  }), [change, changeAttachments]);
+
+  const clearVoiceResources = useCallback(() => {
+    if (voiceTimerRef.current) {
+      clearInterval(voiceTimerRef.current);
+      voiceTimerRef.current = null;
+    }
+    voiceUnsubRef.current?.();
+    voiceUnsubRef.current = null;
+    voiceLevel.value = 0;
+  }, [voiceLevel]);
+
+  const resetVoiceUi = useCallback(() => {
+    clearVoiceResources();
+    voiceModeRef.current = null;
+    voiceSpokenRef.current = "";
+    setVoicePhase("idle");
+    setVoiceMode(null);
+    setVoiceSpoken("");
+    setVoiceElapsedMs(0);
+  }, [clearVoiceResources]);
+
+  // Tear down any active microphone session on unmount.
+  useEffect(() => () => {
+    voiceRunRef.current += 1;
+    const activeMode = voiceModeRef.current;
+    clearVoiceResources();
+    if (activeMode === "native") void nativeVoice.cancelRecognition();
+    else if (activeMode === "remote") void nativeVoice.cancelRecording();
+  }, [clearVoiceResources]);
+
+  const showPermissionToast = useCallback((denied: "microphone" | "speech") => {
+    toast(t(denied === "speech" ? "voiceSpeechDenied" : "voiceMicDenied"), {
+      duration: 4000,
+      action: {
+        label: t("openSystemSettings"),
+        onPress: () => void Linking.openSettings(),
+      },
+    });
+  }, []);
+
+  const submitMessage = async (mode: "send" | "steer", rawMessage: string, currentAttachments: DraftAttachment[]) => {
+    const message = rawMessage.trim();
+    if ((!message && !currentAttachments.length) || disabled) return;
+    feel.tap();
+    setAttachMenuOpen(false);
+    setMatches([]);
+    if (!hasExtra && !focused && !expanded) LayoutAnimation.configureNext(EXPAND_ANIM);
+    change("");
+    changeAttachments([]);
+    const runner = mode === "steer" && onSteer ? onSteer : onSend;
+    if (await runner(message, currentAttachments.length ? currentAttachments : undefined) === false) {
+      change(message);
+      changeAttachments(currentAttachments);
+    }
+  };
+
+  const startVoice = async () => {
+    if (!voiceEnabled || disabled || voiceActive) return;
+    const runId = voiceRunRef.current + 1;
+    voiceRunRef.current = runId;
+    const locale = speechLocaleFor(currentLocale());
+    const avail = await nativeVoice.isAvailable(locale);
+    if (voiceRunRef.current !== runId) return;
+
+    const chosen = chooseVoiceMode({
+      nativeSpeech: avail.speech,
+      nativeRecording: avail.recording,
+      remoteAvailable: Boolean(onTranscribe),
+    });
+    if (chosen === "unavailable") {
+      toast(t("voiceUnavailable"));
+      return;
+    }
+
+    Keyboard.dismiss();
+    feel.tap();
+    setAttachMenuOpen(false);
+    setMatches([]);
+    LayoutAnimation.configureNext(EXPAND_ANIM);
+
+    voicePrefixRef.current = text;
+    voiceSpokenRef.current = "";
+    voiceModeRef.current = chosen;
+    voiceStartedAtRef.current = Date.now();
+    setVoiceSpoken("");
+    setVoiceElapsedMs(0);
+    setVoiceMode(chosen);
+    setVoicePhase("listening");
+
+    voiceTimerRef.current = setInterval(() => {
+      if (voiceRunRef.current !== runId) return;
+      setVoiceElapsedMs(Date.now() - voiceStartedAtRef.current);
+    }, 200);
+
+    voiceUnsubRef.current = nativeVoice.subscribe({
+      onLevel: ({ level }) => {
+        if (voiceRunRef.current !== runId) return;
+        voiceLevel.value = withTiming(level, { duration: 75 });
+      },
+      ...(chosen === "native"
+        ? {
+            onResult: ({ text: spoken }) => {
+              if (voiceRunRef.current !== runId) return;
+              voiceSpokenRef.current = spoken;
+              setVoiceSpoken(spoken);
+            },
+            onEnd: ({ text: finalSpoken }) => {
+              if (voiceRunRef.current !== runId) return;
+              voiceRunRef.current += 1;
+              const merged = mergeVoiceTranscript(voicePrefixRef.current, finalSpoken || voiceSpokenRef.current);
+              LayoutAnimation.configureNext(EXPAND_ANIM);
+              resetVoiceUi();
+              change(merged);
+              if (merged.trim() && merged !== voicePrefixRef.current) {
+                feel.select();
+              } else if (!voicePrefixRef.current.trim()) {
+                toast(t("voiceNoSpeech"));
+              }
+            },
+            onError: () => {
+              if (voiceRunRef.current !== runId) return;
+              voiceRunRef.current += 1;
+              const fallback = mergeVoiceTranscript(voicePrefixRef.current, voiceSpokenRef.current);
+              LayoutAnimation.configureNext(EXPAND_ANIM);
+              resetVoiceUi();
+              change(fallback);
+              toast(t("voiceFailed"));
+            },
+          }
+        : {}),
+    });
+
+    const started = chosen === "native"
+      ? await nativeVoice.startRecognition(locale)
+      : await nativeVoice.startRecording();
+    if (voiceRunRef.current !== runId) {
+      if (chosen === "native") void nativeVoice.cancelRecognition();
+      else void nativeVoice.cancelRecording();
+      return;
+    }
+    if (!started.ok) {
+      voiceRunRef.current += 1;
+      LayoutAnimation.configureNext(EXPAND_ANIM);
+      resetVoiceUi();
+      if (started.denied) showPermissionToast(started.denied);
+      else if (started.error === "unavailable") toast(t("voiceUnavailable"));
+      else toast(t("voiceFailed"));
+    }
+  };
+
+  const cancelVoice = () => {
+    if (!voiceActive) return;
+    voiceRunRef.current += 1;
+    const activeMode = voiceModeRef.current;
+    feel.select();
+    LayoutAnimation.configureNext(EXPAND_ANIM);
+    resetVoiceUi();
+    change(voicePrefixRef.current);
+    if (activeMode === "native") void nativeVoice.cancelRecognition();
+    else if (activeMode === "remote") void nativeVoice.cancelRecording();
+  };
+
+  const finishVoice = async (sendImmediately: boolean) => {
+    if (voicePhase !== "listening") return;
+    const runId = voiceRunRef.current + 1;
+    voiceRunRef.current = runId;
+    const activeMode = voiceModeRef.current;
+    const prefix = voicePrefixRef.current;
+    const latestSpoken = voiceSpokenRef.current;
+    const currentAttachments = attachments;
+    clearVoiceResources();
+
+    if (activeMode === "native") {
+      const stopped = await nativeVoice.stopRecognition();
+      if (voiceRunRef.current !== runId) return;
+      const finalSpoken = (stopped.text ?? "").trim() || latestSpoken.trim();
+      const merged = mergeVoiceTranscript(prefix, finalSpoken);
+      LayoutAnimation.configureNext(EXPAND_ANIM);
+      resetVoiceUi();
+      if (!finalSpoken && !prefix.trim() && !currentAttachments.length) {
+        toast(t("voiceNoSpeech"));
+        return;
+      }
+      if (sendImmediately) {
+        await submitMessage("send", merged, currentAttachments);
+      } else {
+        feel.select();
+        change(merged);
+        input.current?.focus();
+      }
+      return;
+    }
+
+    if (activeMode === "remote" && onTranscribe) {
+      feel.select();
+      setVoicePhase("transcribing");
+      const recorded = await nativeVoice.stopRecording();
+      if (voiceRunRef.current !== runId) return;
+      if (!recorded.ok) {
+        LayoutAnimation.configureNext(EXPAND_ANIM);
+        resetVoiceUi();
+        toast(t("voiceNoSpeech"));
+        return;
+      }
+      try {
+        const spoken = await onTranscribe(recorded, speechLocaleFor(currentLocale()));
+        if (voiceRunRef.current !== runId) return;
+        const merged = mergeVoiceTranscript(prefix, spoken);
+        LayoutAnimation.configureNext(EXPAND_ANIM);
+        resetVoiceUi();
+        if (!spoken.trim()) {
+          change(prefix);
+          toast(t("voiceNoSpeech"));
+          return;
+        }
+        if (sendImmediately) {
+          await submitMessage("send", merged, currentAttachments);
+        } else {
+          feel.success();
+          change(merged);
+          input.current?.focus();
+        }
+      } catch {
+        if (voiceRunRef.current !== runId) return;
+        LayoutAnimation.configureNext(EXPAND_ANIM);
+        resetVoiceUi();
+        change(prefix);
+        toast(t("voiceFailed"));
+      }
+      return;
+    }
+
+    LayoutAnimation.configureNext(EXPAND_ANIM);
+    resetVoiceUi();
+  };
 
   // Live `/` and `@` autocomplete suggestions.
   const trigger = suggestions && focused ? detectTrigger(text) : null;
@@ -253,7 +523,11 @@ export function Composer({
     if (!picked) return;
     feel.select();
     LayoutAnimation.configureNext(EXPAND_ANIM);
-    changeAttachments([...attachments, picked]);
+    setAttachments((prev) => {
+      const next = [...prev, picked];
+      draftAttachments.set(id, next);
+      return next;
+    });
   };
 
   const removeAttachment = (attId: string) => {
@@ -274,21 +548,12 @@ export function Composer({
     if (nextTwoRows !== twoRows) LayoutAnimation.configureNext(EXPAND_ANIM);
   };
   const submit = async (mode: "send" | "steer") => {
-    const message = text.trim();
-    const currentAttachments = attachments;
-    if ((!message && !currentAttachments.length) || disabled) return;
-    feel.tap();
-    setAttachMenuOpen(false);
-    setMatches([]);
-    if (!hasExtra && !focused && !expanded) LayoutAnimation.configureNext(EXPAND_ANIM);
-    change("");
-    changeAttachments([]);
-    const runner = mode === "steer" && onSteer ? onSteer : onSend;
-    if (await runner(message, currentAttachments.length ? currentAttachments : undefined) === false) {
-      change(message);
-      changeAttachments(currentAttachments);
-    }
+    await submitMessage(mode, text, attachments);
   };
+  const voicePreview = voiceActive ? mergeVoiceTranscript(voicePrefixRef.current, voiceSpoken) : "";
+  const canVoiceSend = voiceMode === "native"
+    ? Boolean(voicePreview.trim() || attachments.length > 0)
+    : voiceElapsedMs >= 350;
   const stop = onStop ? () => { feel.hold(); onStop(); } : undefined;
   const stillSwap = useReducedMotion();
   /** Send, stop and steer trade places by growing and shrinking where they stand, never by cutting. */
@@ -302,7 +567,7 @@ export function Composer({
 
   return (
     <View>
-      {matches.length > 0 && trigger ? (
+      {!voiceActive && matches.length > 0 && trigger ? (
         <Animated.View entering={FadeIn.duration(DURATION.quick)} exiting={FadeOut.duration(DURATION.instant)} style={{ borderBottomWidth: HAIR, borderBottomColor: c.line, maxHeight: 200 }}>
           <Text style={[type.caption, { color: c.ink3, paddingHorizontal: space.l, paddingTop: space.m, paddingBottom: space.xs }]}>
             {t(trigger.trigger === "/" ? "slashCommands" : "mentions")}
@@ -392,13 +657,55 @@ export function Composer({
         </ScrollView>
       ) : null}
 
-      {attachMenuOpen && onAttach ? (
+      {!voiceActive && attachMenuOpen && onAttach ? (
         <Animated.View entering={FadeIn.duration(DURATION.quick)} exiting={FadeOut.duration(DURATION.instant)} style={{ flexDirection: "row", alignItems: "center", gap: space.s, paddingHorizontal: space.m, paddingTop: space.m }}>
           <AttachOption icon="image" label={t("attachImage")} onPress={() => void handleAttach("image")} />
           <AttachOption icon="file" label={t("attachFile")} onPress={() => void handleAttach("file")} />
         </Animated.View>
       ) : null}
 
+      {voiceActive ? (
+        <View style={{ paddingBottom: 9 }}>
+          <ScrollView
+            style={{ maxHeight: low ? 76 : 140 }}
+            contentContainerStyle={{ paddingLeft: 18, paddingRight: 16, paddingTop: 14, paddingBottom: 10 }}
+          >
+            <Text style={{ color: voicePreview ? c.ink : c.ink3, fontSize: 16, lineHeight: 22 }}>
+              {voicePhase === "transcribing"
+                ? (voicePreview || t("voiceTranscribing"))
+                : (voicePreview || t("voiceListeningHint"))}
+            </Text>
+          </ScrollView>
+          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.s, paddingLeft: 10, paddingRight: 9, paddingTop: 2 }}>
+            <RoundButton icon="close" label={t("voiceCancel")} quiet onPress={cancelVoice} />
+            <View style={{ flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.s + 2 }}>
+              {voicePhase === "transcribing" ? (
+                <>
+                  <ActivityIndicator size="small" color={c.ink2} />
+                  <Text style={[type.note, { color: c.ink2 }]}>{t("voiceTranscribing")}</Text>
+                </>
+              ) : (
+                <>
+                  <VoiceWaveform level={voiceLevel} />
+                  <Text style={[type.note, { color: c.ink2, fontVariant: ["tabular-nums"], minWidth: 36 }]}>
+                    {formatVoiceDuration(voiceElapsedMs)}
+                  </Text>
+                </>
+              )}
+            </View>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: space.s }}>
+              {voicePhase === "listening" ? (
+                <>
+                  <RoundButton icon="check" label={t("voiceDone")} quiet onPress={() => void finishVoice(false)} />
+                  <RoundButton icon="send" label={t("voiceSend")} disabled={!canVoiceSend} onPress={() => void finishVoice(true)} />
+                </>
+              ) : (
+                <View style={{ width: 34, height: 34 }} />
+              )}
+            </View>
+          </View>
+        </View>
+      ) : (
       <View style={twoRows ? { paddingBottom: 9 } : { flexDirection: "row", alignItems: "center", minHeight: LINE, paddingRight: 9 }}>
         <TextInput
           ref={input}
@@ -447,6 +754,11 @@ export function Composer({
             </View>
           ) : null}
           <Animated.View layout={swap.layout} style={{ flexDirection: "row", alignItems: "center", gap: space.s }}>
+            {voiceEnabled ? (
+              <Animated.View key="mic" entering={swap.entering} exiting={swap.exiting} layout={swap.layout}>
+                <RoundButton icon="mic" label={t("voiceInput")} disabled={disabled} quiet onPress={() => void startVoice()} />
+              </Animated.View>
+            ) : null}
             {stop ? (
               <Animated.View key="stop" entering={swap.entering} exiting={swap.exiting} layout={swap.layout}>
                 <RoundButton icon="stop" label={t("stop")} onPress={stop} quiet={hasContent} />
@@ -457,7 +769,7 @@ export function Composer({
                 <RoundButton icon="zap" label={t("steer")} disabled={!ready} quiet onPress={() => void submit("steer")} />
               </Animated.View>
             ) : null}
-            {stop && !hasContent ? null : (
+            {(stop && !hasContent) || (voiceEnabled && !stop && !hasContent) ? null : (
               <Animated.View key="send" entering={swap.entering} exiting={swap.exiting} layout={swap.layout}>
                 <RoundButton icon="send" label={t("send")} disabled={!ready} onPress={() => void submit("send")} />
               </Animated.View>
@@ -465,6 +777,7 @@ export function Composer({
           </Animated.View>
         </View>
       </View>
+      )}
     </View>
   );
 }

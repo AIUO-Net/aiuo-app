@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { appendPage, applyFirstPage, mergeRecent } from "@/machines/catalog";
+import { appendPage, applyFirstPage, mergeRecent, reconcileProjectSessions } from "@/machines/catalog";
 import { LiveText } from "@/machines/live-text";
 import { isExpired, pairFailure, readEndpoint, readPairing, showEndpoint } from "@/machines/pairing";
 import type { MachineLink } from "@/machines/link";
@@ -25,6 +25,23 @@ describe("a machine's list", () => {
   it("starts over when nothing older is left", () => {
     expect(applyFirstPage([session("a", 1)], "50", { items: [session("b", 2)], nextCursor: null })).toEqual({ sessions: [session("b", 2)], nextCursor: null });
     expect(ids(appendPage([session("a", 3)], { items: [session("a", 3), session("b", 2)], nextCursor: null }))).toEqual(["a", "b"]);
+  });
+  it("reconciles project-scoped sessions with live updates, moves, archives, and new entries", () => {
+    const p1 = { ...session("a", 10), projectId: "proj-1", title: "old" };
+    const moved = { ...session("b", 9), projectId: "proj-1" };
+    const archived = { ...session("c", 8), projectId: "proj-1" };
+    const live = [
+      { ...session("a", 10), projectId: "proj-1", title: "renamed", pinned: true },
+      { ...session("b", 9), projectId: "proj-2" },
+      { ...session("c", 8), projectId: "proj-1", archived: true },
+      { ...session("d", 12), projectId: "proj-1" },
+      { ...session("other", 13), projectId: "proj-2" },
+    ];
+    const next = reconcileProjectSessions([p1, moved, archived], live, "proj-1", "__temporary__");
+    expect(next.map(({ id, title, pinned }) => ({ id, title, pinned }))).toEqual([
+      { id: "a", title: "renamed", pinned: true },
+      { id: "d", title: "d", pinned: false },
+    ]);
   });
 });
 

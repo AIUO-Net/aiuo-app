@@ -3,7 +3,7 @@ export const zh = {
   back: "返回", next: "下一张", cancel: "取消", save: "保存", done: "完成", close: "关闭", retry: "重试", remove: "移除", copy: "拷贝", copied: "已拷贝", more: "更多", clear: "清空", undo: "撤销",
   settings: "设置", loading: "正在载入",
   // Home
-  phone: "本机", everything: "全部会话", addMachine: "添加电脑", waiting: "等你处理", search: "搜索会话", searchIn: "在 {name} 里搜索", noMatches: "没有匹配的结果", noSessions: "还没有会话", noSessionsNote: "在下方写下第一个任务，Agent 需要你拍板时会在这里亮起。",
+  phone: "本机", everything: "全部会话", addMachine: "添加电脑", reorderPlacesHint: "长按拖动可调整排序", eggSpin1: "a · i · u · o — 转晕了", eggSpin2: "全部都在这里，不用再转啦", eggSpin3: "再转就要起飞了", eggSpin4: "彩蛋 +1，今天也要顺顺利利", waiting: "等你处理", search: "搜索会话", searchIn: "在 {name} 里搜索", noMatches: "没有匹配的结果", noSessions: "还没有会话", noSessionsNote: "在下方写下第一个任务，Agent 需要你拍板时会在这里亮起。",
   untitled: "未命名", temporary: "临时会话", temporaryNote: "不属于任何项目", running: "运行中", pinned: "已置顶",
   groupToday: "今天", groupYesterday: "昨天", groupWeek: "近 7 天", groupEarlier: "更早", searchResults: "找到 {count} 个会话",
   readOnlyShort: "只读", isolatedShort: "独立分支", mode_ptc: "PTC", mode_plan: "Plan", mode_goal: "Goal", mode_expert: "Expert",
@@ -17,6 +17,7 @@ export const zh = {
   resendConfirmTitle: "替换当前回复？", resendConfirmBody: "当前回答、之后的所有消息以及保留的产物将被永久移除，且无法恢复。", resendConfirmAction: "移除并继续",
   moveQueuedUp: "上移", moveQueuedDown: "下移", sendNow: "立即发送", editQueued: "编辑排队消息", steer: "插话引导", steerPlaceholder: "输入引导或排队消息", retractedToast: "已撤回并恢复到输入框",
   attach: "添加附件", attachImage: "添加图片", attachFile: "添加文件", removeAttachment: "移除附件", attachmentTooLarge: "文件不能超过 12 MB", attachmentFailed: "读取附件失败",
+  voiceInput: "语音输入", voiceListening: "正在聆听…", voiceListeningHint: "请说话…", voiceTranscribing: "正在转写…", voiceCancel: "取消语音输入", voiceDone: "填入输入框", voiceSend: "停止并发送", voiceMicDenied: "没有麦克风权限", voiceSpeechDenied: "没有语音识别权限", voiceUnavailable: "当前设备不支持语音输入", voiceNoSpeech: "没有识别到语音内容", voiceFailed: "语音识别失败，请重试",
   slashCommands: "命令与技能", mentions: "引用文件与代理",
   copyConversation: "拷贝整段对话", conversationCopied: "已拷贝整段对话", roleUser: "我", roleAssistant: "助手",
   usageDetailsTitle: "Token 与消耗明细", usageInput: "输入 Tokens", usageOutput: "输出 Tokens", usageCacheRead: "缓存读取", usageReasoning: "推理 Tokens", usageTotal: "总计 Tokens", usageCost: "预估费用", usageDuration: "响应耗时", usageSessionCost: "本会话累计消耗", usageTurnsRequests: "{turns} 轮 · {requests} 次请求",

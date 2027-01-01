@@ -1,0 +1,6 @@
+{
+  "name": "aiuo-voice-input",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local Expo module for native speech recognition and audio recording (iOS Speech/AVFoundation & Android SpeechRecognizer/MediaRecorder)"
+}

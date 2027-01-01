@@ -48,7 +48,7 @@ Desktop agents do their heaviest work when you are away from your desk.
 
 AIUO brings your entire agent workspace into your pocket — without giving up security, clarity, or control:
 
-> **One calm mobile app to supervise every computer running PI-Desktop or `pi-host`, plus direct chat with any model service you bring.**
+> **One calm mobile app to supervise every computer running PI-Desktop or `aiuo-host`, plus direct chat with any model service you bring.**
 
 <table>
 <tr>
@@ -57,7 +57,7 @@ AIUO brings your entire agent workspace into your pocket — without giving up s
 
 ### Multi-Computer Control
 
-Pair laptops, desktops, mini PCs, and headless `pi-host` servers.
+Pair laptops, desktops, mini PCs, and headless `aiuo-host` servers.
 
 All projects and sessions merge into one searchable feed.
 
@@ -112,7 +112,7 @@ Native iOS 26 Liquid Glass floating controls, tablet split-view layout, and oran
 
 AIUO works both as a **remote control surface** for your computers and as a **standalone AI client** on your phone:
 
-| Capability | Paired Computers (`PI-Desktop` / `pi-host`) | This Phone (Standalone) |
+| Capability | Paired Computers (`PI-Desktop` / `aiuo-host`) | This Phone (Standalone) |
 | --- | --- | --- |
 | **Transport** | RACP over **Noise protocol** (E2E encrypted) | Direct **HTTPS** (or private LAN HTTP) |
 | **Conversations** | Browse projects, temporary sessions, pin, archive, rename, batch manage | Stored locally in on-device SQLite |
@@ -203,7 +203,7 @@ In PI-Desktop: **Settings › System › LAN WebUI › Add device › Phone app*
 
 **Scan or Paste**
 
-Point AIUO's camera at the QR code, or paste the pairing code from `pi-host pair`
+Point AIUO's camera at the QR code, or paste the pairing code from `aiuo-host pair`
 
 </td>
 
@@ -230,13 +230,13 @@ Monitor agents, approve diffs, switch models, and send follow-ups on the go
 </tr>
 </table>
 
-### Headless servers with `pi-host`
+### Headless servers with `aiuo-host`
 
-Running a Linux server, devbox, or homelab without a desktop UI? Start `pi-host` directly:
+Running a Linux server, devbox, or homelab without a desktop UI? Start `aiuo-host` directly:
 
 ```bash
-pi-host --host <address>
-pi-host pair
+aiuo-host --host <address>
+aiuo-host pair
 ```
 
 Paste the pairing code into AIUO to connect over the same Noise-encrypted RACP channel.
@@ -357,7 +357,7 @@ pnpm ios        # or: pnpm android
 ```bash
 pnpm typecheck  # TypeScript check
 pnpm test       # Vitest unit test suite
-pnpm test:host  # Integration tests against two real pi-hosts from a sibling PI-Desktop checkout
+pnpm test:host  # Integration tests against two real aiuo-hosts from a sibling PI-Desktop checkout
 pnpm sync:racp  # Re-sync vendor/racp from PI-Desktop
 ```
 

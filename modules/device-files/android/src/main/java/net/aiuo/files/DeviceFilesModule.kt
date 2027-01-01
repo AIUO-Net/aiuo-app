@@ -1,16 +1,21 @@
 package net.aiuo.files
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.ContentValues
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.ext.SdkExtensions
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.util.Base64
+import android.webkit.MimeTypeMap
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -22,6 +27,7 @@ private const val DEFAULT_MAX_ENTRIES = 200
 private const val MAX_ATTACHMENT_BYTES = 12 * 1024 * 1024
 private const val MAX_TEXT_ATTACHMENT_BYTES = 256 * 1024
 private const val REQ_PICK_ATTACHMENT = 48129
+private val SUPPORTED_DIRECT_IMAGE_MIMES = setOf("image/jpeg", "image/png", "image/gif", "image/webp")
 
 private fun isBinaryPrefix(bytes: ByteArray): Boolean {
   val limit = minOf(bytes.size, 4096)
@@ -29,6 +35,90 @@ private fun isBinaryPrefix(bytes: ByteArray): Boolean {
     if (bytes[i].toInt() == 0) return true
   }
   return false
+}
+
+private fun isPhotoPickerAvailable(): Boolean {
+  return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+    true
+  } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+    SdkExtensions.getExtensionVersion(Build.VERSION_CODES.R) >= 2
+  } else {
+    false
+  }
+}
+
+private fun sniffImageMime(bytes: ByteArray): String? {
+  if (bytes.size >= 4 &&
+    bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte() && bytes[2] == 0x4E.toByte() && bytes[3] == 0x47.toByte()
+  ) return "image/png"
+  if (bytes.size >= 3 &&
+    bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() && bytes[2] == 0xFF.toByte()
+  ) return "image/jpeg"
+  if (bytes.size >= 4 &&
+    bytes[0] == 0x47.toByte() && bytes[1] == 0x49.toByte() && bytes[2] == 0x46.toByte() && bytes[3] == 0x38.toByte()
+  ) return "image/gif"
+  if (bytes.size >= 12 &&
+    bytes[0] == 0x52.toByte() && bytes[1] == 0x49.toByte() && bytes[2] == 0x46.toByte() && bytes[3] == 0x46.toByte() &&
+    bytes[8] == 0x57.toByte() && bytes[9] == 0x45.toByte() && bytes[10] == 0x42.toByte() && bytes[11] == 0x50.toByte()
+  ) return "image/webp"
+  return null
+}
+
+private fun extensionForImageMime(mime: String): String = when (mime.lowercase()) {
+  "image/png" -> "png"
+  "image/gif" -> "gif"
+  "image/webp" -> "webp"
+  else -> "jpg"
+}
+
+private fun normalizeImageFileName(rawName: String?, mime: String): String {
+  val ext = extensionForImageMime(mime)
+  val trimmed = rawName?.trim().orEmpty()
+  if (trimmed.isEmpty() || trimmed == "attachment") return "photo.$ext"
+  val dot = trimmed.lastIndexOf('.')
+  val base = if (dot > 0) trimmed.substring(0, dot) else trimmed
+  return "${base.ifEmpty { "photo" }}.$ext"
+}
+
+private fun buildPickerIntents(kind: String): List<Intent> {
+  if (kind == "image") {
+    val intents = mutableListOf<Intent>()
+    if (isPhotoPickerAvailable()) {
+      intents.add(
+        Intent(MediaStore.ACTION_PICK_IMAGES).apply {
+          type = "image/*"
+        },
+      )
+    }
+    intents.add(
+      Intent(Intent.ACTION_PICK).apply {
+        setDataAndType(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "image/*")
+      },
+    )
+    intents.add(
+      Intent(Intent.ACTION_GET_CONTENT).apply {
+        addCategory(Intent.CATEGORY_OPENABLE)
+        type = "image/*"
+      },
+    )
+    intents.add(
+      Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+        addCategory(Intent.CATEGORY_OPENABLE)
+        type = "image/*"
+      },
+    )
+    return intents
+  }
+  return listOf(
+    Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+      addCategory(Intent.CATEGORY_OPENABLE)
+      type = "*/*"
+    },
+    Intent(Intent.ACTION_GET_CONTENT).apply {
+      addCategory(Intent.CATEGORY_OPENABLE)
+      type = "*/*"
+    },
+  )
 }
 
 class DeviceFilesModule : Module() {
@@ -291,18 +381,32 @@ class DeviceFilesModule : Module() {
         promise.resolve(mapOf("ok" to false, "error" to "No active activity"))
         return@AsyncFunction
       }
-      pendingPickPromise?.resolve(mapOf("ok" to false, "cancelled" to true))
-      pendingPickPromise = promise
-      pendingPickKind = if (kind == "image") "image" else "file"
-      val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-        addCategory(Intent.CATEGORY_OPENABLE)
-        type = if (pendingPickKind == "image") "image/*" else "*/*"
-      }
-      try {
-        activity.startActivityForResult(intent, REQ_PICK_ATTACHMENT)
-      } catch (e: Throwable) {
-        pendingPickPromise = null
-        promise.resolve(mapOf("ok" to false, "error" to (e.message ?: "Failed to open picker")))
+      val normalizedKind = if (kind == "image") "image" else "file"
+      activity.runOnUiThread {
+        pendingPickPromise?.resolve(mapOf("ok" to false, "cancelled" to true))
+        pendingPickPromise = promise
+        pendingPickKind = normalizedKind
+        val intents = buildPickerIntents(normalizedKind)
+        var lastError: Throwable? = null
+        var launched = false
+        for (intent in intents) {
+          try {
+            activity.startActivityForResult(intent, REQ_PICK_ATTACHMENT)
+            launched = true
+            break
+          } catch (e: ActivityNotFoundException) {
+            lastError = e
+          } catch (e: SecurityException) {
+            lastError = e
+          } catch (e: Throwable) {
+            lastError = e
+            break
+          }
+        }
+        if (!launched) {
+          pendingPickPromise = null
+          promise.resolve(mapOf("ok" to false, "error" to (lastError?.message ?: "Failed to open picker")))
+        }
       }
     }
 
@@ -312,23 +416,25 @@ class DeviceFilesModule : Module() {
       pendingPickPromise = null
       val ctx = appContext.reactContext
       val uri = payload.data?.data
+        ?: payload.data?.clipData?.let { clip -> if (clip.itemCount > 0) clip.getItemAt(0).uri else null }
       if (payload.resultCode != Activity.RESULT_OK || uri == null || ctx == null) {
         promise.resolve(mapOf("ok" to false, "cancelled" to true))
         return@OnActivityResult
       }
       try {
         val resolver = ctx.contentResolver
-        var displayName = "attachment"
-        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-          if (cursor.moveToFirst()) {
-            val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-            if (idx >= 0) {
-              val found = cursor.getString(idx)
-              if (!found.isNullOrBlank()) displayName = found
+        var displayName = ""
+        runCatching {
+          resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+              val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+              if (idx >= 0) {
+                val found = cursor.getString(idx)
+                if (!found.isNullOrBlank()) displayName = found
+              }
             }
           }
         }
-        val mimeType = resolver.getType(uri) ?: if (pendingPickKind == "image") "image/jpeg" else "application/octet-stream"
         val out = ByteArrayOutputStream()
         var tooLarge = false
         resolver.openInputStream(uri)?.use { input ->
@@ -352,8 +458,44 @@ class DeviceFilesModule : Module() {
           promise.resolve(mapOf("ok" to false, "error" to "File exceeds 12 MB limit"))
           return@OnActivityResult
         }
-        val bytes = out.toByteArray()
-        val isImage = mimeType.startsWith("image/", ignoreCase = true)
+        var bytes = out.toByteArray()
+        val extFromName = displayName.substringAfterLast('.', "").lowercase()
+        val mimeFromExt = if (extFromName.isNotEmpty()) {
+          MimeTypeMap.getSingleton().getMimeTypeFromExtension(extFromName)
+        } else {
+          null
+        }
+        val rawMime = resolver.getType(uri)?.takeIf { it.isNotBlank() && it != "application/octet-stream" }
+          ?: mimeFromExt
+          ?: sniffImageMime(bytes)
+          ?: if (pendingPickKind == "image") "image/jpeg" else "application/octet-stream"
+        var mimeType = if (rawMime.equals("image/jpg", ignoreCase = true)) "image/jpeg" else rawMime
+        val isImage = pendingPickKind == "image" || mimeType.startsWith("image/", ignoreCase = true)
+
+        if (isImage) {
+          val normalizedMime = mimeType.lowercase()
+          if (normalizedMime !in SUPPORTED_DIRECT_IMAGE_MIMES) {
+            val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            if (decoded != null) {
+              val jpegOut = ByteArrayOutputStream()
+              decoded.compress(Bitmap.CompressFormat.JPEG, 88, jpegOut)
+              decoded.recycle()
+              val transcoded = jpegOut.toByteArray()
+              if (transcoded.isNotEmpty()) {
+                if (transcoded.size > MAX_ATTACHMENT_BYTES) {
+                  promise.resolve(mapOf("ok" to false, "error" to "File exceeds 12 MB limit"))
+                  return@OnActivityResult
+                }
+                bytes = transcoded
+                mimeType = "image/jpeg"
+              }
+            }
+          }
+          displayName = normalizeImageFileName(displayName, mimeType)
+        } else if (displayName.isBlank()) {
+          displayName = "attachment"
+        }
+
         val result = mutableMapOf<String, Any>(
           "ok" to true,
           "kind" to if (isImage) "image" else "file",

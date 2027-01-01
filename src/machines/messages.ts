@@ -37,6 +37,7 @@ export type HostedSearch = {
  * while staying structurally compatible with `LanMessage` for older hosts and local chats.
  */
 export type RichMessage = Omit<LanMessage, "attachments"> & {
+  turnId?: string;
   attachments?: RichAttachment[];
   thinking?: string;
   createdAt?: string;
@@ -218,6 +219,21 @@ export function richMessageFromItem(item: RacpItemLike): RichMessage | null {
   const msg = asRecord(item.content);
   if (!msg) return null;
   if (msg.modelSystem) return null;
+  if (msg.isCompaction === true) {
+    const summary = typeof msg.compactionSummary === "string"
+      ? msg.compactionSummary
+      : typeof msg.content === "string"
+        ? msg.content
+        : "";
+    return {
+      id: typeof msg.id === "string" && msg.id ? msg.id : item.id,
+      role: "assistant",
+      text: "",
+      createdAt: typeof msg.createdAt === "string" ? msg.createdAt : item.createdAt,
+      isCompaction: true,
+      ...(summary ? { compactionSummary: summary } : {}),
+    };
+  }
 
   const rawRole = msg.role;
   const isTool = item.itemType === "tool" || rawRole === "tool" || (typeof msg.toolName === "string" && !rawRole);
@@ -247,6 +263,8 @@ export function richMessageFromItem(item: RacpItemLike): RichMessage | null {
   const parentToolCallId = typeof msg.parentToolCallId === "string" ? msg.parentToolCallId : item.parentToolCallId;
   const nestedParentToolCallId = typeof msg.nestedParentToolCallId === "string" ? msg.nestedParentToolCallId : item.nestedParentToolCallId;
   const agentName = typeof msg.agentName === "string" ? msg.agentName : item.agentName;
+  const rawTurnId = typeof msg.turnId === "string" ? msg.turnId : item.turnId;
+  const turnId = typeof rawTurnId === "string" && rawTurnId.trim() ? rawTurnId.trim() : undefined;
   const status =
     msg.status === "streaming" || msg.status === "complete" || msg.status === "error" || msg.status === "aborted"
       ? msg.status
@@ -258,6 +276,7 @@ export function richMessageFromItem(item: RacpItemLike): RichMessage | null {
     id: typeof msg.id === "string" && msg.id ? msg.id : item.id,
     role,
     text,
+    ...(turnId ? { turnId } : {}),
     ...(attachments ? { attachments } : {}),
     ...(summary ? { summary } : {}),
     ...(isError ? { failed: true, isError: true } : {}),
@@ -294,12 +313,34 @@ export function mergeSnapshotItems(
   activeItems: readonly RacpItemLike[] = [],
 ): { messages: RichMessage[]; liveAssistant: RichMessage | null } {
   const byId = new Map<string, RichMessage>();
+  const toolIdByCallId = new Map<string, string>();
   const order: string[] = [];
+
+  const upsert = (rich: RichMessage, isActiveStreaming: boolean) => {
+    const existingToolId = rich.role === "tool" && rich.toolCallId ? toolIdByCallId.get(rich.toolCallId) : undefined;
+    const existing = byId.get(rich.id) ?? (existingToolId ? byId.get(existingToolId) : undefined);
+    // Never let a stale streaming active item downgrade an already-completed snapshot tool.
+    if (isActiveStreaming && existing && existing.status !== "streaming" && existing.toolStatus !== "running") {
+      return;
+    }
+    if (existingToolId && existingToolId !== rich.id) {
+      const idx = order.indexOf(existingToolId);
+      byId.delete(existingToolId);
+      if (idx >= 0) order[idx] = rich.id;
+      else order.push(rich.id);
+    } else if (!byId.has(rich.id)) {
+      order.push(rich.id);
+    }
+    byId.set(rich.id, rich);
+    if (rich.role === "tool" && rich.toolCallId) {
+      toolIdByCallId.set(rich.toolCallId, rich.id);
+    }
+  };
+
   for (const item of items) {
     const rich = richMessageFromItem(item);
     if (!rich) continue;
-    if (!byId.has(rich.id)) order.push(rich.id);
-    byId.set(rich.id, rich);
+    upsert(rich, false);
   }
   let liveAssistant: RichMessage | null = null;
   for (const item of activeItems) {
@@ -310,8 +351,7 @@ export function mergeSnapshotItems(
       // Don't duplicate a streaming top-level assistant message that is rendered via liveText/liveThinking.
       continue;
     }
-    if (!byId.has(rich.id)) order.push(rich.id);
-    byId.set(rich.id, rich);
+    upsert(rich, item.status === "streaming");
   }
   return { messages: order.map((id) => byId.get(id)!), liveAssistant };
 }

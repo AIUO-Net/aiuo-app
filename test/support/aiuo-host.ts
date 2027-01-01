@@ -7,7 +7,7 @@ import { promisify } from "node:util";
 
 /** A PI-Desktop checkout with built packages; see its `scripts/e2e-remote-host.mjs` for what it needs. */
 export const DESKTOP = resolve(process.env.PI_DESKTOP_DIR ?? join(import.meta.dirname, "../../../PI-Desktop"));
-const cli = join(DESKTOP, "apps/pi-host/dist/cli.js");
+const cli = join(DESKTOP, "apps/aiuo-host/dist/cli.js");
 const sidecar = join(DESKTOP, "packages/agent-runtime/dist-bundle/sidecar.js");
 const hostCore = process.env.PI_DESKTOP_HOST_BIN ?? join(DESKTOP, "target/debug/pi-desktop-host-core");
 export const canRunHost = [cli, sidecar, hostCore].every((path) => existsSync(path));
@@ -15,10 +15,10 @@ export const canRunHost = [cli, sidecar, hostCore].every((path) => existsSync(pa
 /** Phones are served on a network address only, never on loopback. */
 export const address = Object.values(networkInterfaces()).flat().find((entry) => entry && !entry.internal && entry.family === "IPv4")?.address;
 
-export type PiHost = Awaited<ReturnType<typeof startPiHost>>;
+export type AiuoHost = Awaited<ReturnType<typeof startAiuoHost>>;
 
-/** A real computer as a phone sees it: `pi-host` on this machine's address, with a folder of its own. */
-export async function startPiHost(options: { projects?: string[]; port?: number } = {}) {
+/** A real computer as a phone sees it: `aiuo-host` on this machine's address, with a folder of its own. */
+export async function startAiuoHost(options: { projects?: string[]; port?: number } = {}) {
   // Short on purpose: the Host's admin socket path has a system limit.
   const dir = await realpath(await mkdtemp(join(tmpdir(), "aiuo-")));
   const projects = Object.fromEntries((options.projects ?? ["project"]).map((name) => [name, join(dir, name)]));
@@ -36,11 +36,11 @@ export async function startPiHost(options: { projects?: string[]; port?: number 
     child = started;
     port = await new Promise<number>((ready, fail) => {
       let output = "";
-      started.once("exit", (code) => fail(new Error(`pi-host exited with ${code}: ${output}`)));
+      started.once("exit", (code) => fail(new Error(`aiuo-host exited with ${code}: ${output}`)));
       started.stdout!.on("data", (chunk) => {
         output += String(chunk);
-        const line = output.split("\n").find((entry) => entry.startsWith("PI_HOST_READY ") && entry.endsWith("}"));
-        if (line) ready((JSON.parse(line.slice("PI_HOST_READY ".length)) as { port: number }).port);
+        const line = output.split("\n").find((entry) => entry.startsWith("AIUO_HOST_READY ") && entry.endsWith("}"));
+        if (line) ready((JSON.parse(line.slice("AIUO_HOST_READY ".length)) as { port: number }).port);
       });
     });
   }

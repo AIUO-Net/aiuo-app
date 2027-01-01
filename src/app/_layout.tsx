@@ -1,9 +1,9 @@
 import { useLocales } from "expo-localization";
 import { NavigationBar } from "expo-navigation-bar";
-import { Stack } from "expo-router";
+import { DarkTheme, DefaultTheme, Stack, ThemeProvider, type Theme } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import * as SystemUI from "expo-system-ui";
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import { Platform, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
@@ -24,35 +24,54 @@ export default function Layout() {
   const started = useStarted();
   const locales = useLocales();
   const activeLocale = useLocale();
+  // Match the native navigation controller container to the active theme so pop transitions never flash DefaultTheme's light background along the edge.
+  const navTheme = useMemo<Theme>(() => {
+    const base = dark ? DarkTheme : DefaultTheme;
+    return {
+      ...base,
+      dark,
+      colors: {
+        ...base.colors,
+        primary: c.ink,
+        background: c.plate,
+        card: c.surface,
+        text: c.ink,
+        border: c.line,
+        notification: c.signal,
+      },
+    };
+  }, [c, dark]);
   useEffect(() => startMachines(), []);
   useEffect(() => syncSystemLocale(locales[0]?.languageCode ?? null), [locales]);
   useEffect(() => void SystemUI.setBackgroundColorAsync(c.plate), [c.plate]);
   return (
     <GestureHandlerRootView style={{ flex: 1, backgroundColor: c.plate }}>
-      <KeyboardProvider>
-        <StatusBar style={dark ? "light" : "dark"} />
-        <NavigationBar style={dark ? "light" : "dark"} />
-        <View key={activeLocale} style={{ flex: 1, flexDirection: "row" }}>
-          {wide && started ? <View style={{ width: 348 }}><Conversations aside /></View> : null}
-          <View style={{ flex: 1 }}>
-            <Stack
-              screenOptions={{
-                headerShown: false,
-                contentStyle: { backgroundColor: c.plate },
-                gestureEnabled: !wide,
-                ...(Platform.OS === "ios" ? { fullScreenGestureEnabled: !wide } : {}),
-                animation: wide ? (Platform.OS === "ios" ? "none" : "fade") : Platform.OS === "android" ? "ios_from_right" : "default",
-                animationDuration: wide ? 140 : 280,
-              }}
-            >
-              {/* Both slide: a screen that fades in would arrive without its glass on iOS. */}
-              <Stack.Screen name="new" options={{ animation: "slide_from_bottom", animationDuration: 260 }} />
-              <Stack.Screen name="pair" options={{ animation: "slide_from_bottom", animationDuration: 260 }} />
-            </Stack>
+      <ThemeProvider value={navTheme}>
+        <KeyboardProvider>
+          <StatusBar style={dark ? "light" : "dark"} />
+          <NavigationBar style={dark ? "light" : "dark"} />
+          <View key={activeLocale} style={{ flex: 1, flexDirection: "row", backgroundColor: c.plate }}>
+            {wide && started ? <View style={{ width: 348 }}><Conversations aside /></View> : null}
+            <View style={{ flex: 1, backgroundColor: c.plate }}>
+              <Stack
+                screenOptions={{
+                  headerShown: false,
+                  contentStyle: { backgroundColor: c.plate },
+                  gestureEnabled: !wide,
+                  ...(Platform.OS === "ios" ? { fullScreenGestureEnabled: !wide } : {}),
+                  animation: wide ? (Platform.OS === "ios" ? "none" : "fade") : Platform.OS === "android" ? "ios_from_right" : "default",
+                  animationDuration: wide ? 140 : 280,
+                }}
+              >
+                {/* Both slide: a screen that fades in would arrive without its glass on iOS. */}
+                <Stack.Screen name="new" options={{ animation: "slide_from_bottom", animationDuration: 260 }} />
+                <Stack.Screen name="pair" options={{ animation: "slide_from_bottom", animationDuration: 260 }} />
+              </Stack>
+            </View>
           </View>
-        </View>
-        <ToastHost />
-      </KeyboardProvider>
+          <ToastHost />
+        </KeyboardProvider>
+      </ThemeProvider>
     </GestureHandlerRootView>
   );
 }

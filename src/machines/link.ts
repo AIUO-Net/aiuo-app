@@ -1,11 +1,12 @@
 import {
-  RacpClient, RacpError, createRacpFeed, noiseTransport, rolesAllowOperation,
+  RacpClient, RacpError, createRacpFeed, rolesAllowOperation,
   type ClientTransportFactory, type LanConversation, type RacpEventEnvelope, type RacpOperation, type RacpParams, type RacpResult,
 } from "@/racp";
 import { newId } from "@/lib/id";
 import { createStore } from "@/lib/store";
 
 import { appendPage, applyFirstPage } from "./catalog";
+import { createNoiseTransport } from "./noise-transport";
 import type { LinkState, Machine, Waiting } from "./types";
 
 const REFRESH_MS = 250;
@@ -107,7 +108,7 @@ export class MachineLink {
 
   /**
    * Start a conversation in a project of `project/catalog`, or in none.
-   * `pi-host` lists projects under ids its own `session/create` refuses, so a
+   * `aiuo-host` lists projects under ids its own `session/create` refuses, so a
    * refused one is asked for again by its folder.
    */
   async createSession(projectId: string | null, idempotencyKey: string, model?: { providerId: string; modelId: string } | null): Promise<string> {
@@ -311,7 +312,7 @@ export class MachineLink {
       let failure: unknown = new RacpError("REMOTE_CONNECTION_FAILED", "no address", { retriable: true });
       for (const url of [...this.endpoints]) {
         try {
-          const transport = await noiseTransport({
+          const transport = await createNoiseTransport({
             url, hostId, hostPublicKey, token, ...(this.deps.WebSocket ? { WebSocket: this.deps.WebSocket } : {}),
           })();
           if (url !== this.endpoints[0]) this.endpoints = [url, ...this.endpoints.filter((endpoint) => endpoint !== url)];

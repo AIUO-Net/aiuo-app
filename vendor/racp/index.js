@@ -1,4 +1,4 @@
-// ../PI-Desktop/packages/racp-client/src/base64.ts
+// ../PI-Desktop-worktrees/rename-aiuo-host/packages/racp-client/src/base64.ts
 var ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 var base64urlnopad = {
   encode(bytes) {
@@ -30,7 +30,7 @@ var base64urlnopad = {
   }
 };
 
-// ../PI-Desktop/packages/shared/src/racp/core.ts
+// ../PI-Desktop-worktrees/rename-aiuo-host/packages/shared/src/racp/core.ts
 import Type from "typebox";
 var RACP_PROTOCOL_VERSION = "1.1";
 var RACP_CHUNK_BYTES = 512 * 1024;
@@ -55,7 +55,7 @@ var RacpCursorSchema = Type.Object({
   sequence: Type.Integer({ minimum: 0 })
 });
 
-// ../PI-Desktop/packages/shared/src/racp/errors.ts
+// ../PI-Desktop-worktrees/rename-aiuo-host/packages/shared/src/racp/errors.ts
 var RACP_ERROR_CODES = {
   UNAUTHORIZED: { retriable: false },
   PAIRING_FAILED: { retriable: false },
@@ -82,7 +82,7 @@ var RACP_ERROR_CODES = {
   INTERNAL: { retriable: "maybe" }
 };
 
-// ../PI-Desktop/packages/shared/src/racp/events.ts
+// ../PI-Desktop-worktrees/rename-aiuo-host/packages/shared/src/racp/events.ts
 import Type2 from "typebox";
 var RacpEventScopeSchema = Type2.Union([Type2.Literal("session"), Type2.Literal("host")]);
 var RacpEventKindSchema = Type2.Union([Type2.Literal("session.created"), Type2.Literal("session.changed"), Type2.Literal("session.archived"), Type2.Literal("host.changed"), Type2.Literal("turn.queued"), Type2.Literal("turn.started"), Type2.Literal("turn.completed"), Type2.Literal("turn.interrupted"), Type2.Literal("turn.failed"), Type2.Literal("turn.canceled"), Type2.Literal("turn.activity"), Type2.Literal("item.started"), Type2.Literal("item.delta"), Type2.Literal("item.completed"), Type2.Literal("tool.progress"), Type2.Literal("terminal.changed"), Type2.Literal("terminal.output"), Type2.Literal("approval.requested"), Type2.Literal("approval.resolved"), Type2.Literal("input.requested"), Type2.Literal("input.resolved"), Type2.Literal("resync.required")]);
@@ -114,7 +114,7 @@ var RacpEventEnvelopeSchema = Type2.Object({
   payload: Type2.Unknown()
 });
 
-// ../PI-Desktop/packages/shared/src/racp/initialize.ts
+// ../PI-Desktop-worktrees/rename-aiuo-host/packages/shared/src/racp/initialize.ts
 import Type3 from "typebox";
 var RacpClientCapabilitiesSchema = Type3.Object({
   eventReplay: Type3.Optional(Type3.Boolean()),
@@ -183,7 +183,7 @@ var RacpInitializeParamsSchema = Type3.Object({
   capabilities: RacpClientCapabilitiesSchema,
   maxReceiveBytes: Type3.Optional(Type3.Integer({ minimum: 1 }))
 });
-var RacpHostKindSchema = Type3.Union([Type3.Literal("desktop"), Type3.Literal("pi-host")]);
+var RacpHostKindSchema = Type3.Union([Type3.Literal("desktop"), Type3.Literal("aiuo-host"), Type3.Literal("pi-host")]);
 var RacpInitializeResultSchema = Type3.Object({
   protocolVersion: Type3.String({ minLength: 1 }),
   server: Type3.Object({
@@ -206,16 +206,16 @@ var RacpInitializeResultSchema = Type3.Object({
   policy: RacpPolicySchema
 });
 
-// ../PI-Desktop/packages/shared/src/racp/operations/admin.ts
+// ../PI-Desktop-worktrees/rename-aiuo-host/packages/shared/src/racp/operations/admin.ts
 import Type16 from "typebox";
 
-// ../PI-Desktop/packages/shared/src/secret-refs.ts
+// ../PI-Desktop-worktrees/rename-aiuo-host/packages/shared/src/secret-refs.ts
 var JEV_API_KEY_SECRET_REF = "secret:app:typesafe-jev";
 
-// ../PI-Desktop/packages/shared/src/racp/operations/capabilities.ts
+// ../PI-Desktop-worktrees/rename-aiuo-host/packages/shared/src/racp/operations/capabilities.ts
 import Type5 from "typebox";
 
-// ../PI-Desktop/packages/shared/src/racp/operations/common.ts
+// ../PI-Desktop-worktrees/rename-aiuo-host/packages/shared/src/racp/operations/common.ts
 import Type4 from "typebox";
 var strict = { additionalProperties: false };
 var Id = Type4.String({ minLength: 1 });
@@ -224,12 +224,12 @@ var EmptyParams = Type4.Object({});
 var OkResult = Type4.Object({ ok: Type4.Boolean() });
 var typed = () => Type4.Unsafe({});
 
-// ../PI-Desktop/packages/shared/src/racp/operations/define.ts
+// ../PI-Desktop-worktrees/rename-aiuo-host/packages/shared/src/racp/operations/define.ts
 function defineOperation(definition) {
   return definition;
 }
 
-// ../PI-Desktop/packages/shared/src/racp/operations/capabilities.ts
+// ../PI-Desktop-worktrees/rename-aiuo-host/packages/shared/src/racp/operations/capabilities.ts
 var record = () => Type5.Unsafe({ type: "object" });
 var Text = Type5.String({ maxLength: 8192 });
 var Level = Type5.Union([Type5.Literal("global"), Type5.Literal("project")]);
@@ -369,7 +369,7 @@ var capabilityOperations = {
   })
 };
 
-// ../PI-Desktop/packages/shared/src/racp/operations/plugins.ts
+// ../PI-Desktop-worktrees/rename-aiuo-host/packages/shared/src/racp/operations/plugins.ts
 import Type6 from "typebox";
 var record2 = () => Type6.Unsafe({ type: "object" });
 var Text2 = Type6.String({ maxLength: 8192 });
@@ -451,16 +451,16 @@ var pluginOperations = {
   "market/reviews": defineOperation({ ...read2, params: Type6.Object({ query: record2() }, strict), result: typed() })
 };
 
-// ../PI-Desktop/packages/shared/src/racp/operations/plugin-ui.ts
+// ../PI-Desktop-worktrees/rename-aiuo-host/packages/shared/src/racp/operations/plugin-ui.ts
 import Type8 from "typebox";
 
-// ../PI-Desktop/packages/shared/src/racp/operations/browser.ts
+// ../PI-Desktop-worktrees/rename-aiuo-host/packages/shared/src/racp/operations/browser.ts
 import Type7 from "typebox";
 
-// ../PI-Desktop/packages/shared/src/types/workpanel.ts
+// ../PI-Desktop-worktrees/rename-aiuo-host/packages/shared/src/types/workpanel.ts
 var BROWSER_ACTIONS = ["back", "forward", "reload", "stop"];
 
-// ../PI-Desktop/packages/shared/src/racp/operations/browser.ts
+// ../PI-Desktop-worktrees/rename-aiuo-host/packages/shared/src/racp/operations/browser.ts
 var RACP_BROWSER_KEYS = ["Enter", "Backspace", "Tab", "Escape", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
 var at = Type7.Number({ minimum: 0, maximum: 1 });
 var by = Type7.Number({ minimum: -10, maximum: 10 });
@@ -494,7 +494,7 @@ var browserOperations = {
   })
 };
 
-// ../PI-Desktop/packages/shared/src/racp/operations/plugin-ui.ts
+// ../PI-Desktop-worktrees/rename-aiuo-host/packages/shared/src/racp/operations/plugin-ui.ts
 var side = Type8.Integer({ minimum: 200, maximum: 4e3 });
 var size = { width: side, height: side };
 var Opened = typed();
@@ -522,7 +522,7 @@ var pluginUiOperations = {
   })
 };
 
-// ../PI-Desktop/packages/shared/src/racp/operations/agent-work.ts
+// ../PI-Desktop-worktrees/rename-aiuo-host/packages/shared/src/racp/operations/agent-work.ts
 import Type9 from "typebox";
 var Text3 = Type9.String({ minLength: 1, maxLength: 2e5 });
 var SessionId = Type9.Object({ sessionId: Id }, strict);
@@ -595,7 +595,7 @@ var agentWorkOperations = {
   "voice/updateSettings": defineOperation({ ...owned, params: Type9.Object({ settings: Type9.Unsafe({ type: "object" }) }, strict), result: OkResult })
 };
 
-// ../PI-Desktop/packages/shared/src/racp/operations/live-voice.ts
+// ../PI-Desktop-worktrees/rename-aiuo-host/packages/shared/src/racp/operations/live-voice.ts
 import Type10 from "typebox";
 var count = Type10.Integer({ minimum: 0 });
 var client = { clientId: Id };
@@ -661,7 +661,7 @@ var liveVoiceOperations = {
   "voice/liveWorkCancelQueuedOperation": defineOperation({ ...live, params: operation, result: typed() })
 };
 
-// ../PI-Desktop/packages/shared/src/racp/operations/conversations.ts
+// ../PI-Desktop-worktrees/rename-aiuo-host/packages/shared/src/racp/operations/conversations.ts
 import Type11 from "typebox";
 var Text4 = Type11.String({ minLength: 1, maxLength: 2e5 });
 var SessionId2 = Type11.Object({ sessionId: Id }, strict);
@@ -755,7 +755,7 @@ var conversationOperations = {
   })
 };
 
-// ../PI-Desktop/packages/shared/src/racp/operations/projects.ts
+// ../PI-Desktop-worktrees/rename-aiuo-host/packages/shared/src/racp/operations/projects.ts
 import Type12 from "typebox";
 var Path = Type12.String({ minLength: 1, maxLength: 4096 });
 var Name = Type12.String({ minLength: 1, maxLength: 200 });
@@ -793,7 +793,7 @@ var projectOperations = {
   "project/clone": defineOperation({ ...create3, params: Type12.Object({ url: Type12.String({ minLength: 1, maxLength: 4096 }), parentPath: Path }, strict), result: typed() })
 };
 
-// ../PI-Desktop/packages/shared/src/racp/operations/scheduled.ts
+// ../PI-Desktop-worktrees/rename-aiuo-host/packages/shared/src/racp/operations/scheduled.ts
 import Type13 from "typebox";
 var Text5 = Type13.String({ maxLength: 8192 });
 var nullable2 = (schema) => Type13.Optional(Type13.Union([schema, Type13.Null()]));
@@ -849,7 +849,7 @@ var scheduledOperations = {
   })
 };
 
-// ../PI-Desktop/packages/shared/src/racp/operations/sync.ts
+// ../PI-Desktop-worktrees/rename-aiuo-host/packages/shared/src/racp/operations/sync.ts
 import Type14 from "typebox";
 var record3 = () => Type14.Unsafe({ type: "object" });
 var read7 = { role: "owner", idempotency: "none", params: EmptyParams };
@@ -881,7 +881,7 @@ var configSyncOperations = {
   "configSync/disconnect": defineOperation({ ...write6, result: State })
 };
 
-// ../PI-Desktop/packages/shared/src/racp/operations/system.ts
+// ../PI-Desktop-worktrees/rename-aiuo-host/packages/shared/src/racp/operations/system.ts
 import Type15 from "typebox";
 var read8 = { role: "owner", idempotency: "none", params: EmptyParams };
 var write7 = { role: "owner", idempotency: "natural", params: EmptyParams };
@@ -925,7 +925,7 @@ var notificationOperations = {
   "notification/clear": defineOperation({ role: "controller", idempotency: "natural", params: EmptyParams, result: OkResult })
 };
 
-// ../PI-Desktop/packages/shared/src/racp/operations/admin.ts
+// ../PI-Desktop-worktrees/rename-aiuo-host/packages/shared/src/racp/operations/admin.ts
 var record4 = () => Type16.Unsafe({ type: "object" });
 var Text6 = Type16.String({ maxLength: 8192 });
 var Secret = Type16.String({ maxLength: 16384 });
@@ -1128,7 +1128,7 @@ var adminOperations = {
   })
 };
 
-// ../PI-Desktop/packages/shared/src/racp/operations/catalog.ts
+// ../PI-Desktop-worktrees/rename-aiuo-host/packages/shared/src/racp/operations/catalog.ts
 import Type17 from "typebox";
 var ListParams = {
   query: Type17.Optional(Type17.String({ maxLength: 200 })),
@@ -1213,10 +1213,10 @@ var catalogOperations = {
   })
 };
 
-// ../PI-Desktop/packages/shared/src/racp/operations/connection.ts
+// ../PI-Desktop-worktrees/rename-aiuo-host/packages/shared/src/racp/operations/connection.ts
 import Type19 from "typebox";
 
-// ../PI-Desktop/packages/shared/src/racp/resources.ts
+// ../PI-Desktop-worktrees/rename-aiuo-host/packages/shared/src/racp/resources.ts
 import Type18 from "typebox";
 var RacpSessionSchema = Type18.Object({
   id: Type18.String({ minLength: 1 }),
@@ -1380,7 +1380,7 @@ var RacpSessionSnapshotSchema = Type18.Object({
   generatedAt: Type18.String()
 });
 
-// ../PI-Desktop/packages/shared/src/racp/operations/connection.ts
+// ../PI-Desktop-worktrees/rename-aiuo-host/packages/shared/src/racp/operations/connection.ts
 var connectionOperations = {
   "connection/initialize": defineOperation({
     role: "authenticated",
@@ -1458,7 +1458,7 @@ var connectionOperations = {
   })
 };
 
-// ../PI-Desktop/packages/shared/src/racp/operations/session.ts
+// ../PI-Desktop-worktrees/rename-aiuo-host/packages/shared/src/racp/operations/session.ts
 import Type20 from "typebox";
 var SessionResult = Type20.Object({ session: RacpSessionSchema });
 var TurnResult = Type20.Object({ turn: RacpTurnSchema });
@@ -1656,10 +1656,10 @@ var turnOperations = {
   })
 };
 
-// ../PI-Desktop/packages/shared/src/racp/operations/workspace.ts
+// ../PI-Desktop-worktrees/rename-aiuo-host/packages/shared/src/racp/operations/workspace.ts
 import Type23 from "typebox";
 
-// ../PI-Desktop/packages/shared/src/racp-workspace-files.ts
+// ../PI-Desktop-worktrees/rename-aiuo-host/packages/shared/src/racp-workspace-files.ts
 import Type21 from "typebox";
 import * as Value from "typebox/value";
 var path = Type21.String({ minLength: 1, maxLength: 4096 });
@@ -1698,7 +1698,7 @@ var read9 = Type21.Union([
 ]);
 var encoder = new TextEncoder();
 
-// ../PI-Desktop/packages/shared/src/racp/workspace.ts
+// ../PI-Desktop-worktrees/rename-aiuo-host/packages/shared/src/racp/workspace.ts
 import Type22 from "typebox";
 var WorkspacePluginFilesRequestSchema = Type22.Object({
   path: Type22.String({ minLength: 1, maxLength: 4096 }),
@@ -1736,7 +1736,7 @@ var WorkspaceToolAbortSchema = Type22.Object({
   toolCallId: Type22.String({ minLength: 1, maxLength: 256 })
 }, { additionalProperties: false });
 
-// ../PI-Desktop/packages/shared/src/racp/operations/workspace.ts
+// ../PI-Desktop-worktrees/rename-aiuo-host/packages/shared/src/racp/operations/workspace.ts
 var PathParams = Type23.Object({ sessionId: Id, path: Type23.Optional(Type23.String()) });
 var size2 = Type23.Integer({ minimum: 1, maximum: 1e3 });
 var workspaceOperations = {
@@ -1849,7 +1849,7 @@ var terminalOperations = {
   })
 };
 
-// ../PI-Desktop/packages/shared/src/racp/operations/index.ts
+// ../PI-Desktop-worktrees/rename-aiuo-host/packages/shared/src/racp/operations/index.ts
 var RACP_OPERATIONS = {
   ...connectionOperations,
   ...workspaceOperations,
@@ -1867,7 +1867,7 @@ function rolesAllowOperation(roles, operation2) {
   return roles.includes(required);
 }
 
-// ../PI-Desktop/packages/shared/src/racp/racp-error.ts
+// ../PI-Desktop-worktrees/rename-aiuo-host/packages/shared/src/racp/racp-error.ts
 var RacpError = class extends Error {
   code;
   retriable;
@@ -1894,12 +1894,12 @@ function isRacpError(value) {
   return value instanceof RacpError;
 }
 
-// ../PI-Desktop/packages/shared/src/racp/wire.ts
+// ../PI-Desktop-worktrees/rename-aiuo-host/packages/shared/src/racp/wire.ts
 var RACP_EVENT_NOTIFICATION = "session/event";
 var RACP_SUBSCRIPTION_CLOSED_NOTIFICATION = "events/closed";
 var RACP_INITIALIZED_NOTIFICATION = "notifications/initialized";
 
-// ../PI-Desktop/packages/shared/src/racp/jsonrpc.ts
+// ../PI-Desktop-worktrees/rename-aiuo-host/packages/shared/src/racp/jsonrpc.ts
 var JSON_RPC_CODES = {
   parseError: -32700,
   invalidRequest: -32600,
@@ -1947,7 +1947,7 @@ function errorFromObject(error) {
   return new RacpError(code, error.message);
 }
 
-// ../PI-Desktop/packages/racp-client/src/keepalive.ts
+// ../PI-Desktop-worktrees/rename-aiuo-host/packages/racp-client/src/keepalive.ts
 var KEEPALIVE_IDLE_MS = 1e4;
 var KEEPALIVE_TIMEOUT_MS = 2e4;
 var KEEPALIVE_WAKE_TIMEOUT_MS = 8e3;
@@ -1996,7 +1996,7 @@ function createKeepalive(options) {
   };
 }
 
-// ../PI-Desktop/packages/racp-client/src/client.ts
+// ../PI-Desktop-worktrees/rename-aiuo-host/packages/racp-client/src/client.ts
 var RacpClient = class {
   constructor(options) {
     this.options = options;
@@ -2348,7 +2348,7 @@ function toRacpError(error, fallbackCode) {
   return new RacpError(code, error instanceof Error ? error.message : String(error), { retriable });
 }
 
-// ../PI-Desktop/packages/racp-client/src/subscriptions.ts
+// ../PI-Desktop-worktrees/rename-aiuo-host/packages/racp-client/src/subscriptions.ts
 function createRacpSubscriptions(options) {
   const { client: client2, alive, handle, recover, log } = options;
   const streams = /* @__PURE__ */ new Map();
@@ -2455,7 +2455,7 @@ function createRacpSubscriptions(options) {
   };
 }
 
-// ../PI-Desktop/packages/racp-client/src/feed.ts
+// ../PI-Desktop-worktrees/rename-aiuo-host/packages/racp-client/src/feed.ts
 function createRacpFeed(options) {
   const { client: client2 } = options;
   const watched = /* @__PURE__ */ new Set();
@@ -2545,7 +2545,7 @@ function createRacpFeed(options) {
   };
 }
 
-// ../PI-Desktop/packages/racp-client/src/noise.ts
+// ../PI-Desktop-worktrees/rename-aiuo-host/packages/racp-client/src/noise.ts
 import { chacha20poly1305 } from "@noble/ciphers/chacha.js";
 import { x25519 } from "@noble/curves/ed25519.js";
 import { hkdf } from "@noble/hashes/hkdf.js";
@@ -2697,7 +2697,7 @@ function noisePrologue(subprotocol, hostId) {
   return new TextEncoder().encode(`${subprotocol}\0${hostId}`);
 }
 
-// ../PI-Desktop/packages/racp-client/src/native.ts
+// ../PI-Desktop-worktrees/rename-aiuo-host/packages/racp-client/src/native.ts
 var PAIRING_PREFIX = "aiuo://pair#";
 function formatPairingUri(pairing) {
   return PAIRING_PREFIX + base64urlnopad.encode(new TextEncoder().encode(JSON.stringify({ v: 1, ...pairing })));
@@ -2800,7 +2800,7 @@ async function pairNativeDevice(pairing, options) {
   throw failure;
 }
 
-// ../PI-Desktop/packages/racp-client/src/websocket.ts
+// ../PI-Desktop-worktrees/rename-aiuo-host/packages/racp-client/src/websocket.ts
 function webSocketTransport(options) {
   return () => new Promise((resolve, reject) => {
     const socket = new (options.WebSocket ?? WebSocket)(options.url, [RACP_WS_SUBPROTOCOL]);
@@ -2833,7 +2833,7 @@ function webSocketTransport(options) {
   });
 }
 
-// ../PI-Desktop/packages/shared/src/lan-webui.ts
+// ../PI-Desktop-worktrees/rename-aiuo-host/packages/shared/src/lan-webui.ts
 var LAN_TEMPORARY_PROJECT = "__temporary__";
 var LAN_ATTACHMENT_LIMITS = { count: 5, fileBytes: 10 * 1024 * 1024, totalBytes: 20 * 1024 * 1024 };
 function deviceAccessLevel(roles) {

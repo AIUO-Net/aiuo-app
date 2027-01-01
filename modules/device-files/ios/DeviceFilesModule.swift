@@ -1,11 +1,15 @@
 import ExpoModulesCore
 import Photos
+import PhotosUI
 import UIKit
 import UniformTypeIdentifiers
 
 private let kBookmarksKey = "aiuo.device_files.bookmarks.v1"
 private let kDefaultMaxReadBytes = 512 * 1024
 private let kDefaultMaxEntries = 200
+private let kMaxAttachmentBytes = 12 * 1024 * 1024
+private let kMaxTextAttachmentBytes = 256 * 1024
+private let kSupportedDirectImageMimes: Set<String> = ["image/jpeg", "image/png", "image/gif", "image/webp"]
 
 private struct StoredFolder: Codable {
   let id: String
@@ -13,24 +17,66 @@ private struct StoredFolder: Codable {
   let bookmarkBase64: String
 }
 
-private final class FolderPickerDelegate: NSObject, UIDocumentPickerDelegate {
-  private let onFinish: (URL?) -> Void
+private final class FolderPickerDelegate: NSObject, UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate {
+  private var onFinish: ((URL?) -> Void)?
 
   init(onFinish: @escaping (URL?) -> Void) {
     self.onFinish = onFinish
   }
 
+  func cancel() {
+    complete(with: nil)
+  }
+
+  private func complete(with url: URL?) {
+    guard let callback = onFinish else { return }
+    onFinish = nil
+    callback(url)
+  }
+
   func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-    onFinish(urls.first)
+    complete(with: urls.first)
   }
 
   func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-    onFinish(nil)
+    complete(with: nil)
+  }
+
+  func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+    complete(with: nil)
+  }
+}
+
+private final class PhotoPickerDelegate: NSObject, PHPickerViewControllerDelegate, UIAdaptivePresentationControllerDelegate {
+  private var onFinish: ((PHPickerResult?) -> Void)?
+
+  init(onFinish: @escaping (PHPickerResult?) -> Void) {
+    self.onFinish = onFinish
+  }
+
+  func cancel() {
+    complete(with: nil)
+  }
+
+  private func complete(with result: PHPickerResult?) {
+    guard let callback = onFinish else { return }
+    onFinish = nil
+    callback(result)
+  }
+
+  func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+    picker.dismiss(animated: true)
+    complete(with: results.first)
+  }
+
+  func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+    complete(with: nil)
   }
 }
 
 public class DeviceFilesModule: Module {
   private var activePickerDelegate: FolderPickerDelegate?
+  private var activePhotoPickerDelegate: PhotoPickerDelegate?
 
   private func documentsURL() -> URL {
     let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
@@ -151,17 +197,154 @@ public class DeviceFilesModule: Module {
   }
 
   private func topViewController() -> UIViewController? {
-    guard let rootVC = UIApplication.shared.connectedScenes
-      .compactMap({ $0 as? UIWindowScene })
-      .flatMap({ $0.windows })
-      .first(where: { $0.isKeyWindow })?.rootViewController else {
+    let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+    let activeScenes = scenes.filter { $0.activationState == .foregroundActive }
+    let orderedScenes = activeScenes.isEmpty ? scenes : activeScenes
+    let windows = orderedScenes.flatMap { $0.windows }
+    guard let rootVC = (
+      windows.first(where: { $0.isKeyWindow }) ??
+      windows.first(where: { !$0.isHidden && $0.rootViewController != nil })
+    )?.rootViewController else {
       return nil
     }
     var topVC = rootVC
-    while let presented = topVC.presentedViewController {
+    while let presented = topVC.presentedViewController, !presented.isBeingDismissed {
       topVC = presented
     }
     return topVC
+  }
+
+  private func normalizedImageMime(_ rawMime: String?, fallbackData: Data) -> String {
+    if let mime = rawMime?.lowercased() {
+      if mime == "image/jpg" { return "image/jpeg" }
+      if mime.hasPrefix("image/") { return mime }
+    }
+    let bytes = [UInt8](fallbackData.prefix(12))
+    if bytes.count >= 4 && bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47 {
+      return "image/png"
+    }
+    if bytes.count >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF {
+      return "image/jpeg"
+    }
+    if bytes.count >= 4 && bytes[0] == 0x47 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x38 {
+      return "image/gif"
+    }
+    if bytes.count >= 12 &&
+      bytes[0] == 0x52 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x46 &&
+      bytes[8] == 0x57 && bytes[9] == 0x45 && bytes[10] == 0x42 && bytes[11] == 0x50 {
+      return "image/webp"
+    }
+    return "image/jpeg"
+  }
+
+  private func normalizedImageFileName(suggestedName: String?, fallbackURL: URL?, mimeType: String) -> String {
+    let ext: String
+    switch mimeType.lowercased() {
+    case "image/png": ext = "png"
+    case "image/gif": ext = "gif"
+    case "image/webp": ext = "webp"
+    default: ext = "jpg"
+    }
+    let candidate = suggestedName?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let rawBase = (candidate?.isEmpty == false ? candidate : nil)
+      ?? fallbackURL?.deletingPathExtension().lastPathComponent
+    let cleanBase: String
+    if let rawBase = rawBase, !rawBase.isEmpty {
+      let stripped = URL(fileURLWithPath: rawBase).deletingPathExtension().lastPathComponent
+      cleanBase = stripped.isEmpty ? "photo" : stripped
+    } else {
+      cleanBase = "photo"
+    }
+    return "\(cleanBase).\(ext)"
+  }
+
+  private func jpegDataNormalized(_ image: UIImage, quality: CGFloat = 0.88) -> Data? {
+    if image.imageOrientation == .up {
+      return image.jpegData(compressionQuality: quality)
+    }
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = image.scale
+    let renderer = UIGraphicsImageRenderer(size: image.size, format: format)
+    let normalized = renderer.image { _ in
+      image.draw(in: CGRect(origin: .zero, size: image.size))
+    }
+    return normalized.jpegData(compressionQuality: quality)
+  }
+
+  private func resolvePickedImageData(
+    rawData: Data,
+    rawMime: String?,
+    suggestedName: String?,
+    fallbackURL: URL?,
+    promise: Promise
+  ) {
+    var finalData = rawData
+    var finalMime = self.normalizedImageMime(rawMime, fallbackData: rawData)
+    if !kSupportedDirectImageMimes.contains(finalMime),
+       let image = UIImage(data: rawData),
+       let jpeg = self.jpegDataNormalized(image) {
+      finalData = jpeg
+      finalMime = "image/jpeg"
+    }
+    if finalData.count > kMaxAttachmentBytes {
+      promise.resolve(["ok": false, "error": "File exceeds 12 MB limit"])
+      return
+    }
+    let name = self.normalizedImageFileName(suggestedName: suggestedName, fallbackURL: fallbackURL, mimeType: finalMime)
+    promise.resolve([
+      "ok": true,
+      "kind": "image",
+      "name": name,
+      "mimeType": finalMime,
+      "size": finalData.count,
+      "base64": finalData.base64EncodedString(),
+    ])
+  }
+
+  private func loadPickedPhoto(_ result: PHPickerResult, promise: Promise) {
+    let provider = result.itemProvider
+    let suggestedName = provider.suggestedName
+    let preferredTypes: [UTType] = [.png, .jpeg, .webP, .gif]
+    let targetType = preferredTypes.first(where: { provider.hasItemConformingToTypeIdentifier($0.identifier) }) ?? .image
+
+    let fallbackLoadUIImage: () -> Void = {
+      guard provider.canLoadObject(ofClass: UIImage.self) else {
+        promise.resolve(["ok": false, "error": "Could not load selected image"])
+        return
+      }
+      provider.loadObject(ofClass: UIImage.self) { object, error in
+        guard let image = object as? UIImage, let jpeg = self.jpegDataNormalized(image) else {
+          promise.resolve(["ok": false, "error": error?.localizedDescription ?? "Could not decode selected image"])
+          return
+        }
+        self.resolvePickedImageData(
+          rawData: jpeg,
+          rawMime: "image/jpeg",
+          suggestedName: suggestedName,
+          fallbackURL: nil,
+          promise: promise
+        )
+      }
+    }
+
+    if provider.hasItemConformingToTypeIdentifier(targetType.identifier) {
+      provider.loadFileRepresentation(forTypeIdentifier: targetType.identifier) { url, error in
+        guard let url = url, let data = try? Data(contentsOf: url), !data.isEmpty else {
+          fallbackLoadUIImage()
+          return
+        }
+        let uti = UTType(filenameExtension: url.pathExtension) ?? targetType
+        self.resolvePickedImageData(
+          rawData: data,
+          rawMime: uti.preferredMIMEType,
+          suggestedName: suggestedName,
+          fallbackURL: url,
+          promise: promise
+        )
+      }
+    } else {
+      fallbackLoadUIImage()
+    }
   }
 
   public func definition() -> ModuleDefinition {
@@ -192,17 +375,14 @@ public class DeviceFilesModule: Module {
 
     AsyncFunction("pickFolder") { (promise: Promise) in
       DispatchQueue.main.async {
-        guard let rootVC = UIApplication.shared.connectedScenes
-          .compactMap({ $0 as? UIWindowScene })
-          .flatMap({ $0.windows })
-          .first(where: { $0.isKeyWindow })?.rootViewController else {
+        guard let topVC = self.topViewController() else {
           promise.resolve(["ok": false, "error": "Unable to present folder picker"])
           return
         }
-        var topVC = rootVC
-        while let presented = topVC.presentedViewController {
-          topVC = presented
-        }
+        self.activePickerDelegate?.cancel()
+        self.activePickerDelegate = nil
+        self.activePhotoPickerDelegate?.cancel()
+        self.activePhotoPickerDelegate = nil
 
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: [UTType.folder], asCopy: false)
         picker.allowsMultipleSelection = false
@@ -232,6 +412,7 @@ public class DeviceFilesModule: Module {
         }
         self.activePickerDelegate = delegate
         picker.delegate = delegate
+        picker.presentationController?.delegate = delegate
         topVC.present(picker, animated: true)
       }
     }
@@ -390,10 +571,37 @@ public class DeviceFilesModule: Module {
           promise.resolve(["ok": false, "error": "No active view controller"])
           return
         }
-        let types: [UTType] = kind == "image" ? [.image] : [.item]
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
+        self.activePickerDelegate?.cancel()
+        self.activePickerDelegate = nil
+        self.activePhotoPickerDelegate?.cancel()
+        self.activePhotoPickerDelegate = nil
+
+        if kind == "image" {
+          var config = PHPickerConfiguration()
+          config.selectionLimit = 1
+          config.filter = .images
+          config.preferredAssetRepresentationMode = .compatible
+          let picker = PHPickerViewController(configuration: config)
+          let delegate = PhotoPickerDelegate { [weak self] result in
+            guard let self = self else { return }
+            self.activePhotoPickerDelegate = nil
+            guard let result = result else {
+              promise.resolve(["ok": false, "cancelled": true])
+              return
+            }
+            self.loadPickedPhoto(result, promise: promise)
+          }
+          self.activePhotoPickerDelegate = delegate
+          picker.delegate = delegate
+          picker.presentationController?.delegate = delegate
+          root.present(picker, animated: true)
+          return
+        }
+
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true)
         picker.allowsMultipleSelection = false
-        let delegate = FolderPickerDelegate { url in
+        let delegate = FolderPickerDelegate { [weak self] url in
+          guard let self = self else { return }
           self.activePickerDelegate = nil
           guard let url = url else {
             promise.resolve(["ok": false, "cancelled": true])
@@ -401,22 +609,32 @@ public class DeviceFilesModule: Module {
           }
           do {
             let data = try Data(contentsOf: url)
-            if data.count > 12 * 1024 * 1024 {
+            if data.count > kMaxAttachmentBytes {
               promise.resolve(["ok": false, "error": "File exceeds 12 MB limit"])
               return
             }
             let uti = UTType(filenameExtension: url.pathExtension)
-            let mime = uti?.preferredMIMEType ?? (kind == "image" ? "image/jpeg" : "application/octet-stream")
-            let isImage = mime.lowercased().hasPrefix("image/")
+            let rawMime = uti?.preferredMIMEType ?? "application/octet-stream"
+            let isImage = rawMime.lowercased().hasPrefix("image/")
+            if isImage {
+              self.resolvePickedImageData(
+                rawData: data,
+                rawMime: rawMime,
+                suggestedName: url.lastPathComponent,
+                fallbackURL: url,
+                promise: promise
+              )
+              return
+            }
             var result: [String: Any] = [
               "ok": true,
-              "kind": isImage ? "image" : "file",
+              "kind": "file",
               "name": url.lastPathComponent,
-              "mimeType": mime,
+              "mimeType": rawMime,
               "size": data.count,
               "base64": data.base64EncodedString(),
             ]
-            if !isImage && data.count <= 256 * 1024 && !self.isBinary(data),
+            if data.count <= kMaxTextAttachmentBytes && !self.isBinary(data),
                let text = String(data: data, encoding: .utf8) {
               result["textContent"] = text
             }
@@ -427,6 +645,7 @@ public class DeviceFilesModule: Module {
         }
         self.activePickerDelegate = delegate
         picker.delegate = delegate
+        picker.presentationController?.delegate = delegate
         root.present(picker, animated: true)
       }
     }

@@ -146,8 +146,12 @@ export function layoutTranscript(messages: readonly RichMessage[]): Block[] {
     let end = index;
     let lastTool = -1;
     let foldThrough = -1;
+    const startTurnId = first.turnId;
     for (; end < topLevel.length && topLevel[end]!.role !== "user" && !topLevel[end]!.isCompaction; end += 1) {
-      if (topLevel[end]!.role === "tool") lastTool = end;
+      const current = topLevel[end]!;
+      // Separate turns with distinct `turnId`s (e.g. autonomous / Goal / continuation turns) just like PI-Desktop.
+      if (startTurnId && current.turnId && current.turnId !== startTurnId) break;
+      if (current.role === "tool") lastTool = end;
       else foldThrough = lastTool;
     }
     let carriedImages: ToolImage[] = [];

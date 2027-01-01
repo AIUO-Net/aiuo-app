@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["VoiceInputModule"]
+  },
+  "android": {
+    "modules": ["net.aiuo.voice.VoiceInputModule"]
+  }
+}
