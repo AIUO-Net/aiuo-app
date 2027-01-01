@@ -3,7 +3,9 @@ import { Pressable, type PressableProps, type StyleProp, type ViewStyle } from "
 import Animated, {
   Easing,
   FadeIn,
+  FadeInDown,
   FadeInUp,
+  FadeOut,
   LinearTransition,
   cancelAnimation,
   useAnimatedStyle,
@@ -135,6 +137,21 @@ export function Breathe({ children, style }: { children: ReactNode; style?: Styl
   }, [level, still]);
   const animated = useAnimatedStyle(() => ({ opacity: level.value }));
   return <Animated.View style={[style, animated]}>{children}</Animated.View>;
+}
+
+/**
+ * For a piece that comes and goes while the screen stays: a queued prompt, a notice,
+ * a chip. It unfolds from where it will sit and folds away faster than it came, so
+ * leaving never holds the eye longer than arriving did.
+ */
+export function useArrival() {
+  const still = useReducedMotion();
+  if (still) return {};
+  return {
+    entering: FadeInDown.duration(DURATION.base).easing(CRISP_EASE).withInitialValues({ opacity: 0, transform: [{ translateY: -6 }] }),
+    exiting: FadeOut.duration(DURATION.quick).easing(CRISP_EASE),
+    layout: LinearTransition.duration(DURATION.base).easing(CRISP_EASE),
+  } as const;
 }
 
 /** Rows that move to a new place in a list slide there instead of jumping. */

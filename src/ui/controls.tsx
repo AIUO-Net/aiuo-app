@@ -8,7 +8,7 @@ import { TAP, palettes, radius, space, type, useTheme } from "@/theme";
 
 import { GLASS, Glass } from "./Glass";
 import { Icon, type IconName } from "./Icon";
-import { Rise, SLIDE_SPRING, usePressScale } from "./motion";
+import { Breathe, Rise, SLIDE_SPRING, usePressScale } from "./motion";
 
 export const HAIR = StyleSheet.hairlineWidth;
 
@@ -194,6 +194,27 @@ export function Toggle({ value, onChange, disabled, label }: { value: boolean; o
       thumbColor={Platform.OS === "android" ? (value ? c.onInk : c.surface) : dark && value ? c.onInk : undefined}
       ios_backgroundColor={c.pressed}
     />
+  );
+}
+
+/** The shape of a list still on its way: rows that breathe where rows will be. */
+export function Skeleton({ rows = 4, mark = true }: { rows?: number; mark?: boolean }) {
+  const { c } = useTheme();
+  const shares = [0.62, 0.44, 0.7, 0.52, 0.58, 0.4];
+  return (
+    <Breathe>
+      <View accessible accessibilityLabel={t("loading")} accessibilityState={{ busy: true }} style={{ paddingHorizontal: space.l, paddingVertical: space.s }}>
+        {shares.slice(0, rows).map((share, index) => (
+          <View key={index} style={{ flexDirection: "row", alignItems: "center", gap: space.m, minHeight: 56 }}>
+            {mark ? <View style={{ width: 30, height: 30, borderRadius: 9, borderCurve: "continuous", backgroundColor: c.fill }} /> : null}
+            <View style={{ flex: 1, gap: 7 }}>
+              <View style={{ width: `${share * 100}%`, height: 13, borderRadius: 5, backgroundColor: c.fill }} />
+              <View style={{ width: "34%", height: 10, borderRadius: 4, backgroundColor: c.fill }} />
+            </View>
+          </View>
+        ))}
+      </View>
+    </Breathe>
   );
 }
 

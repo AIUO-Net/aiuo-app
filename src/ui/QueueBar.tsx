@@ -1,5 +1,6 @@
 import { feel } from "./feel";
-import { Text, View } from "react-native";
+import { Text } from "react-native";
+import Animated from "react-native-reanimated";
 
 import { t } from "@/i18n";
 import { newId } from "@/lib/id";
@@ -8,6 +9,7 @@ import { pickDeviceAttachment } from "@/models/native-device-files";
 import { space, type, useTheme } from "@/theme";
 
 import { HAIR, IconButton } from "./controls";
+import { useArrival } from "./motion";
 import { toast } from "./toast";
 
 export type QueueItem = {
@@ -37,12 +39,14 @@ export function QueueBar({
   onCancel(id: string): void;
 }) {
   const { c } = useTheme();
+  const arrival = useArrival();
   if (!items.length) return null;
   return (
     <>
       {items.map((item, index) => (
-        <View
+        <Animated.View
           key={item.id}
+          {...arrival}
           style={{
             flexDirection: "row",
             alignItems: "center",
@@ -54,8 +58,10 @@ export function QueueBar({
             borderBottomColor: c.line,
           }}
         >
-          <Text style={[type.label, { color: c.ink2, marginRight: space.xs }]}>{t("queued")}</Text>
-          <Text numberOfLines={1} style={[type.note, { color: c.ink, flex: 1, fontSize: 13, lineHeight: 19 }]}>
+          <Text style={[type.caption, { color: c.ink3, marginRight: space.xs, fontVariant: ["tabular-nums"] }]}>
+            {items.length > 1 ? `${t("queued")} ${index + 1}` : t("queued")}
+          </Text>
+          <Text numberOfLines={1} style={[type.note, { color: c.ink, flex: 1 }]}>
             {item.text}
           </Text>
           {canReorder && onMove && items.length > 1 ? (
@@ -87,7 +93,7 @@ export function QueueBar({
               size={14}
               box={30}
               color={c.ink}
-              onPress={() => { feel.select(); onPrioritize(item.id); }}
+              onPress={() => { feel.tap(); onPrioritize(item.id); }}
             />
           ) : null}
           {onEdit ? (
@@ -106,9 +112,9 @@ export function QueueBar({
             size={15}
             box={30}
             color={c.ink2}
-            onPress={() => { feel.select(); onCancel(item.id); }}
+            onPress={() => { feel.tap(); onCancel(item.id); }}
           />
-        </View>
+        </Animated.View>
       ))}
     </>
   );
