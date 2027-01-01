@@ -1,3 +1,4 @@
+import { typedAddress } from "@/lib/address";
 import { RacpError, pairNativeDevice, parsePairingUri, type NativePairing } from "@/racp";
 
 import type { Machine } from "./types";
@@ -33,7 +34,7 @@ export async function pairMachine(
 
 /** `192.168.1.5:3712` or a full URL, as the address of a paired computer. */
 export function readEndpoint(text: string): string | null {
-  const value = text.trim().replace(/\/+$/, "");
+  const value = typedAddress(text);
   if (!value) return null;
   const withScheme = /^wss?:\/\//i.test(value) ? value : /^https?:\/\//i.test(value) ? value.replace(/^http/i, "ws") : `ws://${value}`;
   const match = /^(wss?):\/\/((?:\[[0-9a-f:]+\]|[a-z0-9.-]+)(?::\d{1,5})?)(\/.*)?$/i.exec(withScheme);

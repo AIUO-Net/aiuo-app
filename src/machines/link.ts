@@ -27,8 +27,12 @@ const EMPTY: LinkState = {
   status: "connecting", version: null, roles: [], loaded: false, sessions: [], nextCursor: null, waiting: {},
 };
 
+let count = 0;
+
 /** One paired computer: its connection, its conversations and what they wait for. */
 export class MachineLink {
+  /** A computer gets a new link when it is paired again or moves to another address. The old one stays closed, so nothing may hold on to it. */
+  readonly serial = ++count;
   readonly state = createStore<LinkState>(EMPTY);
   private readonly client: RacpClient;
   private readonly feed: ReturnType<typeof createRacpFeed>;
@@ -66,6 +70,8 @@ export class MachineLink {
     try {
       await this.client.connect();
       await this.feed.watchHost();
+      // A conversation that was opened before this moment has not been heard yet.
+      for (const sessionId of this.listeners.keys()) void this.feed.watch(sessionId).catch(() => undefined);
       this.opened();
     } catch {
       // Register the Host stream; it opens with the connection the retry makes.

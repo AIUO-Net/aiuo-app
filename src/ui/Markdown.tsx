@@ -1,19 +1,19 @@
 import * as Clipboard from "expo-clipboard";
 import { memo, useMemo, useState } from "react";
-import { Linking, ScrollView, Text, View, type TextStyle } from "react-native";
+import { Linking, ScrollView, Text, View, useWindowDimensions, type TextStyle } from "react-native";
 
 import { t } from "@/i18n";
 import { parseMarkdown, type Inline, type MdBlock } from "@/lib/markdown";
 import { mono, radius, space, type, useTheme } from "@/theme";
 
-import { IconButton } from "./controls";
+import { HAIR, IconButton } from "./controls";
 import { Icon } from "./Icon";
 
 function Spans({ items }: { items: readonly Inline[] }) {
   const { c } = useTheme();
   return items.map((item, index) => {
     if (item.kind === "text") return item.text;
-    if (item.kind === "code") return <Text key={index} style={{ fontFamily: mono, fontSize: 14, backgroundColor: c.fill }}>{item.text}</Text>;
+    if (item.kind === "code") return <Text key={index} style={{ fontFamily: mono, fontSize: 14.5, fontWeight: "500" }}>{item.text}</Text>;
     if (item.kind === "image") return <Text key={index} style={{ color: c.ink3 }}>{`[${item.text}]`}</Text>;
     if (item.kind === "link") {
       return <Text key={index} accessibilityRole="link" onPress={() => void Linking.openURL(item.href).catch(() => undefined)} style={{ textDecorationLine: "underline", textDecorationColor: c.ink3 }}><Spans items={item.children} /></Text>;
@@ -28,7 +28,7 @@ export function CopyButton({ text, size = 17 }: { text: string; size?: number })
   const { c } = useTheme();
   const [copied, setCopied] = useState(false);
   return (
-    <IconButton name={copied ? "check" : "copy"} label={t(copied ? "copied" : "copy")} size={size} color={copied ? c.ink : c.ink3} onPress={() => {
+    <IconButton name={copied ? "check" : "copy"} label={t(copied ? "copied" : "copy")} size={size} color={copied ? c.ink : c.ink2} onPress={() => {
       void Clipboard.setStringAsync(text).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1_500); });
     }} />
   );
@@ -37,12 +37,12 @@ export function CopyButton({ text, size = 17 }: { text: string; size?: number })
 function Code({ lang, text }: { lang: string; text: string }) {
   const { c } = useTheme();
   return (
-    <View style={{ backgroundColor: c.fill, borderRadius: radius.m, overflow: "hidden" }}>
-      <View style={{ flexDirection: "row", alignItems: "center", paddingLeft: space.m, height: 36 }}>
-        <Text style={[type.note, { color: c.ink3, flex: 1 }]}>{lang}</Text>
+    <View style={{ backgroundColor: c.fill, borderRadius: radius.m, borderCurve: "continuous", overflow: "hidden" }}>
+      <View style={{ flexDirection: "row", alignItems: "center", paddingLeft: space.l, height: 40 }}>
+        <Text style={[type.note, { color: c.ink2, flex: 1 }]}>{lang}</Text>
         <CopyButton text={text} size={16} />
       </View>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: space.m, paddingBottom: space.m }}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: space.l, paddingBottom: space.l }}>
         <Text selectable style={[type.code, { color: c.ink }]}>{text}</Text>
       </ScrollView>
     </View>
@@ -55,12 +55,13 @@ const widthOf = (text: string) => Math.min(240, Math.max(56, [...text].reduce((s
 
 function Table({ block }: { block: Extract<MdBlock, { kind: "table" }> }) {
   const { c } = useTheme();
-  const widths = block.head.map((head, column) => Math.max(widthOf(plain(head)), ...block.rows.map((row) => widthOf(plain(row[column] ?? [])))));
+  const { fontScale } = useWindowDimensions();
+  const widths = block.head.map((head, column) => fontScale * Math.max(widthOf(plain(head)), ...block.rows.map((row) => widthOf(plain(row[column] ?? [])))));
   return (
     <ScrollView horizontal showsHorizontalScrollIndicator={false}>
       <View>
         {[block.head, ...block.rows].map((row, index) => (
-          <View key={index} style={{ flexDirection: "row", borderBottomWidth: 0.5, borderBottomColor: c.line }}>
+          <View key={index} style={{ flexDirection: "row", borderBottomWidth: HAIR, borderBottomColor: c.line }}>
             {row.map((cell, column) => (
               <Text key={column} selectable style={{ width: widths[column], paddingRight: space.m, paddingVertical: space.s, fontSize: 14, lineHeight: 20, color: c.ink, textAlign: block.align[column], fontWeight: index ? "400" : "600" }}>
                 <Spans items={cell} />
@@ -82,14 +83,14 @@ const Block = memo(function Block({ block }: { block: MdBlock }) {
     case "heading": return <Text selectable accessibilityRole="header" style={[HEADINGS[Math.min(block.level, 4) - 1], { color: c.ink, paddingTop: space.s }]}><Spans items={block.children} /></Text>;
     case "code": return <Code lang={block.lang} text={block.text} />;
     case "table": return <Table block={block} />;
-    case "rule": return <View style={{ height: 0.5, backgroundColor: c.line, marginVertical: space.xs }} />;
+    case "rule": return <View style={{ height: HAIR, backgroundColor: c.line, marginVertical: space.xs }} />;
     case "quote": return <View style={{ borderLeftWidth: 2, borderLeftColor: c.line, paddingLeft: space.m }}><Blocks blocks={block.blocks} /></View>;
     case "list": return (
       <View style={{ gap: space.xs + 2 }}>
         {block.items.map((item, index) => (
           <View key={index} style={{ flexDirection: "row" }}>
             {item.checked === null
-              ? <Text style={[type.body, { color: c.ink3, minWidth: block.ordered ? 26 : 18, fontVariant: ["tabular-nums"] }]}>{block.ordered ? `${block.start + index}.` : "–"}</Text>
+              ? <Text style={[type.body, { color: c.ink2, minWidth: block.ordered ? 26 : 18, fontVariant: ["tabular-nums"] }]}>{block.ordered ? `${block.start + index}.` : "•"}</Text>
               : (
                 <View accessible accessibilityRole="checkbox" accessibilityState={{ checked: item.checked }} style={{ width: 28, height: 25, justifyContent: "center" }}>
                   <View style={{ width: 16, height: 16, borderRadius: 4, borderWidth: item.checked ? 0 : 1.5, borderColor: c.ink3, backgroundColor: item.checked ? c.ink : undefined, alignItems: "center", justifyContent: "center" }}>

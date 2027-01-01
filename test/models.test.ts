@@ -26,6 +26,9 @@ describe("service addresses", () => {
     }
     expect(readBaseUrl("api.example.com")).toEqual({ problem: "format" });
     expect(readBaseUrl(" https://API.Example.com/v1/ ")).toEqual({ url: "https://api.example.com/v1" });
+    // Punctuation of a Chinese keyboard, and no way around the rule above.
+    expect(readBaseUrl("https：／／api。example。com／v1／")).toEqual({ url: "https://api.example.com/v1" });
+    expect(readBaseUrl("http：／／api。example。com／v1")).toEqual({ problem: "insecure" });
   });
 
   it("sends the key the way each protocol expects, and none when there is none", () => {

@@ -36,8 +36,8 @@
       ["expo-camera", { "cameraPermission": "Scans the pairing code on your computer.", "microphonePermission": false, "recordAudioAndroid": false }],
       ["expo-secure-store", { "faceIDPermission": false }],
       ["expo-splash-screen", {
-        "backgroundColor": "#F3F3F1", "image": "./assets/splash-light.png", "imageWidth": 160,
-        "dark": { "backgroundColor": "#141414", "image": "./assets/splash-dark.png" }
+        "backgroundColor": "#FFFFFF", "image": "./assets/splash-light.png", "imageWidth": 160,
+        "dark": { "backgroundColor": "#0D0D0E", "image": "./assets/splash-dark.png" }
       }],
       ["expo-build-properties", { "android": { "usesCleartextTraffic": true } }],
       "expo-localization",

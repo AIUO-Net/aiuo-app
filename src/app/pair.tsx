@@ -1,11 +1,12 @@
 import { CameraView, useCameraPermissions } from "expo-camera";
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
-import { useLocalSearchParams, useRouter } from "expo-router";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useLocalSearchParams } from "expo-router";
+import { StatusBar } from "expo-status-bar";
+import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Linking, Pressable, ScrollView, Text, View, useWindowDimensions } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
-import Svg, { Path } from "react-native-svg";
+import Svg, { Defs, Mask, Path, Rect } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { t } from "@/i18n";
@@ -16,15 +17,17 @@ import { addMachine, machines, updateMachine } from "@/machines/registry";
 import { MACHINE_KINDS, type MachineKind } from "@/machines/types";
 import type { NativePairing } from "@/racp";
 import { radius, space, type, useTheme } from "@/theme";
-import { Button, Field, IconButton } from "@/ui/controls";
+import { Button, Field, GlassButton } from "@/ui/controls";
+import { GlassPanel } from "@/ui/Glass";
+import { Guide } from "@/ui/Guide";
 import { Icon } from "@/ui/Icon";
-import { Screen } from "@/ui/Screen";
+import { Bar, GUTTER, Screen, column, useLeave, useRest } from "@/ui/Screen";
 import { toast } from "@/ui/toast";
 
 type Phase =
   | { kind: "scan"; problem?: string }
-  /** A link opened the app; pairing with an unknown computer needs a yes. */
-  | { kind: "confirm"; pairing: NativePairing }
+  /** A link opened the app; pairing with an unknown computer needs a yes. `busy` once it was given. */
+  | { kind: "confirm"; pairing: NativePairing; busy?: boolean }
   | { kind: "pairing" }
   | { kind: "name"; id: string };
 
@@ -36,37 +39,40 @@ function phaseOf(link: string | undefined): Phase {
 }
 const addressOf = ({ endpoints }: NativePairing) => showEndpoint(endpoints[0]!);
 
-/** Four corners around what the camera should see. */
-function Frame({ size, color }: { size: number; color: string }) {
-  const arm = 30;
-  const r = 14;
-  const [a, b] = [2, size - 2];
+/** The camera's view, dimmed except where the code belongs. */
+function Finder({ width, height, size, top }: { width: number; height: number; size: number; top: number }) {
+  const [x, arm, r] = [(width - size) / 2, 34, 26];
+  const corner = `M0 ${arm}V${r}A${r} ${r} 0 0 1 ${r} 0H${arm}`;
   return (
-    <Svg width={size} height={size}>
-      <Path stroke={color} strokeWidth={4} strokeLinecap="round" fill="none"
-        d={`M${a} ${a + arm}V${a + r}A${r} ${r} 0 0 1 ${a + r} ${a}H${a + arm}M${b - arm} ${a}H${b - r}A${r} ${r} 0 0 1 ${b} ${a + r}V${a + arm}M${b} ${b - arm}V${b - r}A${r} ${r} 0 0 1 ${b - r} ${b}H${b - arm}M${a + arm} ${b}H${a + r}A${r} ${r} 0 0 1 ${a} ${b - r}V${b - arm}`} />
+    <Svg width={width} height={height} style={{ position: "absolute" }}>
+      <Defs><Mask id="hole"><Rect width={width} height={height} fill="#FFFFFF" /><Rect x={x} y={top} width={size} height={size} rx={r} fill="#000000" /></Mask></Defs>
+      <Rect width={width} height={height} fill="#000000" fillOpacity={0.5} mask="url(#hole)" />
+      {[[x, top, 0], [x + size, top, 90], [x + size, top + size, 180], [x, top + size, 270]].map(([left, down, turn]) => (
+        <Path key={turn} d={corner} transform={`translate(${left} ${down}) rotate(${turn})`} stroke="#FFFFFF" strokeWidth={4} strokeLinecap="round" fill="none" />
+      ))}
     </Svg>
   );
 }
 
 function Naming({ id, onDone }: { id: string; onDone(): void }) {
   const { c } = useTheme();
+  const insets = useSafeAreaInsets();
   const [kind, setKind] = useState<MachineKind>("laptop");
   const [name, setName] = useState<string | null>(null);
   const shown = name ?? t(`kind_${kind}`);
   const done = () => { updateMachine(id, { kind, name: shown.trim() || t(`kind_${kind}`) }); onDone(); };
   return (
     <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ flexGrow: 1, padding: space.xl, gap: space.xxl }}>
-        <Text accessibilityRole="header" style={[type.hero, { color: c.ink, paddingTop: space.xxl }]}>{t("nameMachine")}</Text>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ flexGrow: 1, width: "100%", maxWidth: 520, alignSelf: "center", paddingHorizontal: space.xl, paddingTop: insets.top + space.xxl, paddingBottom: Math.max(insets.bottom, space.xl), gap: space.xl }}>
+        <Text accessibilityRole="header" style={[type.hero, { color: c.ink }]}>{t("nameMachine")}</Text>
         <View accessibilityRole="radiogroup" style={{ flexDirection: "row", gap: space.s }}>
           {MACHINE_KINDS.map((value) => {
             const picked = value === kind;
             return (
               <Pressable key={value} accessibilityRole="radio" accessibilityState={{ checked: picked }} accessibilityLabel={t(`kind_${value}`)} onPress={() => { setKind(value); void Haptics.selectionAsync(); }}
-                style={{ flex: 1, height: 92, borderRadius: radius.l, alignItems: "center", justifyContent: "center", gap: space.s, backgroundColor: picked ? c.ink : c.surface }}>
-                <Icon name={value} size={28} color={picked ? c.onInk : c.ink} />
-                <Text numberOfLines={1} adjustsFontSizeToFit style={[type.note, { color: picked ? c.onInk : c.ink2, fontWeight: "500" }]}>{t(`kind_${value}`)}</Text>
+                style={({ pressed }) => ({ flex: 1, minHeight: 104, borderRadius: radius.l, borderCurve: "continuous", alignItems: "center", justifyContent: "center", gap: space.s + 2, backgroundColor: picked ? c.ink : pressed ? c.pressed : c.fill })}>
+                <Icon name={value} size={34} color={picked ? c.onInk : c.ink} weight={1.4} />
+                <Text numberOfLines={1} adjustsFontSizeToFit style={[type.note, { color: picked ? c.onInk : c.ink2, fontWeight: "600" }]}>{t(`kind_${value}`)}</Text>
               </Pressable>
             );
           })}
@@ -87,15 +93,17 @@ export default function PairScreen() {
 
 function Pair({ link }: { link: string | undefined }) {
   const { c } = useTheme();
-  const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { width, height } = useWindowDimensions();
+  const rest = useRest();
+  const window = useWindowDimensions();
+  const [area, setArea] = useState({ width: window.width, height: window.height });
+  const [panel, setPanel] = useState(200);
   const [permission, ask] = useCameraPermissions();
   const [phase, setPhase] = useState<Phase>(() => phaseOf(link));
   const working = useRef(false);
   /** The code the camera still points at after it was refused. */
   const refused = useRef<string | null>(null);
-  const leave = useCallback(() => (router.canGoBack() ? router.back() : router.replace("/")), [router]);
+  const leave = useLeave();
 
   // Only someone who came to scan is asked for the camera, once and right away.
   const asked = useRef(link !== undefined);
@@ -109,7 +117,7 @@ function Pair({ link }: { link: string | undefined }) {
     if (working.current) return;
     working.current = true;
     forgetPairing();
-    setPhase({ kind: "pairing" });
+    setPhase((now) => (now.kind === "confirm" ? { ...now, busy: true } : { kind: "pairing" }));
     try {
       const { machine, token } = await pairMachine(pairing, { label: DEVICE_LABEL, client: CLIENT });
       const known = machines.get().find(({ id }) => id === machine.id);
@@ -141,39 +149,47 @@ function Pair({ link }: { link: string | undefined }) {
   if (phase.kind === "name") return <Screen><Naming id={phase.id} onDone={leave} /></Screen>;
   if (phase.kind === "confirm") {
     return (
-      <Screen header={<View style={{ alignItems: "flex-start", paddingHorizontal: space.xs }}><IconButton name="close" label={t("cancel")} onPress={leave} /></View>}>
-        <View style={{ flex: 1, padding: space.xl, gap: space.m, justifyContent: "center" }}>
+      <Screen bar={<Bar close title="" leave={leave} />}>
+        <View style={[column, { flex: 1, maxWidth: 520, padding: space.xl, gap: space.m, justifyContent: "center" }]}>
           <Text accessibilityRole="header" style={[type.hero, { color: c.ink }]}>{t("confirmTitle")}</Text>
-          <Text selectable style={[type.code, { color: c.ink, fontSize: 16, lineHeight: 24 }]}>{addressOf(phase.pairing)}</Text>
+          <Text selectable style={[type.code, { alignSelf: "flex-start", color: c.ink, fontSize: 16, lineHeight: 24, paddingHorizontal: space.m, paddingVertical: space.s, borderRadius: radius.m, overflow: "hidden", backgroundColor: c.fill }]}>{addressOf(phase.pairing)}</Text>
           <Text style={[type.body, { color: c.ink2 }]}>{t("confirmBody")}</Text>
         </View>
-        <View style={{ paddingHorizontal: space.xl, paddingBottom: Math.max(insets.bottom, space.xl) }}><Button kind="primary" label={t("connect")} onPress={() => void pair(phase.pairing)} /></View>
+        <View style={[column, { maxWidth: 520, paddingHorizontal: space.xl, paddingBottom: Math.max(insets.bottom, space.xl) }]}><Button kind="primary" label={t(phase.busy ? "pairing" : "connect")} busy={phase.busy ?? false} onPress={() => void pair(phase.pairing)} /></View>
       </Screen>
     );
   }
 
   const camera = permission?.granted === true;
-  const size = Math.min(width * 0.68, height * 0.4, 300);
+  const off = permission !== null && !camera;
+  // Not asked yet is not a refusal.
+  const denied = off && permission.status === "denied";
+  const pairing = phase.kind === "pairing";
   const problem = phase.kind === "scan" ? phase.problem : undefined;
+  // What the panel at the bottom leaves free.
+  const room = area.height - panel - insets.top;
+  const size = Math.min(area.width * 0.7, room * 0.72, 300);
+  const middle = insets.top + (room - size) / 2;
   return (
-    <View style={{ flex: 1, backgroundColor: "#0B0B0B" }}>
+    <View style={{ flex: 1, backgroundColor: off ? c.plate : "#0B0B0B" }} onLayout={({ nativeEvent: { layout } }) => setArea({ width: layout.width, height: layout.height })}>
+      {off ? null : <StatusBar style="light" />}
       {camera ? <CameraView style={{ position: "absolute", top: 0, bottom: 0, left: 0, right: 0 }} facing="back" barcodeScannerSettings={{ barcodeTypes: ["qr"] }} onBarcodeScanned={({ data }) => read(data, true)} /> : null}
-      <View style={{ position: "absolute", top: insets.top + space.xs, left: space.xs }}>
-        <IconButton name="close" label={t("cancel")} color="#FFFFFF" onPress={leave} style={{ backgroundColor: "rgba(0,0,0,0.35)" }} />
-      </View>
-      <View style={{ flex: 1, alignItems: "center", justifyContent: "center", paddingTop: insets.top }}>
-        <Frame size={size} color="#FFFFFF" />
-        <View style={{ position: "absolute" }}>{phase.kind === "pairing" ? <ActivityIndicator color="#FFFFFF" accessibilityLabel={t("pairing")} /> : null}</View>
-      </View>
-      <View style={{ backgroundColor: c.plate, borderTopLeftRadius: radius.sheet, borderTopRightRadius: radius.sheet, padding: space.xl, paddingBottom: Math.max(insets.bottom, space.xl), gap: space.l }}>
-        <View style={{ gap: space.xs }}>
-          <Text accessibilityRole="header" accessibilityLiveRegion="polite" style={[type.lead, { color: problem ? c.danger : c.ink }]}>
-            {problem ?? (phase.kind === "pairing" ? t("pairing") : permission && !camera ? t("cameraDenied") : t("scanHint"))}
-          </Text>
-          <Text style={[type.note, { color: c.ink2, fontSize: 14, lineHeight: 20 }]}>{t("startBody")}</Text>
-        </View>
-        {permission && !camera ? <Button kind="primary" label={t(permission.canAskAgain ? "allowCamera" : "openSystemSettings")} onPress={() => void (permission.canAskAgain ? ask() : Linking.openSettings())} /> : null}
-        <Button icon="paste" label={t("pasteCode")} disabled={phase.kind === "pairing"} onPress={() => void paste()} />
+      {off ? <View style={{ height: area.height - panel, paddingTop: insets.top + space.xxl, justifyContent: "center" }}><Guide /></View> : <Finder width={area.width} height={area.height} size={size} top={middle} />}
+      {pairing ? <View style={{ position: "absolute", left: 0, right: 0, top: middle, height: size, justifyContent: "center" }}><ActivityIndicator size="large" color={off ? c.ink : "#FFFFFF"} /></View> : null}
+      <View style={{ position: "absolute", top: insets.top + space.xs, left: GUTTER + insets.left }}><GlassButton name="close" label={t("cancel")} night={!off} onPress={leave} /></View>
+      <View onLayout={({ nativeEvent }) => setPanel(nativeEvent.layout.height)} style={{ position: "absolute", left: 0, right: 0, bottom: 0, paddingHorizontal: GUTTER, paddingBottom: rest }}>
+        <GlassPanel dense radius={radius.panel} style={[column, { maxWidth: 520 }]} contentStyle={{ padding: space.l, gap: space.l }}>
+          <View style={{ gap: space.xs }}>
+            <Text accessibilityRole="header" accessibilityLiveRegion="polite" style={[type.lead, { color: problem ? c.danger : c.ink }]}>
+              {problem ?? t(pairing ? "pairing" : denied ? "cameraDenied" : "scanHint")}
+            </Text>
+            <Text style={[type.note, { color: c.ink2, fontSize: 14, lineHeight: 20 }]}>{t("pairPath")}</Text>
+          </View>
+          <View style={{ gap: space.s }}>
+            {off ? <Button kind="primary" label={t(permission.canAskAgain ? "allowCamera" : "openSystemSettings")} onPress={() => void (permission.canAskAgain ? ask() : Linking.openSettings())} /> : null}
+            <Button icon="paste" label={t("pasteCode")} disabled={pairing} onPress={() => void paste()} />
+          </View>
+        </GlassPanel>
       </View>
     </View>
   );

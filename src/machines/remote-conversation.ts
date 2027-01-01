@@ -1,4 +1,4 @@
-import { isRacpError, type LanConversation, type LanMessage, type LanModelCatalog, type RacpEventEnvelope, type RacpPermissionMode } from "@/racp";
+import { isRacpError, mayApprove, type LanConversation, type LanMessage, type LanModelCatalog, type RacpEventEnvelope, type RacpPermissionMode, type RacpRole } from "@/racp";
 import { newId } from "@/lib/id";
 import { createStore } from "@/lib/store";
 
@@ -7,6 +7,8 @@ import { waitingOf } from "./link";
 import { LiveText, type TextUpdate } from "./live-text";
 
 const REFRESH_MS = 120;
+/** Before a conversation that could not be read at all is asked for again. */
+const AGAIN_MS = 2_000;
 /** How long a delivered message may be missing from the record before its copy goes. */
 const DELIVERED_MS = 30_000;
 
@@ -22,7 +24,8 @@ export type ConversationState = {
   pending: readonly Pending[];
 };
 
-export const errorCode = (error: unknown): string => (isRacpError(error) ? error.code : "FAILED");
+/** Model services say `NOT_FOUND` too, about an address or a model; what is missing on a computer was deleted there. */
+export const errorCode = (error: unknown): string => (!isRacpError(error) ? "FAILED" : error.code === "NOT_FOUND" ? "GONE" : error.code);
 
 const DETAIL_KEYS = ["command", "path", "file_path", "url", "pattern", "query", "description"];
 function detailOf(args: unknown): string {
@@ -45,6 +48,8 @@ export class RemoteConversation {
   private reading = false;
   private readAgain = false;
   private loadingOlder = false;
+  /** How often the newest page had lost touch with what was known. */
+  private gaps = 0;
 
   constructor(private readonly link: MachineLink, readonly sessionId: string) {}
 
@@ -64,11 +69,11 @@ export class RemoteConversation {
     this.reading = true;
     const mark = this.live.mark();
     try {
-      const view = await this.link.call("session/conversation", { sessionId: this.sessionId });
+      const view = stillWaiting(await this.link.call("session/conversation", { sessionId: this.sessionId }), this.link.state.get().roles);
       this.live.settle(mark, view.liveText);
       this.link.noteWaiting(this.sessionId, waitingOf(view));
       this.state.set((state) => {
-        const messages = this.merge(view.messages.items);
+        const messages = this.follow(state, view);
         return {
           ...state, phase: "ready", view, messages,
           hasOlder: (this.olderCursor === undefined ? view.messages.nextCursor : this.olderCursor) !== null,
@@ -76,7 +81,9 @@ export class RemoteConversation {
         };
       });
     } catch (error) {
-      if (errorCode(error) === "NOT_FOUND") this.state.set((state) => ({ ...state, phase: "gone" }));
+      if (errorCode(error) === "GONE") this.state.set((state) => ({ ...state, phase: "gone" }));
+      // What is on screen waits for the next event. An empty screen would wait forever.
+      else if (this.leave && this.state.get().phase === "loading") this.schedule(AGAIN_MS);
     } finally {
       this.reading = false;
       if (this.readAgain) { this.readAgain = false; this.schedule(); }
@@ -88,8 +95,10 @@ export class RemoteConversation {
     const cursor = this.olderCursor === undefined ? view?.messages.nextCursor ?? null : this.olderCursor;
     if (!cursor || this.loadingOlder) return;
     this.loadingOlder = true;
+    const { gaps } = this;
     try {
       const page = await this.link.call("session/transcript", { sessionId: this.sessionId, cursor });
+      if (gaps !== this.gaps) return;
       this.older = [...page.items, ...this.older];
       this.olderCursor = page.nextCursor;
       this.state.set((state) => ({ ...state, messages: this.merge(state.view?.messages.items ?? []), hasOlder: page.nextCursor !== null }));
@@ -193,8 +202,22 @@ export class RemoteConversation {
     return [...this.older.filter(({ id }) => !known.has(id)), ...current];
   }
 
-  private schedule(): void {
-    this.timer ??= setTimeout(() => { this.timer = null; void this.refresh(); }, REFRESH_MS);
+  /** The Host sends the newest page only, and that moves on with every message. What it leaves behind stays known. */
+  private follow(state: ConversationState, { messages }: LanConversation): LanMessage[] {
+    const before = passed(state.messages, messages.items);
+    if (!before) {
+      this.older = [];
+      this.olderCursor = undefined;
+      this.gaps += 1;
+    } else if (before.length) {
+      this.older = before;
+      if (this.olderCursor === undefined) this.olderCursor = state.view?.messages.nextCursor ?? null;
+    }
+    return this.merge(messages.items);
+  }
+
+  private schedule(ms = REFRESH_MS): void {
+    this.timer ??= setTimeout(() => { this.timer = null; void this.refresh(); }, ms);
   }
 
   private hear(envelope: RacpEventEnvelope | null): void {
@@ -222,6 +245,24 @@ export class RemoteConversation {
     } else if (kind !== "item.delta") return;
     this.state.set((state) => (state.live === this.live.text ? state : { ...state, live: this.live.text }));
   }
+}
+
+/**
+ * A tool or a question waits inside a turn. The Host can go on listing one that
+ * timed out after its turn has ended; answering it would do nothing. Plans and
+ * results do wait without a turn: a phone that may decide is sent them, for any
+ * other `waiting` is all there is to know.
+ */
+export function stillWaiting(view: LanConversation, roles: readonly RacpRole[]): LanConversation {
+  if (view.activeTurnId || !view.waiting) return view;
+  const waits = view.proposal || view.confirmation || (view.waiting === "approval" && !mayApprove(roles));
+  return { ...view, toolApproval: null, input: null, waiting: waits ? view.waiting : null };
+}
+
+/** The known messages from before a newer page, or `null` when the page starts after all of them: then some in between were never seen. */
+export function passed(known: readonly LanMessage[], page: readonly LanMessage[]): LanMessage[] | null {
+  const at = known.findIndex(({ id }) => id === page[0]?.id);
+  return at < 0 ? null : known.slice(0, at);
 }
 
 /** Messages of this phone the record does not show yet. */

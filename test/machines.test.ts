@@ -3,9 +3,10 @@ import { describe, expect, it } from "vitest";
 import { appendPage, applyFirstPage, mergeRecent } from "@/machines/catalog";
 import { LiveText } from "@/machines/live-text";
 import { isExpired, pairFailure, readEndpoint, readPairing, showEndpoint } from "@/machines/pairing";
-import { unrecorded, type Pending } from "@/machines/remote-conversation";
+import type { MachineLink } from "@/machines/link";
+import { RemoteConversation, stillWaiting, unrecorded, type Pending } from "@/machines/remote-conversation";
 import { layoutTranscript } from "@/machines/transcript";
-import { RacpError, formatPairingUri, type LanMessage, type LanSession } from "@/racp";
+import { RacpError, formatPairingUri, type LanConversation, type LanMessage, type LanSession } from "@/racp";
 
 const session = (id: string, day: number, status: LanSession["status"] = "idle"): LanSession => ({
   id, projectId: null, title: id, pinned: false, archived: false, revision: "r", readOnly: false, status,
@@ -112,6 +113,47 @@ describe("a transcript", () => {
   });
 });
 
+describe("a long conversation", () => {
+  const range = (from: number, to: number): LanMessage[] => Array.from({ length: to - from + 1 }, (_, index) => ({ id: `m${from + index}`, role: "assistant", text: "" }));
+  /** A Host that sends the newest 50 messages and older ones on request. */
+  const host = (written: () => number) => ({
+    state: { get: () => ({ roles: ["owner"] }) }, listen: () => () => undefined, noteWaiting: () => undefined,
+    call: async (operation: string, { cursor }: { cursor?: string }) => {
+      const last = operation === "session/transcript" ? Number(cursor) : written();
+      const first = Math.max(1, last - 49);
+      const messages = { items: range(first, last), nextCursor: first > 1 ? String(first - 1) : null };
+      return operation === "session/transcript" ? messages
+        : { session: session("s", 1), messages, liveText: null, activeTurnId: null, waiting: null, queue: [], modelLabel: null };
+    },
+  }) as unknown as MachineLink;
+  const shown = (talk: RemoteConversation) => talk.state.get().messages.map(({ id }) => id);
+
+  it("keeps what the newest page leaves behind, before and after older ones were loaded", async () => {
+    let written = 60;
+    const talk = new RemoteConversation(host(() => written), "s");
+    await talk.refresh();
+    written = 65;
+    await talk.refresh();
+    expect(shown(talk)).toEqual(range(11, 65).map(({ id }) => id));
+    await talk.loadOlder();
+    written = 90;
+    await talk.refresh();
+    expect(shown(talk)).toEqual(range(1, 90).map(({ id }) => id));
+    expect(talk.state.get().hasOlder).toBe(false);
+  });
+  it("starts over when messages in between were never seen", async () => {
+    let written = 60;
+    const talk = new RemoteConversation(host(() => written), "s");
+    await talk.refresh();
+    await talk.loadOlder();
+    written = 200;
+    await talk.refresh();
+    expect(shown(talk)).toEqual(range(151, 200).map(({ id }) => id));
+    await talk.loadOlder();
+    expect(shown(talk)).toEqual(range(101, 200).map(({ id }) => id));
+  });
+});
+
 describe("messages on their way", () => {
   const entry = (id: string, more: Partial<Pending> = {}): Pending => ({ id, text: id, state: "sent", sentAt: 1_000, ...more });
   it("go once the record or the queue shows them, and failures stay", () => {
@@ -141,7 +183,29 @@ describe("pairing", () => {
     expect(readEndpoint("https://pi.example.com/")).toBe("wss://pi.example.com/v1/racp/ws");
     expect(readEndpoint("wss://pi.example.com/desk/ws")).toBe("wss://pi.example.com/desk/ws");
     expect(readEndpoint("not an address")).toBeNull();
+    expect(readEndpoint("192。168。5。40：3712")).toBe("ws://192.168.5.40:3712/v1/racp/ws");
     expect(showEndpoint("ws://192.168.5.40:3712/v1/racp/ws")).toBe("192.168.5.40:3712");
     expect(showEndpoint("wss://pi.example.com/v1/racp/ws")).toBe("wss://pi.example.com");
+  });
+});
+
+describe("what a conversation waits for", () => {
+  const view = (change: Partial<LanConversation>): LanConversation => ({
+    session: session("s", 1), messages: { items: [], nextCursor: null }, liveText: null, activeTurnId: null, waiting: null, queue: [], modelLabel: null, ...change,
+  });
+  const toolApproval = { requestId: "r", turnId: "t", toolName: "Bash", reason: "", risk: "high" as const, details: [], more: 0 };
+  const input = { inputId: "i", questions: [] };
+  it("keeps a request of the running turn", () => {
+    const now = view({ activeTurnId: "t", waiting: "approval", toolApproval });
+    expect(stillWaiting(now, ["owner"])).toBe(now);
+  });
+  it("drops a request that outlived its turn", () => {
+    expect(stillWaiting(view({ waiting: "approval", toolApproval }), ["approver"])).toMatchObject({ waiting: null, toolApproval: null });
+    expect(stillWaiting(view({ waiting: "input", input }), ["owner"])).toMatchObject({ waiting: null, input: null });
+  });
+  it("keeps a plan, which waits after its turn, also for a phone that may not decide", () => {
+    const proposal = { approvalId: "a", kind: "plan" as const, title: "", question: "", markdown: "", permissionModes: [] };
+    expect(stillWaiting(view({ waiting: "approval", proposal }), ["owner"])).toMatchObject({ waiting: "approval", proposal });
+    expect(stillWaiting(view({ waiting: "approval" }), ["controller"])).toMatchObject({ waiting: "approval" });
   });
 });

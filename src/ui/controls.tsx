@@ -1,36 +1,64 @@
-import type { ReactNode } from "react";
-import { ActivityIndicator, Pressable, Text, TextInput, View, type StyleProp, type TextInputProps, type ViewStyle } from "react-native";
+import * as Haptics from "expo-haptics";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, TextInput, View, type StyleProp, type TextInputInstance, type TextInputProps, type ViewStyle } from "react-native";
+import Animated, { useAnimatedStyle, useReducedMotion, withTiming } from "react-native-reanimated";
 
-import { TAP, radius, space, type, useTheme } from "@/theme";
+import { TAP, palettes, radius, space, type, useTheme } from "@/theme";
 
+import { GLASS, Glass } from "./Glass";
 import { Icon, type IconName } from "./Icon";
 
-export function IconButton({ name, label, onPress, disabled, color, size = 22, style }: {
-  name: IconName; label: string; onPress(): void; disabled?: boolean; color?: string; size?: number; style?: StyleProp<ViewStyle>;
+export const HAIR = StyleSheet.hairlineWidth;
+
+/**
+ * How every text field shows its caret, its selection and an empty state. Android paints the selection over the words, so it
+ * gets a faint one, and would cover a phone on its side with an editor of its own.
+ */
+export function useFieldLook(): TextInputProps {
+  const { c, dark } = useTheme();
+  return { placeholderTextColor: c.ink2, keyboardAppearance: dark ? "dark" : "light", cursorColor: c.ink, selectionHandleColor: c.ink, selectionColor: Platform.OS === "android" ? `${c.ink}2E` : c.ink, disableFullscreenUI: true };
+}
+
+/** An icon to press on a surface that is already there. Alone over content it needs a `GlassButton`. */
+export function IconButton({ name, label, onPress, disabled, color, size = 22, box = TAP, bare }: {
+  name: IconName; label: string; onPress(): void; disabled?: boolean | undefined; color?: string; size?: number; box?: number; /** On glass, which answers the finger itself. */ bare?: boolean;
 }) {
   const { c } = useTheme();
   return (
     <Pressable
-      accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: Boolean(disabled) }} disabled={disabled} onPress={onPress}
-      style={({ pressed }) => [{ width: TAP, height: TAP, borderRadius: radius.m, alignItems: "center", justifyContent: "center", opacity: disabled ? 0.35 : 1 }, pressed && { backgroundColor: c.fill }, style]}
+      accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: Boolean(disabled) }} disabled={disabled} onPress={onPress} hitSlop={Math.max(0, (TAP - box) / 2)}
+      style={({ pressed }) => ({ width: box, height: box, borderRadius: box / 2, alignItems: "center", justifyContent: "center", backgroundColor: pressed && !(bare && GLASS) ? c.fill : undefined })}
     >
-      <Icon name={name} size={size} color={color ?? c.ink} />
+      <View style={{ opacity: disabled ? 0.35 : 1 }}><Icon name={name} size={size} color={color ?? c.ink} /></View>
     </Pressable>
   );
 }
 
+export type Control = { name: IconName; label: string; onPress(): void; disabled?: boolean };
+/** Controls that belong together share one piece of glass. */
+export function GlassGroup({ controls, size = TAP, low = size === TAP, night = false }: { controls: readonly Control[]; size?: number; low?: boolean; /** Over a camera picture, which is dark in every theme. */ night?: boolean }) {
+  return (
+    <Glass interactive low={low} night={night} style={{ flexDirection: "row", height: size, borderRadius: size / 2 }}>
+      {controls.map((control) => <IconButton key={control.name} {...control} {...(night && GLASS ? { color: palettes.dark.ink } : {})} box={size} bare />)}
+    </Glass>
+  );
+}
+export const GlassButton = ({ size, night, ...control }: Control & { size?: number; night?: boolean }) => <GlassGroup controls={[control]} {...(size ? { size } : {})} {...(night ? { night } : {})} />;
+
 export function Button({ label, onPress, kind = "secondary", icon, busy, disabled, style }: {
-  label: string; onPress(): void; kind?: "primary" | "secondary" | "danger"; icon?: IconName; busy?: boolean; disabled?: boolean; style?: StyleProp<ViewStyle>;
+  label: string; onPress(): void; kind?: "primary" | "secondary" | "danger" | "plain"; icon?: IconName; busy?: boolean; disabled?: boolean; style?: StyleProp<ViewStyle>;
 }) {
   const { c } = useTheme();
-  const ink = kind === "primary" ? c.onInk : kind === "danger" ? c.danger : c.ink;
   const off = Boolean(disabled || busy);
+  /** Out of use it is grey like the rest, never see-through: it may float over content. */
+  const idle = off && !busy;
+  const ink = idle ? c.ink3 : kind === "primary" || kind === "danger" ? c.onInk : c.ink;
   return (
     <Pressable
       accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: off, busy: Boolean(busy) }} disabled={off} onPress={onPress}
       style={({ pressed }) => [{
-        minHeight: 48, paddingHorizontal: space.l, paddingVertical: space.m, borderRadius: radius.l - 2, flexDirection: "row", gap: space.s, alignItems: "center", justifyContent: "center",
-        backgroundColor: kind === "primary" ? c.ink : kind === "danger" ? c.dangerWash : c.fill, opacity: off && !busy ? 0.4 : pressed ? 0.72 : 1,
+        minHeight: 50, paddingHorizontal: space.l, paddingVertical: space.m, borderRadius: 16, borderCurve: "continuous", flexDirection: "row", gap: space.s, alignItems: "center", justifyContent: "center",
+        backgroundColor: kind === "plain" ? undefined : idle || kind === "secondary" ? c.fill : kind === "danger" ? c.danger : c.ink, opacity: pressed ? 0.7 : 1,
       }, style]}
     >
       {busy ? <ActivityIndicator size="small" color={ink} /> : icon ? <Icon name={icon} size={19} color={ink} /> : null}
@@ -39,84 +67,120 @@ export function Button({ label, onPress, kind = "secondary", icon, busy, disable
   );
 }
 
-/** A line of a list. Lines share one surface; a hairline is all that separates them. */
-export function Row({ title, note, icon, right, onPress, selected, last, danger, label, titleLines = 1 }: {
-  title: string; note?: string | null; icon?: IconName; right?: ReactNode; onPress?(): void; selected?: boolean; last?: boolean; danger?: boolean; label?: string; titleLines?: number;
+/** A line of a list. It reaches across its page or sheet; a hairline is all that separates it from the next. */
+export function Row({ title, note, icon, mark, right, onPress, selected, last, danger, label, more, role = "button" }: {
+  title: string; note?: string | null; icon?: IconName; /** In place of the icon. */ mark?: ReactNode; right?: ReactNode; onPress?(): void; selected?: boolean; last?: boolean; danger?: boolean; label?: string;
+  /** It opens a page of its own. */ more?: boolean; role?: "button" | "radio" | "checkbox";
 }) {
   const { c } = useTheme();
-  const ink = danger ? c.danger : c.ink;
+  const lead = mark ?? (icon ? <Icon name={icon} size={21} color={danger ? c.danger : c.ink} /> : null);
   const body = (pressed: boolean) => (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: space.m, paddingLeft: space.l, backgroundColor: pressed ? c.fill : undefined }}>
-      {icon ? <Icon name={icon} size={20} color={danger ? c.danger : c.ink2} /> : null}
-      <View style={{ flex: 1, minHeight: 52, flexDirection: "row", alignItems: "center", gap: space.m, paddingVertical: space.s + 2, paddingRight: space.l, borderBottomWidth: last ? 0 : 0.5, borderBottomColor: c.line }}>
+    <View style={{ flexDirection: "row", alignItems: "stretch", gap: space.l, paddingLeft: space.xl, backgroundColor: pressed ? c.fill : undefined }}>
+      {lead ? <View style={{ width: 24, alignItems: "center", justifyContent: "center" }}>{lead}</View> : null}
+      <View style={{ flex: 1, minHeight: 54, flexDirection: "row", alignItems: "center", gap: space.m, paddingVertical: space.s + 2, paddingRight: space.xl, borderBottomWidth: last ? 0 : HAIR, borderBottomColor: c.line }}>
         <View style={{ flex: 1, gap: 2 }}>
-          <Text numberOfLines={titleLines} style={[type.row, { color: ink }]}>{title}</Text>
-          {note ? <Text numberOfLines={2} style={[type.note, { color: c.ink3 }]}>{note}</Text> : null}
+          <Text numberOfLines={2} style={[type.row, { color: danger ? c.danger : c.ink }]}>{title}</Text>
+          {note ? <Text numberOfLines={2} style={[type.note, { color: c.ink2 }]}>{note}</Text> : null}
         </View>
         {right}
         {selected ? <Icon name="check" size={20} color={c.ink} weight={2.2} /> : null}
+        {more ? <Icon name="next" size={17} color={c.ink3} /> : null}
       </View>
     </View>
   );
   if (!onPress) return body(false);
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label ?? [title, note].filter(Boolean).join("，")} accessibilityState={selected === undefined ? {} : { selected }} onPress={onPress}>
+    <Pressable accessibilityRole={role} accessibilityLabel={label ?? [title, note].filter(Boolean).join("，")} accessibilityState={selected === undefined ? {} : role === "button" ? { selected } : { checked: selected }} onPress={onPress}>
       {({ pressed }) => body(pressed)}
     </Pressable>
   );
 }
 
-/** Lines that belong together, on one surface. */
+/** Lines that belong together, under a name. Space sets them apart, not a box. */
 export function Group({ title, children, action }: { title?: string; children: ReactNode; action?: ReactNode }) {
   const { c } = useTheme();
   return (
-    <View style={{ gap: space.s }}>
+    <View>
       {title ? (
-        <View style={{ flexDirection: "row", alignItems: "center", minHeight: 24, paddingLeft: space.l, paddingRight: space.s }}>
+        <View style={{ flexDirection: "row", alignItems: "center", minHeight: 36, paddingLeft: space.xl, paddingRight: space.m }}>
           <Text accessibilityRole="header" style={[type.label, { color: c.ink2, flex: 1 }]}>{title}</Text>
           {action}
         </View>
       ) : null}
-      <View style={{ backgroundColor: c.surface, borderRadius: radius.l, overflow: "hidden" }}>{children}</View>
+      {children}
     </View>
   );
 }
 
-export function Field({ label, error, hint, monospaced, ...input }: TextInputProps & { label: string; error?: string | null; hint?: string; monospaced?: boolean }) {
-  const { c, dark } = useTheme();
+export function Field({ label, error, hint, monospaced, right, titled, autoFocus, ...input }: TextInputProps & { label: string; /** What stands above it says what goes in, so the label is only read out. */ titled?: boolean; error?: string | null; hint?: string; monospaced?: boolean; right?: ReactNode }) {
+  const { c } = useTheme();
+  const look = useFieldLook();
+  const [focused, setFocused] = useState(false);
+  const field = useRef<TextInputInstance>(null);
+  // Asked for, not handed on: with `autoFocus` iOS leaves out `selectTextOnFocus`.
+  useEffect(() => { if (autoFocus) field.current?.focus(); }, []);
   return (
-    <View style={{ gap: space.xs + 2 }}>
-      <Text style={[type.label, { color: c.ink2 }]}>{label}</Text>
-      <TextInput
-        accessibilityLabel={label} accessibilityHint={error ?? hint} placeholderTextColor={c.ink3} keyboardAppearance={dark ? "dark" : "light"} selectionColor={c.ink} cursorColor={c.ink}
-        {...input}
-        style={[{ minHeight: 48, paddingHorizontal: space.m, paddingVertical: space.m, borderRadius: radius.m, backgroundColor: c.surface, color: c.ink, fontSize: 16, borderWidth: 1, borderColor: error ? c.danger : c.surface }, monospaced && { ...type.code, fontSize: 14, lineHeight: undefined }]}
-      />
-      {error ? <Text accessibilityLiveRegion="polite" style={[type.note, { color: c.danger }]}>{error}</Text> : hint ? <Text style={[type.note, { color: c.ink3 }]}>{hint}</Text> : null}
+    <View style={{ gap: space.s }}>
+      {titled ? null : <Text style={[type.label, { color: c.ink2 }]}>{label}</Text>}
+      <View style={{ flexDirection: "row", alignItems: "center", borderRadius: radius.m, borderCurve: "continuous", backgroundColor: c.fill, borderWidth: 1.5, borderColor: error ? c.danger : focused ? c.ink : c.fill }}>
+        <TextInput
+          ref={field} accessibilityLabel={label} accessibilityHint={error ?? hint} {...look}
+          {...input} onFocus={(event) => { setFocused(true); input.onFocus?.(event); }} onBlur={(event) => { setFocused(false); input.onBlur?.(event); }}
+          style={[{ flex: 1, minHeight: 48, paddingHorizontal: space.m + 2, paddingVertical: space.m, color: c.ink, fontSize: 16 }, monospaced && { ...type.code, fontSize: 15, lineHeight: undefined }]}
+        />
+        {right}
+      </View>
+      {error ? <Text accessibilityLiveRegion="polite" style={[type.note, { color: c.danger }]}>{error}</Text> : hint ? <Text style={[type.note, { color: c.ink2 }]}>{hint}</Text> : null}
     </View>
   );
 }
 
-/** A search field for lists long enough to need one. */
-export function Search({ value, onChange, placeholder, autoFocus }: { value: string; onChange(text: string): void; placeholder: string; autoFocus?: boolean }) {
-  const { c, dark } = useTheme();
+/** What a search field looks like wherever it stands: on `fill` in a page, or on glass at the bottom. */
+export function Search({ value, onChange, placeholder, autoFocus, onGlass }: { value: string; onChange(text: string): void; placeholder: string; autoFocus?: boolean; onGlass?: boolean }) {
+  const { c } = useTheme();
+  const look = useFieldLook();
   return (
-    <View style={{ flex: 1, height: 44, flexDirection: "row", alignItems: "center", gap: space.s, paddingLeft: space.m, borderRadius: radius.m, backgroundColor: c.fill }}>
-      <Icon name="search" size={18} color={c.ink3} />
+    <View style={{ flex: 1, height: onGlass ? 52 : 44, flexDirection: "row", alignItems: "center", gap: space.s, paddingLeft: space.l, borderRadius: 26, backgroundColor: onGlass ? undefined : c.fill }}>
+      <Icon name="search" size={18} color={c.ink2} />
       <TextInput
-        accessibilityLabel={placeholder} placeholder={placeholder} placeholderTextColor={c.ink3} value={value} onChangeText={onChange} autoFocus={autoFocus} autoCapitalize="none" autoCorrect={false}
-        returnKeyType="search" clearButtonMode="while-editing" keyboardAppearance={dark ? "dark" : "light"} selectionColor={c.ink} cursorColor={c.ink} style={{ flex: 1, height: 44, paddingVertical: 0, paddingRight: space.m, color: c.ink, fontSize: 16 }}
+        accessibilityLabel={placeholder} placeholder={placeholder} {...look} value={value} onChangeText={onChange} autoFocus={autoFocus} autoCapitalize="none" autoCorrect={false}
+        maxFontSizeMultiplier={1.6} returnKeyType="search" clearButtonMode={onGlass ? "never" : "while-editing"} style={{ flex: 1, height: "100%", paddingVertical: 0, paddingRight: space.l, color: c.ink, fontSize: 16 }}
       />
+    </View>
+  );
+}
+
+/** Two or three words to choose between, side by side. */
+export function Segmented<T extends string>({ label, options, value, onChange }: { label: string; options: ReadonlyArray<{ value: T; label: string }>; value: T; onChange(value: T): void }) {
+  const { c, dark } = useTheme();
+  const still = useReducedMotion();
+  const [width, setWidth] = useState(0);
+  const step = (width - 6) / options.length;
+  const at = Math.max(0, options.findIndex((option) => option.value === value));
+  const thumb = useAnimatedStyle(() => ({ transform: [{ translateX: withTiming(at * step, { duration: still ? 0 : 200 }) }] }));
+  return (
+    <View accessibilityRole="radiogroup" accessibilityLabel={label} onLayout={({ nativeEvent }) => setWidth(nativeEvent.layout.width)} style={{ flexDirection: "row", padding: 3, borderRadius: radius.m + 1, borderCurve: "continuous", backgroundColor: c.fill }}>
+      {width ? <Animated.View style={[{ position: "absolute", left: 3, top: 3, bottom: 3, width: step, borderRadius: radius.m - 2, borderCurve: "continuous", backgroundColor: dark ? c.pressed : c.surface, boxShadow: "0 1px 3px rgba(0,0,0,0.12)" }, thumb]} /> : null}
+      {options.map((option) => {
+        const picked = option.value === value;
+        return (
+          <Pressable key={option.value} accessibilityRole="radio" accessibilityState={{ checked: picked }} onPress={() => { if (!picked) void Haptics.selectionAsync(); onChange(option.value); }}
+            style={{ flex: 1, minHeight: 40, alignItems: "center", justifyContent: "center", paddingHorizontal: space.xs }}>
+            <Text numberOfLines={2} style={[type.label, { color: picked ? c.ink : c.ink2, textAlign: "center" }]}>{option.label}</Text>
+          </Pressable>
+        );
+      })}
     </View>
   );
 }
 
 /** A state in place of content: what is so, and the one thing to do about it. */
-export function Empty({ text, action }: { text: string; action?: ReactNode }) {
+export function Empty({ icon, text, action }: { icon?: IconName; text: string; action?: ReactNode }) {
   const { c } = useTheme();
   return (
     <View style={{ alignItems: "center", gap: space.l, paddingHorizontal: space.xxl, paddingVertical: space.xxl * 1.5 }}>
-      <Text style={[type.body, { color: c.ink3, textAlign: "center" }]}>{text}</Text>
+      {icon ? <Icon name={icon} size={30} color={c.ink3} weight={1.5} /> : null}
+      <Text style={[type.body, { color: c.ink2, lineHeight: 24, textAlign: "center", maxWidth: 300 }]}>{text}</Text>
       {action}
     </View>
   );

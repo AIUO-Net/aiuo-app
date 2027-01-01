@@ -1,3 +1,5 @@
+import { typedAddress } from "@/lib/address";
+
 import type { ChatRole, Protocol, Provider } from "./types";
 
 const ANTHROPIC_VERSION = "2023-06-01";
@@ -28,7 +30,7 @@ export function isPrivateHost(host: string): boolean {
 
 /** The address as it is called, or why it cannot be: a key must not cross the internet in the clear. */
 export function readBaseUrl(text: string): { url: string } | { problem: "format" | "insecure" } {
-  const value = text.trim().replace(/\/+$/, "");
+  const value = typedAddress(text);
   const match = /^(https?):\/\/((?:\[[0-9a-f:]+\]|[a-z0-9.-]+))(:\d{1,5})?(\/[^?#\s]*)?$/i.exec(value);
   if (!match) return { problem: "format" };
   const [, scheme, host, port = "", path = ""] = match;

@@ -1,61 +1,113 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { BackHandler, Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
+import { useNavigation } from "expo-router";
+import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
+import { BackHandler, Keyboard, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
+import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import { KeyboardAvoidingView, useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import Animated, { Easing, interpolate, runOnJS, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { t } from "@/i18n";
-import { radius, space, type, useTheme } from "@/theme";
+import { space, type, useTheme } from "@/theme";
 
-import { IconButton } from "./controls";
+import { Button, IconButton } from "./controls";
+import { GlassPanel } from "./Glass";
+
+const EDGE = space.s;
+const SLIDE = Easing.bezier(0.32, 0.72, 0, 1);
 
 /**
- * Choices and short forms over the current screen. It is part of the screen,
- * not a window of its own, so it follows the keyboard like everything else.
+ * Choices and short forms over the current screen: a panel of glass that hangs
+ * free of the edges and is pulled down to leave. It is part of the screen, not
+ * a window of its own, so it follows the keyboard like everything else.
  */
 export function Sheet({ open, title, onClose, children, tall }: { open: boolean; title: string; onClose(): void; children: ReactNode; tall?: boolean }) {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
+  const navigation = useNavigation();
   const { height } = useWindowDimensions();
   const still = useReducedMotion();
   const [shown, setShown] = useState(open);
-  const progress = useSharedValue(0);
+  const away = useSharedValue(1);
+  const pulled = useSharedValue(0);
+  const size = useSharedValue(height * 0.6);
   const keyboard = useReanimatedKeyboardAnimation();
-  const rest = Math.max(insets.bottom, space.l);
+  // Rounder where the screen itself is round.
+  const corner = insets.bottom ? 36 : 28;
+  const room = height - insets.top - EDGE * 2;
+  // Three buttons at the bottom of Android need their own room; a gesture bar or home indicator can lie over the glass.
+  const lift = Platform.OS === "android" && insets.bottom > 32 ? insets.bottom : 0;
   if (open && !shown) setShown(true);
 
   useEffect(() => {
-    if (open) progress.value = withTiming(1, { duration: still ? 0 : 240, easing: Easing.out(Easing.cubic) });
-    else progress.value = withTiming(0, { duration: still ? 0 : 170, easing: Easing.in(Easing.quad) }, (finished) => { if (finished) runOnJS(setShown)(false); });
-  }, [open, progress, still]);
+    if (open) { pulled.value = 0; away.value = withTiming(0, { duration: still ? 0 : 380, easing: SLIDE }); }
+    else away.value = withTiming(1, { duration: still ? 0 : 220, easing: Easing.in(Easing.quad) }, (finished) => { if (finished) runOnJS(setShown)(false); });
+  }, [away, open, pulled, still]);
+  // The field behind it no longer needs the keyboard. Before the next event, so a field of its own, which may have the focus by then, keeps it.
+  useLayoutEffect(() => { if (open) Keyboard.dismiss(); }, [open]);
   useEffect(() => {
     if (!open) return;
     const back = BackHandler.addEventListener("hardwareBackPress", () => { onClose(); return true; });
     return () => back.remove();
   }, [open, onClose]);
+  // Swiping back on iOS would take the whole screen along.
+  useEffect(() => {
+    if (!open) return;
+    navigation.setOptions({ gestureEnabled: false });
+    return () => navigation.setOptions({ gestureEnabled: true });
+  }, [navigation, open]);
+  const pull = usePanGesture({
+    activeOffsetY: 8,
+    onUpdate: ({ translationY }) => { "worklet"; pulled.value = Math.max(0, translationY); },
+    onDeactivate: ({ translationY, velocityY }) => {
+      "worklet";
+      if (translationY > 90 || velocityY > 800) runOnJS(onClose)();
+      else pulled.value = withTiming(0, { duration: 220, easing: SLIDE });
+    },
+  });
 
-  const scrim = useAnimatedStyle(() => ({ opacity: progress.value }));
-  const panel = useAnimatedStyle(() => ({
-    transform: [{ translateY: (1 - progress.value) * 420 }], opacity: Math.min(1, progress.value * 2), paddingBottom: interpolate(keyboard.progress.value, [0, 1], [rest, 0]),
-  }));
+  const scrim = useAnimatedStyle(() => ({ opacity: 1 - away.value }));
+  const panel = useAnimatedStyle(() => ({ transform: [{ translateY: pulled.value + away.value * size.value }] }));
+  const hang = useAnimatedStyle(() => ({ paddingBottom: EDGE + interpolate(keyboard.progress.value, [0, 1], [lift, 0]) }));
+  const rest = useAnimatedStyle(() => ({ height: interpolate(keyboard.progress.value, [0, 1], [lift ? space.m : Math.max(insets.bottom - EDGE, space.m), space.s]) }));
   if (!shown) return null;
   return (
-    <View style={StyleSheet.absoluteFill} accessibilityViewIsModal importantForAccessibility="yes">
+    <View style={[StyleSheet.absoluteFill, { zIndex: 2 }]} accessibilityViewIsModal importantForAccessibility="yes" onAccessibilityEscape={onClose}>
       <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: c.scrim }, scrim]}>
         <Pressable accessibilityLabel={t("close")} accessibilityRole="button" style={{ flex: 1 }} onPress={onClose} />
       </Animated.View>
-      <KeyboardAvoidingView behavior="padding" pointerEvents="box-none" style={{ flex: 1, justifyContent: "flex-end" }}>
-        <Animated.View style={[{
-          width: "100%", maxWidth: 560, alignSelf: "center", maxHeight: (height - insets.top) * 0.86, ...(tall ? { height: (height - insets.top) * 0.72, flexShrink: 1 } : {}),
-          backgroundColor: c.plate, borderTopLeftRadius: radius.sheet, borderTopRightRadius: radius.sheet, overflow: "hidden",
-        }, panel]}>
-          <View style={{ flexDirection: "row", alignItems: "center", paddingLeft: space.l, paddingRight: space.xs, paddingTop: space.s }}>
-            <Text accessibilityRole="header" numberOfLines={1} style={[type.lead, { color: c.ink, flex: 1 }]}>{title}</Text>
-            <IconButton name="close" label={t("close")} onPress={onClose} />
-          </View>
-          {children}
+      <KeyboardAvoidingView behavior="padding" pointerEvents="box-none" style={{ flex: 1, justifyContent: "flex-end", paddingTop: insets.top }}>
+        <Animated.View onLayout={({ nativeEvent }) => { size.value = nativeEvent.layout.height; }} style={[{ width: "100%", maxWidth: 520, alignSelf: "center", padding: EDGE, flexShrink: 1 }, hang, panel]}>
+          <GlassPanel dense radius={corner} style={{ flexShrink: 1 }} contentStyle={{ maxHeight: room * 0.86, flexShrink: 1, ...(tall ? { height: room * 0.72 } : {}) }}>
+            <GestureDetector gesture={pull}>
+              <View style={{ paddingLeft: space.xl, paddingRight: space.m, paddingBottom: space.xs }}>
+                <View style={{ width: 36, height: 5, borderRadius: 3, backgroundColor: c.ink3, opacity: 0.45, alignSelf: "center", marginTop: 7 }} />
+                <View style={{ flexDirection: "row", alignItems: "center", minHeight: 48 }}>
+                  <Text accessibilityRole="header" numberOfLines={1} style={[type.lead, { color: c.ink, flex: 1 }]}>{title}</Text>
+                  <IconButton name="close" label={t("close")} size={20} onPress={onClose} />
+                </View>
+              </View>
+            </GestureDetector>
+            {children}
+            <Animated.View style={rest} />
+          </GlassPanel>
         </Animated.View>
       </KeyboardAvoidingView>
     </View>
+  );
+}
+
+/** A last look before something is gone. */
+export function Confirm({ open, title, text, action, onClose, onConfirm }: { open: boolean; title: string; text: string; action: string; onClose(): void; onConfirm(): void }) {
+  const { c } = useTheme();
+  return (
+    <Sheet open={open} title={title} onClose={onClose}>
+      <View style={{ paddingHorizontal: space.xl, gap: space.xl }}>
+        <Text style={[type.body, { color: c.ink2, lineHeight: 24 }]}>{text}</Text>
+        <View style={{ flexDirection: "row", gap: space.s }}>
+          <Button label={t("cancel")} onPress={onClose} style={{ flex: 1 }} />
+          <Button kind="danger" label={action} onPress={() => { onClose(); onConfirm(); }} style={{ flex: 1.6 }} />
+        </View>
+      </View>
+    </Sheet>
   );
 }

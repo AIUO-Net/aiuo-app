@@ -28,6 +28,19 @@ computer, start `pi-host --host <address>` and paste what `pi-host pair` prints.
 `src/machines` and `src/models` do not depend on React Native except for `registry.ts` and
 `chat-db.ts`, so tests run them in Node.
 
+## Interface
+
+- Content is the page; controls float over it on glass. `src/ui/Glass.tsx` draws Liquid Glass on
+  iOS 26 and later through `expo-glass-effect`, and a plain raised surface everywhere else.
+- Never fade a glass view, a parent of one, or the screen it is on: UIKit then drops the effect.
+  Move or scale it instead.
+- Orange means that something waits for the user, and nothing else is coloured. Red is for failure
+  and removal.
+- From 900 × 600 points the conversation list stays beside what is open. Under 480 points of height,
+  a phone on its side, the keyboard leaves room for one line, so nothing may need more to type into.
+- The conversation is an inverted list. `Transcript.tsx` tells it which entry must not move: the end
+  while the reader is there, the last request while they read further up.
+
 ## Test
 
 ```sh

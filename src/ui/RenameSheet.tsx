@@ -11,8 +11,8 @@ function Form({ value, onSave }: { value: string; onSave(name: string): void }) 
   const [name, setName] = useState(value);
   const ready = name.trim() !== "" && name.trim() !== value;
   return (
-    <View style={{ padding: space.l, paddingTop: space.s, gap: space.l }}>
-      <Field label={t("machineName")} value={name} onChangeText={setName} autoFocus selectTextOnFocus maxLength={120} returnKeyType="done" onSubmitEditing={() => { if (ready) onSave(name.trim()); }} />
+    <View style={{ paddingHorizontal: space.xl, paddingTop: space.xs, gap: space.l }}>
+      <Field titled label={t("machineName")} value={name} onChangeText={setName} autoFocus selectTextOnFocus maxLength={120} returnKeyType="done" onSubmitEditing={() => { if (ready) onSave(name.trim()); }} />
       <Button kind="primary" label={t("save")} disabled={!ready} onPress={() => onSave(name.trim())} />
     </View>
   );

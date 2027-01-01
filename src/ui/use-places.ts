@@ -4,7 +4,7 @@ import { machines } from "@/machines/registry";
 import { useLinkStates } from "@/machines/use-links";
 import { chats } from "@/models/registry";
 
-import type { Place } from "./Plate";
+import type { Place } from "./Places";
 
 /** The phone runs conversations too, so it stands beside the computers. */
 export const PHONE = "phone";

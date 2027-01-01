@@ -104,6 +104,17 @@ describe.skipIf(!canRunHost || !address)("real computers", () => {
     a.leave(); b.leave();
   });
 
+  it("hears a conversation that was open before the computer answered", async () => {
+    const id = await mini.link.createSession(mini.projectId, newId());
+    const link = connect(mini.machine, mini.token);
+    const conversation = new RemoteConversation(link, id);
+    const leave = conversation.open();
+    await until(() => expect(conversation.state.get().phase).toBe("ready"));
+    await conversation.send("hello again");
+    await until(() => expect(conversation.state.get().messages.at(-1)).toMatchObject({ role: "assistant", text: "One two three." }));
+    leave();
+  });
+
   it("asks before a command runs, runs it once allowed, and lists it as waiting meanwhile", async () => {
     const { conversation, id, leave } = await talk(mini);
     await conversation.send("run printf approved > made.txt");

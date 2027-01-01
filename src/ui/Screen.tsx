@@ -1,42 +1,109 @@
 import { useRouter } from "expo-router";
-import type { ReactNode } from "react";
-import { Text, View } from "react-native";
+import { useCallback, type ReactNode } from "react";
+import { Platform, StyleSheet, Text, View, useWindowDimensions, type ViewStyle } from "react-native";
+import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { t } from "@/i18n";
-import { space, type, useTheme } from "@/theme";
+import { TAP, space, type, useTheme } from "@/theme";
 
-import { IconButton } from "./controls";
+import { GlassButton } from "./controls";
+import { Fade } from "./Glass";
 
-/** Text and lists stay readable on a tablet. */
-export const COLUMN = 720;
+/** Text and lists stay readable on a tablet; the page around them still scrolls. */
+export const column: ViewStyle = { width: "100%", maxWidth: 720, alignSelf: "center" };
+/** Glass stands closer to the edge of the screen than the text it floats over. */
+export const GUTTER = space.m;
+const BAR = TAP + space.m;
 
-export function Screen({ children, header }: { children: ReactNode; header?: ReactNode }) {
+/** Room for the conversation list beside what is open. A phone on its side is wide but too low for that. */
+export function useWide(): boolean {
+  const { width, height } = useWindowDimensions();
+  return width >= 900 && height >= 600;
+}
+
+/** A phone on its side. Above its keyboard there is room for one line, so nothing may need more to be typed into. */
+export const useLow = (): boolean => useWindowDimensions().height < 480;
+
+/** Where content begins below the floating bar. */
+export const useBarInset = (): number => useSafeAreaInsets().top + BAR;
+
+/** What a notch takes at the sides of a phone on its side. Two pages beside each other (`aside` is the left one) share them. */
+export function useSides(aside = false): { left: number; right: number } {
+  const { left, right } = useSafeAreaInsets();
+  const wide = useWide();
+  return { left: wide && !aside ? 0 : left, right: aside ? 0 : right };
+}
+
+/** Space under what floats at the bottom. It may dip beside the home indicator of an iPhone, never under the buttons of Android. */
+export function useRest(): number {
+  const { bottom } = useSafeAreaInsets();
+  if (!bottom) return GUTTER;
+  return Platform.OS === "android" ? bottom + space.xs : bottom - space.s;
+}
+
+/** For lists and pages that scroll beneath their bars. Only iOS can keep the scroll bar between them; elsewhere there is none. */
+export const underBars = (top: number, bottom: number) => ({
+  contentInsetAdjustmentBehavior: "never", automaticallyAdjustsScrollIndicatorInsets: false, scrollIndicatorInsets: { top, bottom }, showsVerticalScrollIndicator: Platform.OS === "ios",
+} as const);
+
+/** Back to where the user came from, or to the list when a link opened this page. */
+export function useLeave(): () => void {
+  const router = useRouter();
+  return useCallback(() => (router.canGoBack() ? router.back() : router.replace("/")), [router]);
+}
+
+export function Screen({ children, bar }: { children: ReactNode; bar?: ReactNode }) {
   const { c } = useTheme();
-  const insets = useSafeAreaInsets();
+  const { left, right } = useSides();
   return (
-    <View style={{ flex: 1, backgroundColor: c.plate, paddingTop: insets.top, paddingLeft: insets.left, paddingRight: insets.right }}>
-      <View style={{ flex: 1, width: "100%", maxWidth: COLUMN, alignSelf: "center" }}>
-        {header}
-        {children}
-      </View>
+    <View style={{ flex: 1, backgroundColor: c.plate, paddingLeft: left, paddingRight: right }}>
+      {bar}
+      {children}
     </View>
   );
 }
 
-/** `line` sets the bar apart from content that scrolls beneath it. */
-export function Header({ title, note, right, close, line }: { title: string; note?: string | null; right?: ReactNode; close?: boolean; line?: boolean }) {
-  const { c } = useTheme();
-  const router = useRouter();
-  const leave = () => (router.canGoBack() ? router.back() : router.replace("/"));
+/**
+ * A page down to the keyboard. The inner view is what gets shorter: `Foot` hangs
+ * from its lower edge, and an absolute child would ignore the outer padding.
+ */
+export function Body({ children }: { children: ReactNode }) {
+  return <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}><View style={{ flex: 1 }}>{children}</View></KeyboardAvoidingView>;
+}
+
+/** The same edge for a `Foot` over a form that scrolls clear of the keyboard by itself. Where that leaves no room for both, the field comes first. */
+export function OverForm({ children }: { children: ReactNode }) {
+  if (useLow()) return <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>{children}</View>;
+  return <KeyboardAvoidingView behavior="padding" pointerEvents="box-none" style={StyleSheet.absoluteFill}><View pointerEvents="box-none" style={{ flex: 1 }}>{children}</View></KeyboardAvoidingView>;
+}
+
+/** Holds what floats at the top. Content fades out beneath it: early where bare words stand there, late where all of it is glass. */
+export function TopEdge({ children, words = false, aside = false }: { children: ReactNode; words?: boolean; aside?: boolean }) {
+  const inset = useBarInset();
+  const { left, right } = useSides(aside);
   return (
-    <View style={{ minHeight: 52, flexDirection: "row", alignItems: "center", paddingHorizontal: space.xs, gap: space.xs, borderBottomWidth: line ? 0.5 : 0, borderBottomColor: c.line }}>
-      <IconButton name={close ? "close" : "back"} label={t(close ? "close" : "back")} size={close ? 22 : 26} onPress={leave} />
-      <View style={{ flex: 1, paddingVertical: space.xs }}>
-        <Text accessibilityRole="header" numberOfLines={1} style={[type.lead, { color: c.ink }]}>{title}</Text>
-        {note ? <Text numberOfLines={1} style={[type.note, { color: c.ink3 }]}>{note}</Text> : null}
-      </View>
-      {right}
+    <View pointerEvents="box-none" style={{ position: "absolute", top: 0, left: 0, right: 0, zIndex: 1, height: inset, paddingTop: inset - BAR }}>
+      <Fade edge="top" size={inset + (words ? space.m : space.l)} solid={words ? 0.86 : 0.5} />
+      <View pointerEvents="box-none" style={{ height: BAR, flexDirection: "row", alignItems: "center", marginLeft: left, marginRight: right }}>{children}</View>
     </View>
+  );
+}
+
+export function Bar({ title, note, right, close, leave }: { title: string; note?: string | null; right?: ReactNode; close?: boolean; /** `null` where there is nothing to go back to. */ leave?: (() => void) | null }) {
+  const { c } = useTheme();
+  const usual = useLeave();
+  const back = leave === undefined ? usual : leave;
+  return (
+    <TopEdge words>
+      <View pointerEvents="box-none" style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: space.m, paddingLeft: back ? GUTTER : space.xl, paddingRight: GUTTER }}>
+        {back ? <GlassButton name={close ? "close" : "back"} label={t(close ? "close" : "back")} onPress={back} /> : null}
+        <View style={{ flex: 1 }}>
+          <Text accessibilityRole="header" numberOfLines={1} maxFontSizeMultiplier={1.4} style={[type.lead, { color: c.ink }]}>{title}</Text>
+          {note ? <Text numberOfLines={1} maxFontSizeMultiplier={1.4} style={[type.note, { color: c.ink2 }]}>{note}</Text> : null}
+        </View>
+        {right}
+      </View>
+    </TopEdge>
   );
 }

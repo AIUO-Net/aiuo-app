@@ -1,37 +1,41 @@
 import { Platform, type TextStyle } from "react-native";
 
 /**
- * The palette follows the app icon: a pale plate and charcoal strokes. `signal`
- * is the only colour, and it always means that something waits for the user.
+ * White page, grey fill and charcoal ink, like PI-Desktop. `signal` is the only
+ * colour, and it always means that something waits for the user. Every ink keeps
+ * 4.5:1 on the page, on `fill` and on its own wash.
  */
 const light = {
-  plate: "#F3F3F1", surface: "#FFFFFF", fill: "#E8E8E5", pressed: "#DDDDD9", line: "#DCDCD8",
-  ink: "#1C1D1F", ink2: "#54575B", ink3: "#66696E", onInk: "#FFFFFF",
-  signal: "#D9480F", signalWash: "#FBE9DF", danger: "#C92A2A", dangerWash: "#FBE7E7", added: "#E2F3E6", scrim: "rgba(0,0,0,0.32)",
+  plate: "#FFFFFF", surface: "#FFFFFF", rail: "#F7F7F5", fill: "#F2F2F0", pressed: "#E6E6E3", line: "#E7E7E4",
+  ink: "#17181A", ink2: "#55585D", ink3: "#696C72", onInk: "#FFFFFF",
+  signal: "#C2410C", signalWash: "#FDF1EA", danger: "#C2272D", dangerWash: "#FBE9E9", added: "#E4F4E8", scrim: "rgba(0,0,0,0.28)",
+  /** Only what floats casts a shadow, and only where the system draws no glass of its own. Small pieces (`lift`) lie closer to the page. */
+  float: "0 0 0 0.5px rgba(0,0,0,0.08), 0 6px 24px rgba(0,0,0,0.10)", lift: "0 0 0 0.5px rgba(0,0,0,0.10), 0 2px 7px rgba(0,0,0,0.07)",
 };
 export type Palette = typeof light;
 const dark: Palette = {
-  plate: "#141414", surface: "#1F1F1F", fill: "#2A2A2A", pressed: "#363636", line: "#303030",
-  ink: "#F4F4F4", ink2: "#B9B9B9", ink3: "#949494", onInk: "#161616",
-  signal: "#FF8549", signalWash: "#3A2419", danger: "#FF7B78", dangerWash: "#3B1F1F", added: "#1D3324", scrim: "rgba(0,0,0,0.56)",
+  plate: "#0D0D0E", surface: "#262628", rail: "#151516", fill: "#1D1D1F", pressed: "#2C2C2F", line: "#262628",
+  ink: "#F5F5F5", ink2: "#B4B5B8", ink3: "#96989D", onInk: "#141415",
+  signal: "#FF8A50", signalWash: "#2A1A11", danger: "#FF7B78", dangerWash: "#3A1D1E", added: "#15301D", scrim: "rgba(0,0,0,0.55)",
+  float: "0 0 0 0.5px rgba(255,255,255,0.10), 0 6px 24px rgba(0,0,0,0.45)", lift: "0 0 0 0.5px rgba(255,255,255,0.12), 0 2px 7px rgba(0,0,0,0.40)",
 };
 export const palettes = { light, dark };
 
-/** Related things sit 4–12 apart, separate groups 20–32. */
-export const space = { xs: 4, s: 8, m: 12, l: 16, xl: 20, xxl: 32 } as const;
-/** Small controls stay crisp; only surfaces that float are rounder. */
-export const radius = { s: 6, m: 10, l: 14, sheet: 20 } as const;
+/** Related things sit 4–12 apart, separate groups 20–40. */
+export const space = { xs: 4, s: 8, m: 12, l: 16, xl: 20, xxl: 36 } as const;
+/** Corners follow size: inline code, fields and code blocks, bubbles, then whole panels. */
+export const radius = { s: 6, m: 12, l: 20, panel: 26 } as const;
 export const TAP = Platform.OS === "android" ? 48 : 44;
 
-export const mono = Platform.select({ ios: "Menlo", default: "monospace" });
+export const mono = Platform.select({ ios: "ui-monospace", default: "monospace" });
 const text = <T extends Record<string, TextStyle>>(styles: T) => styles;
 export const type = text({
-  hero: { fontSize: 28, lineHeight: 34, fontWeight: "700", letterSpacing: -0.6 },
-  title: { fontSize: 20, lineHeight: 26, fontWeight: "700", letterSpacing: -0.3 },
+  hero: { fontSize: 30, lineHeight: 37, fontWeight: "700", letterSpacing: -0.6 },
+  title: { fontSize: 22, lineHeight: 28, fontWeight: "700", letterSpacing: -0.4 },
   lead: { fontSize: 17, lineHeight: 23, fontWeight: "600", letterSpacing: -0.2 },
-  body: { fontSize: 16, lineHeight: 25 },
+  body: { fontSize: 16, lineHeight: 26 },
   row: { fontSize: 16, lineHeight: 22, fontWeight: "500" },
   note: { fontSize: 13, lineHeight: 18 },
   label: { fontSize: 13, lineHeight: 18, fontWeight: "600" },
-  code: { fontSize: 13, lineHeight: 19, fontFamily: mono },
+  code: { fontSize: 13, lineHeight: 20, fontFamily: mono },
 });

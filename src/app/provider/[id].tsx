@@ -1,40 +1,52 @@
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useLocalSearchParams } from "expo-router";
 import { useState } from "react";
-import { Alert, Pressable, ScrollView, Text, View } from "react-native";
-import { KeyboardAvoidingView } from "react-native-keyboard-controller";
+import { ActivityIndicator, Keyboard, Pressable, ScrollView, Text, View } from "react-native";
+import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { errorText, t } from "@/i18n";
 import { newId } from "@/lib/id";
 import { useStore } from "@/lib/use-store";
+import { makerOf, serviceAt, type ServiceId } from "@/models/makers";
 import { PRESETS, type Preset } from "@/models/presets";
 import { ServiceError, readBaseUrl } from "@/models/protocol";
 import { fetchModels, providers, removeProvider, saveProvider } from "@/models/registry";
 import type { Protocol, Provider } from "@/models/types";
-import { radius, space, type, useTheme } from "@/theme";
-import { Button, Field, Group, IconButton, Row, Search } from "@/ui/controls";
-import { Header, Screen } from "@/ui/Screen";
+import { space, type, useTheme } from "@/theme";
+import { Foot, LINE } from "@/ui/Composer";
+import { Button, Field, Group, IconButton, Row, Search, Segmented } from "@/ui/controls";
+import { Bar, OverForm, Screen, column, underBars, useBarInset, useLeave, useLow } from "@/ui/Screen";
+import { ServiceMark } from "@/ui/ServiceMark";
+import { Confirm } from "@/ui/Sheet";
 
 const CUSTOM: Preset = { id: "custom", name: "", protocol: "openai", baseUrl: "" };
 const PROTOCOLS: readonly Protocol[] = ["openai", "anthropic"];
 /** Some services list hundreds of models; the rest is one search away. */
 const SHOWN = 60;
+/** What went wrong stands at the field that can put it right. */
+const FIXED_AT: Readonly<Record<string, "key" | "address">> = { KEY_REJECTED: "key", NETWORK: "address", NOT_FOUND: "address" };
 
 function Services({ onChoose }: { onChoose(preset: Preset): void }) {
+  const { c } = useTheme();
+  const top = useBarInset();
+  const insets = useSafeAreaInsets();
   return (
-    <Screen header={<Header title={t("chooseService")} />}>
-      <ScrollView contentContainerStyle={{ padding: space.l, paddingTop: space.s, paddingBottom: space.xxl * 2 }}>
-        <Group>
-          {PRESETS.map((preset) => <Row key={preset.id} title={preset.name} onPress={() => onChoose(preset)} />)}
-          <Row last title={t("customService")} onPress={() => onChoose(CUSTOM)} />
-        </Group>
+    <Screen bar={<Bar title={t("addProvider")} />}>
+      <ScrollView {...underBars(top, insets.bottom)} contentContainerStyle={[column, { paddingTop: top, paddingBottom: insets.bottom + space.xl }]}>
+        {PRESETS.map((preset) => <Row key={preset.id} more mark={<ServiceMark id={preset.id as ServiceId} color={c.ink} />} title={preset.name} onPress={() => onChoose(preset)} />)}
+        <Row last more icon="plus" title={t("customService")} note={t("customNote")} onPress={() => onChoose(CUSTOM)} />
       </ScrollView>
     </Screen>
   );
 }
 
+/** The key is all a known service needs; its address is only shown. The button at the bottom is always the next step. */
 function Form({ initial, custom, saved }: { initial: Provider; custom: boolean; saved: boolean }) {
   const { c } = useTheme();
-  const router = useRouter();
+  const leave = useLeave();
+  const top = useBarInset();
+  const low = useLow();
+  const [foot, setFoot] = useState(LINE);
   const [name, setName] = useState(initial.name);
   const [protocol, setProtocol] = useState(initial.protocol);
   const [address, setAddress] = useState(initial.baseUrl);
@@ -44,7 +56,8 @@ function Form({ initial, custom, saved }: { initial: Provider; custom: boolean; 
   const [query, setQuery] = useState("");
   const [manual, setManual] = useState("");
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<{ text: string; at?: "key" | "address" | undefined } | null>(null);
+  const [removing, setRemoving] = useState(false);
 
   const read = readBaseUrl(address);
   const url = "url" in read ? read.url : null;
@@ -52,21 +65,25 @@ function Form({ initial, custom, saved }: { initial: Provider; custom: boolean; 
   const title = name.trim() || url?.replace(/^https?:\/\//, "").split("/")[0] || "";
   const ready = url !== null && models.length > 0;
   const all = [...models, ...(offered ?? []).filter((id) => !models.includes(id))];
+  /** With models to choose from, choosing is the next step and saving the last. */
+  const listed = models.length > 0 || Boolean(offered?.length);
   const text = query.trim().toLowerCase();
+  const makers = new Set(all.map(makerOf)).size;
   const matching = all.filter((id) => id.toLowerCase().includes(text));
   const toggle = (id: string) => setModels((chosen) => (chosen.includes(id) ? chosen.filter((entry) => entry !== id) : [...chosen, id]));
 
   const load = async () => {
     if (!url) return;
+    Keyboard.dismiss();
     setBusy(true);
     setProblem(null);
     try {
       const found = await fetchModels({ id: initial.id, protocol, baseUrl: url }, key.trim() || (saved ? null : ""));
       setOffered(found);
-      if (!found.length) setProblem(t("noModelsFound"));
+      if (!found.length) setProblem({ text: t("noModelsFound") });
     } catch (error) {
       const known = error instanceof ServiceError ? error : new ServiceError("NETWORK");
-      setProblem([errorText(known.code), known.message].filter(Boolean).join("\n"));
+      setProblem({ text: [errorText(known.code), known.message].filter(Boolean).join("\n"), at: FIXED_AT[known.code] });
     } finally {
       setBusy(false);
     }
@@ -74,55 +91,45 @@ function Form({ initial, custom, saved }: { initial: Provider; custom: boolean; 
   const save = async () => {
     if (!url) return;
     await saveProvider({ id: initial.id, name: title, protocol, baseUrl: url, models }, key.trim() || (saved ? null : ""));
-    router.back();
+    leave();
   };
-  const remove = () => Alert.alert(t("removeProvider"), t("removeProviderBody"), [
-    { text: t("cancel"), style: "cancel" },
-    { text: t("remove"), style: "destructive", onPress: () => { router.back(); void removeProvider(initial.id); } },
-  ]);
+  const writeKey = (next: string) => { setKey(next); setProblem(null); };
+  const add = () => { const id = manual.trim(); if (!id) return; setModels((chosen) => (chosen.includes(id) ? chosen : [...chosen, id])); setManual(""); };
+  const wrong = (at: "key" | "address") => (problem?.at === at ? problem.text : null);
+  const secret = { error: wrong("key"), monospaced: true, secureTextEntry: true, autoCapitalize: "none", autoCorrect: false, autoComplete: "off", textContentType: "none", placeholder: saved ? t("keySaved") : "" } as const;
 
+  const fetching = <Button kind="primary" label={t("fetchModels")} busy={busy} disabled={!url} onPress={() => void load()} />;
   return (
-    <Screen header={(
-      <Header title={initial.name || t("customService")} right={(
-        <Pressable accessibilityRole="button" accessibilityState={{ disabled: !ready }} disabled={!ready} onPress={() => void save()} hitSlop={8} style={({ pressed }) => ({ minHeight: 44, justifyContent: "center", paddingHorizontal: space.m, opacity: ready ? (pressed ? 0.6 : 1) : 0.35 })}>
-          <Text style={[type.row, { color: c.ink, fontWeight: "700" }]}>{t("save")}</Text>
-        </Pressable>
-      )} />
-    )}>
-      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
-        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: space.l, paddingTop: space.s, paddingBottom: space.xxl * 2, gap: space.xl }}>
-          {custom ? (
-            <View accessibilityRole="radiogroup" style={{ flexDirection: "row", backgroundColor: c.fill, borderRadius: radius.m, padding: 3 }}>
-              {PROTOCOLS.map((value) => (
-                <Pressable key={value} accessibilityRole="radio" accessibilityState={{ checked: value === protocol }} onPress={() => { setProtocol(value); setOffered(null); }}
-                  style={{ flex: 1, minHeight: 40, borderRadius: radius.m - 3, alignItems: "center", justifyContent: "center", backgroundColor: value === protocol ? c.surface : undefined }}>
-                  <Text style={[type.label, { color: value === protocol ? c.ink : c.ink2 }]}>{t(`protocol_${value}`)}</Text>
-                </Pressable>
-              ))}
-            </View>
-          ) : null}
+    <Screen bar={<Bar title={initial.name || t("customService")} right={custom ? null : <View style={{ paddingRight: space.s }}><ServiceMark id={serviceAt(initial.baseUrl)} size={24} color={c.ink} /></View>} />}>
+      <KeyboardAwareScrollView bottomOffset={low ? space.xs : foot + space.l} {...underBars(top, foot)} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" style={{ flex: 1 }} contentContainerStyle={[column, { paddingTop: top + space.s, paddingBottom: foot + space.xl, gap: space.xl }]}>
+        <View style={{ paddingHorizontal: space.xl, gap: space.xl }}>
+          {custom ? <Segmented label={t("protocol")} value={protocol} onChange={(value) => { setProtocol(value); setOffered(null); }} options={PROTOCOLS.map((value) => ({ value, label: t(`protocol_${value}`) }))} /> : null}
           {custom ? <Field label={t("serviceName")} value={name} onChangeText={setName} placeholder={title} maxLength={40} /> : null}
-          <Field label={t("baseUrl")} value={address} onChangeText={setAddress} monospaced autoCapitalize="none" autoCorrect={false} keyboardType="url" placeholder="https://" error={addressProblem} />
-          <Field label={t("apiKey")} value={key} onChangeText={setKey} monospaced secureTextEntry autoCapitalize="none" autoCorrect={false} autoComplete="off" textContentType="none" placeholder={saved ? t("keySaved") : ""} />
-          <View style={{ gap: space.m }}>
-            <Button label={t("fetchModels")} busy={busy} disabled={!url} onPress={() => void load()} />
-            {problem ? <Text accessibilityLiveRegion="polite" selectable style={[type.note, { color: c.danger }]}>{problem}</Text> : null}
+          {custom ? null : <Field label={t("apiKey")} value={key} onChangeText={writeKey} {...secret} />}
+          <Field label={t("baseUrl")} value={address} onChangeText={(next) => { setAddress(next); setProblem(null); }} monospaced autoCapitalize="none" autoCorrect={false} keyboardType="url" placeholder="https://" error={addressProblem ?? wrong("address")} />
+          {custom ? <Field label={t("apiKey")} value={key} onChangeText={writeKey} {...secret} /> : null}
+        </View>
+        {problem && !problem.at ? <Text accessibilityLiveRegion="polite" selectable style={[type.note, { color: c.danger, paddingHorizontal: space.xl, fontSize: 14, lineHeight: 20 }]}>{problem.text}</Text> : null}
+        <Group {...(all.length ? { title: models.length ? t("chosenModels", { count: models.length }) : t("model") } : {})} {...(listed ? { action: <Again busy={busy} onPress={() => void load()} /> } : {})}>
+          {all.length > 8 ? <View style={{ flexDirection: "row", paddingHorizontal: space.xl, paddingBottom: space.xs }}><Search value={query} onChange={setQuery} placeholder={t("searchModels")} /></View> : null}
+          {matching.slice(0, SHOWN).map((id) => <Row key={id} role="checkbox" mark={makers > 1 ? <ServiceMark id={makerOf(id)} size={20} color={c.ink} fallback="agent" /> : undefined} title={id} selected={models.includes(id)} onPress={() => toggle(id)} />)}
+          <View style={{ paddingHorizontal: space.xl, paddingTop: all.length ? space.xl : 0 }}>
+            <Field label={t("addModelId")} value={manual} onChangeText={setManual} monospaced autoCapitalize="none" autoCorrect={false} returnKeyType="done" submitBehavior="submit" onSubmitEditing={add} right={<IconButton name="plus" label={t("addModelId")} disabled={!manual.trim()} onPress={add} />} />
           </View>
-          {all.length > 8 ? <View style={{ flexDirection: "row" }}><Search value={query} onChange={setQuery} placeholder={t("searchModels")} /></View> : null}
-          {all.length ? (
-            <Group title={models.length ? t("chosenModels", { count: models.length }) : t("chooseModel")}>
-              {matching.slice(0, SHOWN).map((id, index, list) => <Row key={id} title={id} selected={models.includes(id)} last={index === list.length - 1} onPress={() => toggle(id)} />)}
-            </Group>
-          ) : null}
-          <View style={{ flexDirection: "row", alignItems: "flex-end", gap: space.s }}>
-            <View style={{ flex: 1 }}><Field label={t("addModelId")} value={manual} onChangeText={setManual} monospaced autoCapitalize="none" autoCorrect={false} /></View>
-            <IconButton name="plus" label={t("addModelId")} disabled={!manual.trim()} style={{ width: 48, height: 48, backgroundColor: c.fill }} onPress={() => { const id = manual.trim(); setModels((chosen) => (chosen.includes(id) ? chosen : [...chosen, id])); setManual(""); }} />
-          </View>
-          {saved ? <Group><Row danger last icon="remove" title={t("removeProvider")} onPress={remove} /></Group> : null}
-        </ScrollView>
-      </KeyboardAvoidingView>
+        </Group>
+        {saved ? <Row danger last title={t("removeProvider")} onPress={() => setRemoving(true)} /> : null}
+      </KeyboardAwareScrollView>
+      <OverForm><Foot onSize={setFoot}>{listed ? <Button kind="primary" label={t("save")} disabled={!ready} onPress={() => void save()} /> : fetching}</Foot></OverForm>
+      <Confirm open={removing} title={t("removeProvider")} text={t("removeProviderBody")} action={t("remove")} onClose={() => setRemoving(false)} onConfirm={() => { leave(); void removeProvider(initial.id); }} />
     </Screen>
   );
+}
+
+/** Ask for the list once more, where one was chosen already. */
+function Again({ busy, onPress }: { busy: boolean; onPress(): void }) {
+  const { c } = useTheme();
+  if (busy) return <ActivityIndicator size="small" color={c.ink3} style={{ paddingHorizontal: space.s }} />;
+  return <Pressable accessibilityRole="button" hitSlop={10} onPress={onPress} style={({ pressed }) => ({ paddingHorizontal: space.s, opacity: pressed ? 0.6 : 1 })}><Text style={[type.label, { color: c.ink }]}>{t("fetchModels")}</Text></Pressable>;
 }
 
 export default function ProviderScreen() {

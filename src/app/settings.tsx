@@ -1,5 +1,7 @@
+import * as Haptics from "expo-haptics";
 import { useRouter } from "expo-router";
 import { Pressable, ScrollView, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { t } from "@/i18n";
 import { APP_VERSION } from "@/lib/app-info";
@@ -7,42 +9,47 @@ import { LOOKS, chooseLook, look, type Look } from "@/lib/appearance";
 import { useStore } from "@/lib/use-store";
 import { showEndpoint } from "@/machines/pairing";
 import { machines } from "@/machines/registry";
+import { needsUser } from "@/machines/types";
 import { useLinkStates } from "@/machines/use-links";
+import { serviceAt } from "@/models/makers";
 import { providers } from "@/models/registry";
-import { palettes, radius, space, type, useTheme, type Palette } from "@/theme";
-import { Group, Row } from "@/ui/controls";
-import { Icon } from "@/ui/Icon";
-import { STATUS_COPY } from "@/ui/Plate";
-import { Header, Screen } from "@/ui/Screen";
+import { palettes, space, type, useTheme, type Palette } from "@/theme";
+import { Group, HAIR, Row } from "@/ui/controls";
+import { STATUS_COPY } from "@/ui/Places";
+import { Bar, Screen, column, underBars, useBarInset } from "@/ui/Screen";
+import { ServiceMark } from "@/ui/ServiceMark";
 
-/** The app in miniature, in the colours the choice would give it. */
-function Miniature({ p, half }: { p: Palette; half?: "left" | "right" }) {
+const [WIDTH, HEIGHT] = [88, 132];
+
+/** The first screen in miniature, in the colours the choice would give it. */
+function Miniature({ p, right }: { p: Palette; right?: boolean }) {
+  const line = (width: number, tint: string) => <View style={{ width, height: 4, borderRadius: 2, backgroundColor: tint }} />;
   return (
-    <View style={{ width: 72, height: 104, backgroundColor: p.plate, padding: 8, gap: 6, position: half ? "absolute" : "relative", left: half === "right" ? -36 : 0 }}>
+    <View style={{ width: WIDTH, height: HEIGHT, padding: 9, gap: 9, backgroundColor: p.plate, marginLeft: right ? -WIDTH / 2 : 0 }}>
       <View style={{ flexDirection: "row", gap: 4 }}>
-        <View style={{ width: 25, height: 19, borderRadius: 4, backgroundColor: p.ink }} />
-        <View style={{ width: 25, height: 19, borderRadius: 4, backgroundColor: p.surface }} />
+        <View style={{ width: 12, height: 12, borderRadius: 6, backgroundColor: p.ink }} />
+        <View style={{ width: 32, height: 12, borderRadius: 6, backgroundColor: p.fill }} />
+        <View style={{ width: 22, height: 12, borderRadius: 6, backgroundColor: p.fill }} />
       </View>
-      <View style={{ height: 15, borderRadius: 4, backgroundColor: p.signalWash, justifyContent: "center", paddingLeft: 5 }}><View style={{ width: 4, height: 7, borderRadius: 1, backgroundColor: p.signal }} /></View>
-      <View style={{ width: 44, height: 4, borderRadius: 2, backgroundColor: p.ink3 }} />
-      <View style={{ width: 30, height: 4, borderRadius: 2, backgroundColor: p.line }} />
-      <View style={{ position: "absolute", left: 8, right: 8, bottom: 8, height: 13, borderRadius: 4, backgroundColor: p.surface }} />
+      <View style={{ height: 25, borderRadius: 6, padding: 6, flexDirection: "row", gap: 5, backgroundColor: p.signalWash }}>
+        <View style={{ width: 3, height: 11, borderRadius: 1, backgroundColor: p.signal }} />
+        <View style={{ gap: 4 }}>{line(36, p.ink)}{line(24, p.ink3)}</View>
+      </View>
+      <View style={{ gap: 5 }}>{line(48, p.ink)}{line(28, p.pressed)}</View>
+      <View style={{ gap: 5 }}>{line(40, p.ink)}{line(32, p.pressed)}</View>
+      <View style={{ position: "absolute", left: 8, right: 8, bottom: 8, height: 15, borderRadius: 8, padding: 2.5, alignItems: "flex-end", backgroundColor: p.surface, borderWidth: HAIR, borderColor: p.line }}><View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: p.ink }} /></View>
     </View>
   );
 }
 
 function LookOption({ value, selected }: { value: Look; selected: boolean }) {
   const { c } = useTheme();
+  const half = { width: WIDTH / 2, height: HEIGHT, overflow: "hidden" } as const;
   return (
-    <Pressable accessibilityRole="radio" accessibilityState={{ checked: selected }} accessibilityLabel={t(`look_${value}`)} onPress={() => chooseLook(value)} style={{ alignItems: "center", gap: space.s, flex: 1 }}>
-      <View style={{ borderRadius: radius.m + 3, padding: 3, borderWidth: 2, borderColor: selected ? c.ink : c.surface }}>
-        <View style={{ width: 72, height: 104, borderRadius: radius.m - 2, overflow: "hidden", borderWidth: 0.5, borderColor: c.line, flexDirection: "row" }}>
-          {value === "system" ? (
-            <>
-              <View style={{ width: 36, height: 104, overflow: "hidden" }}><Miniature p={palettes.light} half="left" /></View>
-              <View style={{ width: 36, height: 104, overflow: "hidden" }}><Miniature p={palettes.dark} half="right" /></View>
-            </>
-          ) : <Miniature p={palettes[value]} />}
+    <Pressable accessibilityRole="radio" accessibilityState={{ checked: selected }} accessibilityLabel={t(`look_${value}`)} onPress={() => { void Haptics.selectionAsync(); chooseLook(value); }} style={({ pressed }) => ({ alignItems: "center", gap: space.s, opacity: pressed ? 0.7 : 1 })}>
+      <View style={{ borderRadius: 19, borderCurve: "continuous", padding: 3, borderWidth: 2, borderColor: selected ? c.ink : "transparent" }}>
+        <View style={{ borderRadius: 14, borderCurve: "continuous", overflow: "hidden", borderWidth: 1, borderColor: c.line, flexDirection: "row" }}>
+          {value === "system" ? <><View style={half}><Miniature p={palettes.light} /></View><View style={half}><Miniature p={palettes.dark} right /></View></> : <Miniature p={palettes[value]} />}
         </View>
       </View>
       <Text style={[type.note, { color: selected ? c.ink : c.ink2, fontWeight: selected ? "600" : "400" }]}>{t(`look_${value}`)}</Text>
@@ -53,31 +60,32 @@ function LookOption({ value, selected }: { value: Look; selected: boolean }) {
 export default function Settings() {
   const { c } = useTheme();
   const router = useRouter();
+  const top = useBarInset();
+  const insets = useSafeAreaInsets();
   const computers = useStore(machines);
   const services = useStore(providers);
   const states = useLinkStates();
   const current = useStore(look);
-  const next = <Icon name="next" size={17} color={c.ink3} />;
   return (
-    <Screen header={<Header title={t("settings")} />}>
-      <ScrollView contentContainerStyle={{ padding: space.l, paddingTop: space.s, paddingBottom: space.xxl * 2, gap: space.xxl }}>
+    <Screen bar={<Bar title={t("settings")} />}>
+      <ScrollView {...underBars(top, insets.bottom)} contentContainerStyle={[column, { paddingTop: top + space.s, paddingBottom: insets.bottom + space.xxl, gap: space.xxl }]}>
         <Group title={t("machines")}>
           {computers.map(({ id, name, kind, endpoints }) => {
             const status = states.get(id)?.status ?? "connecting";
-            return <Row key={id} icon={kind} title={name} note={status === "online" ? showEndpoint(endpoints[0] ?? "") : t(STATUS_COPY[status])} right={next} onPress={() => router.push(`/machine/${encodeURIComponent(id)}`)} />;
+            return <Row key={id} more icon={kind} title={name} note={showEndpoint(endpoints[0] ?? "")} right={status === "online" ? null : <Text style={[type.note, { color: needsUser(status) ? c.danger : c.ink2 }]}>{t(STATUS_COPY[status])}</Text>} label={`${name}，${t(STATUS_COPY[status])}`} onPress={() => router.push(`/machine/${encodeURIComponent(id)}`)} />;
           })}
           <Row last icon="plus" title={t("addMachine")} onPress={() => router.push("/pair")} />
         </Group>
         <Group title={t("providers")}>
-          {services.map(({ id, name, models }) => <Row key={id} icon="key" title={name} note={t("modelCount", { count: models.length })} right={next} onPress={() => router.push(`/provider/${id}`)} />)}
+          {services.map(({ id, name, models, baseUrl }) => <Row key={id} more mark={<ServiceMark id={serviceAt(baseUrl)} color={c.ink} />} title={name} note={t("modelCount", { count: models.length })} onPress={() => router.push(`/provider/${id}`)} />)}
           <Row last icon="plus" title={t("addProvider")} onPress={() => router.push("/provider/new")} />
         </Group>
         <Group title={t("appearance")}>
-          <View accessibilityRole="radiogroup" style={{ flexDirection: "row", paddingVertical: space.l, paddingHorizontal: space.s }}>
+          <View accessibilityRole="radiogroup" accessibilityLabel={t("appearance")} style={{ flexDirection: "row", gap: space.l, paddingTop: space.xs, paddingHorizontal: space.xl - 5 }}>
             {LOOKS.map((value) => <LookOption key={value} value={value} selected={value === current} />)}
           </View>
         </Group>
-        <Text style={[type.note, { color: c.ink3, textAlign: "center" }]}>AIUO {APP_VERSION}</Text>
+        <Text style={[type.note, { color: c.ink2, paddingHorizontal: space.xl }]}>AIUO {APP_VERSION}</Text>
       </ScrollView>
     </Screen>
   );
