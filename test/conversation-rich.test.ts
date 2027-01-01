@@ -180,6 +180,8 @@ describe("RACP media resolver", () => {
     const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
     const ref = `attachments/${"b".repeat(64)}`;
     expect(extractBlobRef(`/data/${ref}`)).toBe(ref);
+    expect(extractBlobRef("/Users/lan/Project/backup/PiData/data/scratch/sess-1/generated-abc.png")).toBe("scratch/sess-1/generated-abc.png");
+    expect(extractBlobRef("/data/scratch/sess-1/../secret.png")).toBeNull();
     expect(sniffImageMime(pngBytes)).toBe("image/png");
     expect(decodeBase64(encodeBase64(pngBytes))).toEqual(pngBytes);
 

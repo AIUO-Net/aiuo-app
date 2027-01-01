@@ -1,12 +1,13 @@
 import type { MachineLink } from "./link";
 
 const BLOB_REF_RE = /(?:^|[/\\])(attachments\/[0-9a-f]{64})$/i;
+const SCRATCH_REF_RE = /(?:^|[/\\])(scratch\/[A-Za-z0-9_-]{1,128}\/[^\0\\?#]+)$/;
 const DIRECT_URI_RE = /^(?:https?:\/\/|data:image\/)/i;
 /** Multiple of 3 bytes so non-final chunks align cleanly; bounded for RACP frames. */
 const CHUNK_BYTES = 192 * 1024;
-const MAX_BLOB_BYTES = 8 * 1024 * 1024;
+const MAX_BLOB_BYTES = 24 * 1024 * 1024;
 const CACHE_MAX_ENTRIES = 60;
-const CACHE_MAX_BYTES = 32 * 1024 * 1024;
+const CACHE_MAX_BYTES = 48 * 1024 * 1024;
 
 const B64_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const B64_LOOKUP = new Uint8Array(128).fill(255);
@@ -115,9 +116,12 @@ export function svgDimensions(xml: string): { width: number; height: number } | 
 }
 
 export function extractBlobRef(raw: string): string | null {
-  const normalized = raw.trim().replace(/\\/g, "/");
+  const normalized = safeDecode(raw.trim()).replace(/^file:\/\//i, "").replace(/\\/g, "/");
   const match = BLOB_REF_RE.exec(normalized);
-  return match ? match[1]!.toLowerCase() : null;
+  if (match) return match[1]!.toLowerCase();
+  const scratch = SCRATCH_REF_RE.exec(normalized);
+  if (scratch && !/(?:^|\/)\.\.(?:\/|$)/.test(scratch[1]!)) return scratch[1]!;
+  return null;
 }
 
 export function isDirectImageUri(raw: string): boolean {
