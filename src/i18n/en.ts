@@ -84,7 +84,7 @@ export const en: Copy = {
   gitBranch: "Branch", notGitRepo: "Not a Git repository", workingTreeClean: "Working tree clean",
   fileBinary: "Binary file cannot be previewed", fileTooLarge: "File is too large to preview",
   sessionPermission: "Session permission", sessionTasks: "Session background tasks", openDesktopConsole: "Open desktop console",
-  permissionUpdatedToast: "Permission updated", todosTitle: "Tasks",
+  permissionUpdatedToast: "Permission updated", defaultModelUpdatedToast: "Default model updated", todosTitle: "Tasks",
   machines: "Computers", providers: "Model services", appearance: "Appearance", look_system: "System", look_light: "Light", look_dark: "Dark", modelCount: "{count} models",
   language: "Language", lang_system: "System", "lang_zh-CN": "简体中文", lang_en: "English",
   preset_openai: "OpenAI", preset_anthropic: "Anthropic", preset_google: "Google Gemini", preset_deepseek: "DeepSeek",

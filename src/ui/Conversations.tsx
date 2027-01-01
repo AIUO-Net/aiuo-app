@@ -23,7 +23,6 @@ import { Foot, LINE } from "./Composer";
 import { Button, Empty, GlassButton, GlassGroup, HAIR, Row, Search, Tag } from "./controls";
 import { Fade, GLASS, Glass, Ground } from "./Glass";
 import { Icon, type IconName } from "./Icon";
-import Animated, { LinearTransition, useReducedMotion, ZoomIn, ZoomOut } from "react-native-reanimated";
 import { Breathe, CRISP_EASE, DURATION, PRESS_SPRING, SLIDE_SPRING, ScalePressable, SoftEnter } from "./motion";
 import { Places, troubleText } from "./Places";
 import { ProjectPickerSheet } from "./ProjectPickerSheet";
@@ -593,7 +592,6 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
   // A removed computer cannot stay selected.
   const scope = places.some(({ id }) => id === chosen) ? chosen : null;
   const search = useSearch(query, scope, states);
-  const still = useReducedMotion();
 
   const scopes = useMemo<(string | null)[]>(() => [null, ...places.map(({ id }) => id)], [places]);
   const scopeIndex = Math.max(0, scopes.indexOf(scope));

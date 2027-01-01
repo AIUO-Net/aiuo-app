@@ -4,6 +4,7 @@ import { ActivityIndicator, RefreshControl, ScrollView, Text, View } from "react
 
 import { errorText, t } from "@/i18n";
 import type { MachineLink } from "@/machines/link";
+import { notifyRemoteModelsChanged } from "@/machines/remote-models";
 import { errorCode } from "@/machines/remote-conversation";
 import { serviceAt } from "@/models/makers";
 import { space, type, useTheme } from "@/theme";
@@ -102,6 +103,7 @@ export function CapabilitiesTab({ link, top, bottom }: { link: MachineLink; top:
     setProviders((prev) => prev?.map((x) => (x.id === p.id ? { ...x, enabled } : x)) ?? prev);
     try {
       await link.call("provider/update", { id: p.id, enabled });
+      notifyRemoteModelsChanged(link.machine.id);
     } catch (err) {
       setProviders((prev) => prev?.map((x) => (x.id === p.id ? { ...x, enabled: p.enabled } : x)) ?? prev);
       toast(errorText(errorCode(err)));

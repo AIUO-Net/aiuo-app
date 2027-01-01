@@ -8,7 +8,14 @@ import Svg, { Line } from "react-native-svg";
 import { errorText, joinLabel, t } from "@/i18n";
 import { when } from "@/lib/time";
 import { useStore } from "@/lib/use-store";
-import { fetchRemoteModels } from "@/machines/catalog-data";
+import {
+  clearLastRemoteModel,
+  fetchRemoteModels,
+  findModelOption,
+  notifyRemoteModelsChanged,
+  remoteModelsVersion,
+} from "@/machines/catalog-data";
+import type { ModelRef } from "@/models/types";
 import type { MachineLink } from "@/machines/link";
 import { readEndpoint, showEndpoint } from "@/machines/pairing";
 import { links, machines, moveMachine, removeMachine, updateMachine } from "@/machines/registry";
@@ -134,7 +141,9 @@ function Details({ machine, link, first, initialTab }: { machine: Machine; link:
   const [pulling, setPulling] = useState(false);
   const [settings, setSettings] = useState<DesktopSettingsSummary | null>(null);
   const [remoteModels, setRemoteModels] = useState<LanModelOption[] | null>(null);
+  const [resolvedDefaultRef, setResolvedDefaultRef] = useState<ModelRef | null>(null);
   const [notifs, setNotifs] = useState<{ items: DesktopNotification[]; unread: number } | null>(null);
+  const modelVersion = useStore(remoteModelsVersion)[machine.id] ?? 0;
 
   const canSettings = online && link.supports("setting/get") && link.supports("setting/set");
   const canNotifs = online && link.supports("notification/list");
@@ -143,11 +152,11 @@ function Details({ machine, link, first, initialTab }: { machine: Machine; link:
     if (!online) return;
     if (!quiet) setPulling(true);
     try {
-      const [setRes, notifRes, modRes] = await Promise.all([
+      const [setRes, notifRes] = await Promise.all([
         canSettings ? link.call("setting/get", {}).catch(() => null) : Promise.resolve(null),
         canNotifs ? link.call("notification/list", { limit: 10 }).catch(() => null) : Promise.resolve(null),
-        canSettings ? fetchRemoteModels(link).catch(() => null) : Promise.resolve(null),
       ]);
+      const modRes = canSettings ? await fetchRemoteModels(link, setRes?.settings ?? null).catch(() => null) : null;
       if (setRes?.settings) {
         const s = setRes.settings;
         setSettings({
@@ -158,22 +167,35 @@ function Details({ machine, link, first, initialTab }: { machine: Machine; link:
         });
       }
       if (notifRes) setNotifs({ items: notifRes.notifications as DesktopNotification[], unread: notifRes.unreadCount });
-      if (modRes) setRemoteModels(modRes.items);
+      if (modRes) {
+        setRemoteModels(modRes.items);
+        setResolvedDefaultRef(modRes.defaultRef);
+      }
     } finally {
       setPulling(false);
     }
   }, [canNotifs, canSettings, link, online]);
 
-  useEffect(() => { if (online && tab === "overview") void loadOverview(true); }, [loadOverview, online, tab]);
+  useEffect(() => { if (online && tab === "overview") void loadOverview(true); }, [loadOverview, modelVersion, online, tab]);
 
   const patchSettings = async (patch: Partial<DesktopSettingsSummary>) => {
     const prev = settings;
+    const prevDefaultRef = resolvedDefaultRef;
     setSettings((cur) => ({ ...(cur ?? {}), ...patch }));
+    if (patch.defaultProviderId && patch.defaultModelId) {
+      setResolvedDefaultRef({ providerId: patch.defaultProviderId, modelId: patch.defaultModelId });
+    }
     try {
       await link.call("setting/set", { patch });
       if (patch.defaultPermissionMode) toast(t("permissionUpdatedToast"));
+      if (patch.defaultProviderId || patch.defaultModelId) {
+        clearLastRemoteModel(machine.id);
+        notifyRemoteModelsChanged(machine.id);
+        toast(t("defaultModelUpdatedToast"));
+      }
     } catch (err) {
       setSettings(prev);
+      setResolvedDefaultRef(prevDefaultRef);
       toast(errorText(errorCode(err)));
     }
   };
@@ -213,7 +235,10 @@ function Details({ machine, link, first, initialTab }: { machine: Machine; link:
     }
   };
 
-  const activeDefaultModel = remoteModels?.find((m) => m.providerId === settings?.defaultProviderId && m.modelId === settings?.defaultModelId);
+  const activeDefaultModel = findModelOption(remoteModels, resolvedDefaultRef)
+    ?? (settings?.defaultProviderId && settings?.defaultModelId
+      ? findModelOption(remoteModels, { providerId: settings.defaultProviderId, modelId: settings.defaultModelId })
+      : null);
 
   return (
     <View style={{ flex: 1 }}>
@@ -300,7 +325,7 @@ function Details({ machine, link, first, initialTab }: { machine: Machine; link:
                     icon="agent"
                     more
                     title={t("defaultModel")}
-                    right={value(activeDefaultModel?.label ?? settings.defaultModelId ?? t("defaultModel"), true)}
+                    right={value(activeDefaultModel?.label ?? t("defaultModel"), true)}
                     onPress={() => setSheet("defaultModel")}
                   />
                 ) : null}
@@ -370,7 +395,11 @@ function Details({ machine, link, first, initialTab }: { machine: Machine; link:
         open={sheet === "defaultModel"}
         onClose={close}
         options={remoteModels}
-        selected={settings?.defaultProviderId && settings?.defaultModelId ? { providerId: settings.defaultProviderId, modelId: settings.defaultModelId } : null}
+        selected={activeDefaultModel
+          ? { providerId: activeDefaultModel.providerId, modelId: activeDefaultModel.modelId }
+          : settings?.defaultProviderId && settings?.defaultModelId
+            ? { providerId: settings.defaultProviderId, modelId: settings.defaultModelId }
+            : null}
         empty={t("err_MODEL_NOT_CONFIGURED")}
         onChoose={({ providerId, modelId }) => {
           close();
@@ -390,6 +419,6 @@ export default function MachineScreen() {
   const machine = useStore(machines).find((entry) => entry.id === id);
   const link = useStore(links).get(id);
   return machine && link
-    ? <Details machine={machine} link={link} first={address ? "address" : null} initialTab={tab} />
+    ? <Details key={machine.id} machine={machine} link={link} first={address ? "address" : null} initialTab={tab} />
     : <Screen bar={<Bar title="" />}><View style={{ paddingTop: top }}><Empty text={t("err_offline")} /></View></Screen>;
 }

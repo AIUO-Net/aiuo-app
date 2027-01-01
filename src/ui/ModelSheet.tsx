@@ -4,6 +4,7 @@ import { FlatList, PanResponder, Text, View } from "react-native";
 import Animated, { useAnimatedStyle, useReducedMotion, withSpring, withTiming } from "react-native-reanimated";
 
 import { t } from "@/i18n";
+import { sameModelRef } from "@/machines/remote-models";
 import { makerOf } from "@/models/makers";
 import { formatTokenCount } from "@/models/models-dev";
 import { radius, space, type, useTheme } from "@/theme";
@@ -231,7 +232,7 @@ export function ModelSheet({ open, onClose, options, selected, problem, onRetry,
                     title={item.label}
                     note={note}
                     last={index === found.length - 1}
-                    selected={selected?.providerId === item.providerId && selected.modelId === item.modelId}
+                    selected={sameModelRef(selected, item)}
                     onPress={() => onChoose(item)}
                   />
                 );

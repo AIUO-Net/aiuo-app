@@ -8,12 +8,16 @@ import { handOver } from "@/lib/handoff";
 import { newId } from "@/lib/id";
 import { useStore } from "@/lib/use-store";
 import {
+  clearLastRemoteModel,
   fetchAllProjects,
   fetchRemoteModels,
+  findModelOption,
   readLastPlace,
   readLastProject,
   readLastRemoteModel,
+  remoteModelsVersion,
   resolveInitialRemoteModel,
+  sameModelRef,
   writeLastPlace,
   writeLastProject,
   writeLastRemoteModel,
@@ -51,12 +55,15 @@ export function NewConversation({ on, initialProject, pane = false, focus = true
   const [chosen, setChosen] = useState(() => on ?? readLastPlace());
   const place = places.find(({ id }) => id === chosen) ?? places.find(({ id, status }) => id !== PHONE && status === "online") ?? places[0]!;
   const link = useStore(links).get(place.id);
+  const modelVersions = useStore(remoteModelsVersion);
   const online = place.status === "online";
+  const machineModelVersion = place.id === PHONE ? 0 : (modelVersions[place.id] ?? 0);
 
   const [projects, setProjects] = useState<{ machineId: string; items: LanProject[] } | null>(null);
   const [projectId, setProjectId] = useState<string | null>(null);
-  const [remoteCatalog, setRemoteCatalog] = useState<{ machineId: string; items: LanModelOption[] } | null>(null);
-  const [remoteModel, setRemoteModel] = useState<ModelRef | null>(null);
+  const [remoteByMachine, setRemoteByMachine] = useState<
+    Record<string, { items: LanModelOption[]; defaultRef: ModelRef | null; selected: ModelRef | null }>
+  >({});
   const [modelSheet, setModelSheet] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -78,22 +85,33 @@ export function NewConversation({ on, initialProject, pane = false, focus = true
       setProjects({ machineId: link.machine.id, items });
       setProjectId(preferred === LAN_TEMPORARY_PROJECT || items.some(({ id }) => id === preferred) ? preferred : LAN_TEMPORARY_PROJECT);
     }, (error) => { if (live) setProblem(errorText(errorCode(error))); });
-    fetchRemoteModels(link).then(({ items, defaultRef }) => {
-      if (!live) return;
-      setRemoteCatalog({ machineId: link.machine.id, items });
-      setRemoteModel(resolveInitialRemoteModel(items, readLastRemoteModel(link.machine.id), defaultRef));
-    }, () => {
-      if (live) setRemoteCatalog({ machineId: link.machine.id, items: [] });
-    });
     return () => { live = false; };
   }, [attempt, initialProject, link, on, online]);
+
+  useEffect(() => {
+    if (!link || !online) return;
+    let live = true;
+    const machineId = link.machine.id;
+    fetchRemoteModels(link).then(({ items, defaultRef }) => {
+      if (!live) return;
+      const selected = resolveInitialRemoteModel(items, readLastRemoteModel(machineId), defaultRef);
+      setRemoteByMachine((prev) => ({ ...prev, [machineId]: { items, defaultRef, selected } }));
+    }, () => {
+      if (live) setRemoteByMachine((prev) => ({ ...prev, [machineId]: { items: [], defaultRef: null, selected: null } }));
+    });
+    return () => { live = false; };
+  }, [attempt, link, machineModelVersion, online]);
   // A service added from here offers its model right away.
   const usable = model && services.some(({ id, models }) => id === model.providerId && models.includes(model.modelId)) ? model : defaultModel();
 
   const phone = place.id === PHONE;
   const own = projects?.machineId === place.id ? projects.items : null;
-  const remoteOptions = !phone && remoteCatalog?.machineId === place.id ? remoteCatalog.items : null;
-  const activeRemoteOption = remoteOptions?.find((m) => remoteModel && m.providerId === remoteModel.providerId && m.modelId === remoteModel.modelId) ?? remoteOptions?.[0] ?? null;
+  const remoteState = !phone ? (remoteByMachine[place.id] ?? null) : null;
+  const remoteOptions = remoteState ? remoteState.items : null;
+  const activeRemoteOption = findModelOption(remoteOptions, remoteState?.selected)
+    ?? findModelOption(remoteOptions, remoteState?.defaultRef)
+    ?? remoteOptions?.[0]
+    ?? null;
   const remoteMaker = activeRemoteOption ? makerOf(activeRemoteOption.modelId) : null;
   const lines = useMemo((): Line[] | null => {
     if (phone) return phoneModels(services).map(({ providerId, modelId, providerLabel }) => ({ id: `${providerId}\n${modelId}`, title: modelId, maker: makerOf(modelId), ...(services.length > 1 ? { note: providerLabel } : {}) }));
@@ -113,9 +131,18 @@ export function NewConversation({ on, initialProject, pane = false, focus = true
     setModel({ providerId, modelId });
   };
   const chooseRemoteModel = (option: LanModelOption) => {
+    const machineId = place.id;
     const ref = { providerId: option.providerId, modelId: option.modelId };
-    setRemoteModel(ref);
-    writeLastRemoteModel(place.id, ref);
+    const hostDefault = remoteByMachine[machineId]?.defaultRef ?? null;
+    if (hostDefault && sameModelRef(ref, hostDefault)) {
+      clearLastRemoteModel(machineId);
+    } else {
+      writeLastRemoteModel(machineId, ref, hostDefault);
+    }
+    setRemoteByMachine((prev) => {
+      const cur = prev[machineId];
+      return cur ? { ...prev, [machineId]: { ...cur, selected: ref } } : prev;
+    });
     setModelSheet(false);
   };
   const send = async (message: string): Promise<boolean> => {
@@ -133,7 +160,6 @@ export function NewConversation({ on, initialProject, pane = false, focus = true
     try {
       const sessionId = await link.createSession(projectId === LAN_TEMPORARY_PROJECT ? null : projectId, request.current.key, chosenModel);
       writeLastProject(place.id, projectId);
-      if (chosenModel) writeLastRemoteModel(place.id, chosenModel);
       handOver(sessionId, message);
       router.replace(`/s/${encodeURIComponent(place.id)}/${encodeURIComponent(sessionId)}`);
       return true;

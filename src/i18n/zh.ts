@@ -91,7 +91,7 @@ export const zh = {
   gitBranch: "分支", notGitRepo: "当前目录不是 Git 仓库", workingTreeClean: "工作区干净，没有未提交更改",
   fileBinary: "二进制文件，无法预览", fileTooLarge: "文件过大，无法直接预览",
   sessionPermission: "当前会话权限", sessionTasks: "当前会话后台任务", openDesktopConsole: "打开电脑控制台",
-  permissionUpdatedToast: "权限模式已更新", todosTitle: "待办进度",
+  permissionUpdatedToast: "权限模式已更新", defaultModelUpdatedToast: "默认模型已更新", todosTitle: "待办进度",
   // Settings
   machines: "电脑", providers: "模型服务", appearance: "外观", look_system: "跟随系统", look_light: "浅色", look_dark: "深色", modelCount: "{count} 个模型",
   language: "语言", lang_system: "跟随系统", "lang_zh-CN": "简体中文", lang_en: "English",

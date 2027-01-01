@@ -8,12 +8,16 @@ import { handOver } from "@/lib/handoff";
 import { newId } from "@/lib/id";
 import { useStore } from "@/lib/use-store";
 import {
+  clearLastRemoteModel,
   fetchAllProjects,
   fetchRemoteModels,
+  findModelOption,
   readLastPlace,
   readLastProject,
   readLastRemoteModel,
+  remoteModelsVersion,
   resolveInitialRemoteModel,
+  sameModelRef,
   writeLastPlace,
   writeLastProject,
   writeLastRemoteModel,
@@ -55,6 +59,7 @@ export function useQuickCompose({
   useStore(modelsDevStatus);
   useEffect(() => { ensureModelsDevCatalog(); }, []);
   const currentLinks = useStore(links);
+  const modelVersions = useStore(remoteModelsVersion);
 
   // User manual override inside QuickCompose sheets; resets when top-level scope/project changes.
   const [overridePlace, setOverridePlace] = useState<string | null>(null);
@@ -63,8 +68,9 @@ export function useQuickCompose({
   const [projects, setProjects] = useState<{ machineId: string; items: LanProject[] } | null>(null);
   const [projectsError, setProjectsError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const [remoteCatalog, setRemoteCatalog] = useState<{ machineId: string; items: LanModelOption[] } | null>(null);
-  const [remoteModel, setRemoteModel] = useState<ModelRef | null>(null);
+  const [remoteByMachine, setRemoteByMachine] = useState<
+    Record<string, { items: LanModelOption[]; defaultRef: ModelRef | null; selected: ModelRef | null }>
+  >({});
   const [localModel, setLocalModel] = useState<ModelRef | null>(defaultModel);
   const [creating, setCreating] = useState(false);
   const [active, setActive] = useState(false);
@@ -79,6 +85,7 @@ export function useQuickCompose({
   const phone = place.id === PHONE;
   const link = currentLinks.get(place.id);
   const online = place.status === "online";
+  const machineModelVersion = phone ? 0 : (modelVersions[place.id] ?? 0);
 
   useEffect(() => {
     if (!enabled || !link || !online) return;
@@ -88,16 +95,25 @@ export function useQuickCompose({
       (items) => { if (live) setProjects({ machineId: link.machine.id, items }); },
       (error) => { if (live) setProjectsError(errorText(errorCode(error))); },
     );
+    return () => { live = false; };
+  }, [attempt, enabled, link, online]);
+
+  useEffect(() => {
+    if (!enabled || !link || !online) return;
+    let live = true;
+    const machineId = link.machine.id;
     fetchRemoteModels(link).then(
       ({ items, defaultRef }) => {
         if (!live) return;
-        setRemoteCatalog({ machineId: link.machine.id, items });
-        setRemoteModel(resolveInitialRemoteModel(items, readLastRemoteModel(link.machine.id), defaultRef));
+        const selected = resolveInitialRemoteModel(items, readLastRemoteModel(machineId), defaultRef);
+        setRemoteByMachine((prev) => ({ ...prev, [machineId]: { items, defaultRef, selected } }));
       },
-      () => { if (live) setRemoteCatalog({ machineId: link.machine.id, items: [] }); },
+      () => {
+        if (live) setRemoteByMachine((prev) => ({ ...prev, [machineId]: { items: [], defaultRef: null, selected: null } }));
+      },
     );
     return () => { live = false; };
-  }, [attempt, enabled, link, online]);
+  }, [attempt, enabled, link, machineModelVersion, online]);
 
   const ownProjects = projects?.machineId === place.id ? projects.items : null;
   const savedProject = phone ? null : readLastProject(place.id);
@@ -112,8 +128,10 @@ export function useQuickCompose({
   const usableLocalModel = localModel && services.some(({ id, models }) => id === localModel.providerId && models.includes(localModel.modelId))
     ? localModel
     : defaultModel();
-  const remoteOptions = !phone && remoteCatalog?.machineId === place.id ? remoteCatalog.items : null;
-  const activeRemoteOption = remoteOptions?.find((m) => remoteModel && m.providerId === remoteModel.providerId && m.modelId === remoteModel.modelId)
+  const remoteState = !phone ? (remoteByMachine[place.id] ?? null) : null;
+  const remoteOptions = remoteState ? remoteState.items : null;
+  const activeRemoteOption = findModelOption(remoteOptions, remoteState?.selected)
+    ?? findModelOption(remoteOptions, remoteState?.defaultRef)
     ?? remoteOptions?.[0]
     ?? null;
 
@@ -150,7 +168,6 @@ export function useQuickCompose({
     try {
       const sessionId = await link.createSession(projectId === LAN_TEMPORARY_PROJECT ? null : projectId, request.current.key, chosenModel);
       writeLastProject(place.id, projectId);
-      if (chosenModel) writeLastRemoteModel(place.id, chosenModel);
       handOver(sessionId, message);
       router.push(`/s/${encodeURIComponent(place.id)}/${encodeURIComponent(sessionId)}`);
       return true;
@@ -198,9 +215,18 @@ export function useQuickCompose({
       setSheet(null);
     },
     chooseRemoteModel: (option: LanModelOption) => {
+      const machineId = place.id;
       const ref = { providerId: option.providerId, modelId: option.modelId };
-      setRemoteModel(ref);
-      writeLastRemoteModel(place.id, ref);
+      const hostDefault = remoteByMachine[machineId]?.defaultRef ?? null;
+      if (hostDefault && sameModelRef(ref, hostDefault)) {
+        clearLastRemoteModel(machineId);
+      } else {
+        writeLastRemoteModel(machineId, ref, hostDefault);
+      }
+      setRemoteByMachine((prev) => {
+        const cur = prev[machineId];
+        return cur ? { ...prev, [machineId]: { ...cur, selected: ref } } : prev;
+      });
       setSheet(null);
     },
     send,

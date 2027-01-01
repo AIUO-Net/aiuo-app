@@ -7,6 +7,7 @@ import { createStore } from "@/lib/store";
 
 import { appendPage, applyFirstPage } from "./catalog";
 import { createNoiseTransport } from "./noise-transport";
+import { notifyRemoteModelsChanged } from "./remote-models";
 import type { LinkState, Machine, Waiting } from "./types";
 
 const REFRESH_MS = 250;
@@ -103,7 +104,9 @@ export class MachineLink {
 
   /** Whether this computer offers the operation to this phone. */
   supports(operation: RacpOperation): boolean {
-    return this.client.supports(operation) && rolesAllowOperation([...this.state.get().roles], operation);
+    const stateRoles = this.state.get().roles;
+    const roles = stateRoles.length ? stateRoles : (this.client.initialized?.principal.roles ?? []);
+    return this.client.supports(operation) && rolesAllowOperation([...roles], operation);
   }
 
   /**
@@ -331,7 +334,15 @@ export class MachineLink {
     if (this.graceTimer) clearTimeout(this.graceTimer);
     this.graceTimer = null;
     if (this.stopped) return;
-    if (state === "connected") return this.setStatus("online");
+    if (state === "connected") {
+      const init = this.client.initialized;
+      this.patch((cur) => ({
+        ...cur,
+        status: "online",
+        ...(init ? { version: init.server.version, roles: init.principal.roles } : {}),
+      }));
+      return;
+    }
     if (state === "error") return this.setStatus(error ? statusOf(error) : "offline");
     if (state === "disconnected") return this.setStatus("offline");
     if (this.state.get().status === "offline") return;
@@ -363,6 +374,9 @@ export class MachineLink {
       });
     }
     const { topic } = (event.payload ?? {}) as { topic?: unknown };
+    if (event.kind === "host.changed" && (topic === "provider" || topic === "setting" || topic === undefined)) {
+      notifyRemoteModelsChanged(this.machine.id);
+    }
     if (event.kind !== "host.changed" || topic === "session" || topic === "project") this.scheduleRefresh();
   }
 

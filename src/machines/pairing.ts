@@ -32,11 +32,27 @@ export async function pairMachine(
   };
 }
 
-/** `192.168.1.5:3712` or a full URL, as the address of a paired computer. */
+/** Bare public domains (for example `pi.example.com`) default to `wss://`; LAN IPs, explicit ports, `localhost`, and `.local` default to `ws://`. */
+function defaultScheme(authority: string): "ws" | "wss" {
+  if (/:443$/.test(authority)) return "wss";
+  if (authority.includes(":")) return "ws";
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(authority)) return "ws";
+  const lower = authority.toLowerCase();
+  if (lower === "localhost" || lower.endsWith(".local")) return "ws";
+  return lower.includes(".") ? "wss" : "ws";
+}
+
+/** `192.168.1.5:3712`, `pi.example.com`, or a full URL, as the address of a paired computer. */
 export function readEndpoint(text: string): string | null {
   const value = typedAddress(text);
   if (!value) return null;
-  const withScheme = /^wss?:\/\//i.test(value) ? value : /^https?:\/\//i.test(value) ? value.replace(/^http/i, "ws") : `ws://${value}`;
+  let withScheme: string;
+  if (/^wss?:\/\//i.test(value)) withScheme = value;
+  else if (/^https?:\/\//i.test(value)) withScheme = value.replace(/^http/i, "ws");
+  else {
+    const authority = value.split("/")[0] ?? "";
+    withScheme = `${defaultScheme(authority)}://${value}`;
+  }
   const match = /^(wss?):\/\/((?:\[[0-9a-f:]+\]|[a-z0-9.-]+)(?::\d{1,5})?)(\/.*)?$/i.exec(withScheme);
   if (!match) return null;
   return `${match[1]!.toLowerCase()}://${match[2]!.toLowerCase()}${match[3] ?? "/v1/racp/ws"}`;
