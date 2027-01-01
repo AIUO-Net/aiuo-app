@@ -1,4 +1,6 @@
 {
-  "NSCameraUsageDescription": "Scans the pairing code on your computer.",
-  "NSLocalNetworkUsageDescription": "Connects to the computers you paired on your network."
+  "ios": {
+    "NSCameraUsageDescription": "Scans the pairing code on your computer.",
+    "NSLocalNetworkUsageDescription": "Connects to the computers you paired on your network."
+  }
 }
