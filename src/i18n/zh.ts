@@ -160,8 +160,12 @@ export const zh = {
   deviceFolderAddedToast: "已授权文件夹 {name}",
   workspaceTabSandbox: "沙盒工作区", workspaceTabDevice: "真实文件", workspaceParentDir: "返回上一级", workspaceReadOnlyBanner: "仅展示已授权的真实目录",
   customService: "自定义", customNote: "任何兼容 OpenAI 或 Anthropic 接口的服务", serviceName: "名称", baseUrl: "接口地址", protocol: "接口类型", protocol_openai: "OpenAI 兼容", protocol_anthropic: "Anthropic",
+  apiStyle_chat_completions: "Chat Completions", apiStyle_responses: "Responses", apiStyle_anthropic_messages: "Anthropic",
   apiKey: "API Key", keySaved: "已保存，留空则不修改", fetchModels: "获取模型列表", chosenModels: "已选 {count} 个模型", addModelId: "手动添加模型 ID", removeProvider: "移除这个服务", removeProviderBody: "API Key 会从手机上删除，已有会话会保留。",
+  removeRemoteProviderBody: "将从 {machine} 移除这个模型服务及其 API Key，已有会话会保留。",
+  providerSavedToast: "模型服务已保存", providerRemovedToast: "模型服务已移除",
   providerPrivacyNote: "API Key 仅保存在本机系统钥匙串中。发送消息时，你的对话内容会直接发送至你所配置的模型服务商接口，不经过 AIUO 服务器。",
+  remoteProviderPrivacyNote: "API Key 会通过加密通道保存至 {machine}，保存后不会再回传给手机。",
   aboutGroup: "关于与隐私", privacyPolicy: "隐私政策", privacyPolicyNote: "本地优先存储、无账号与无追踪说明", termsOfUse: "使用条款", termsOfUseNote: "用户责任、第三方服务与免责声明", supportLink: "技术支持与帮助", supportLinkNote: "快速上手、常见问题与问题反馈",
   urlFormat: "请输入以 http:// 或 https:// 开头的地址", urlInsecure: "公网地址必须使用 https://，否则 API Key 会明文传输", noModelsFound: "这个服务没有返回模型，可以手动添加",
   // Errors

@@ -1,10 +1,12 @@
 import { feel } from "../feel";
+import { useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, RefreshControl, ScrollView, Text, View } from "react-native";
 
 import { errorText, t } from "@/i18n";
+import { useStore } from "@/lib/use-store";
 import type { MachineLink } from "@/machines/link";
-import { notifyRemoteModelsChanged } from "@/machines/remote-models";
+import { notifyRemoteModelsChanged, remoteModelsVersion } from "@/machines/remote-models";
 import { errorCode } from "@/machines/remote-conversation";
 import { serviceAt } from "@/models/makers";
 import { space, type, useTheme } from "@/theme";
@@ -31,9 +33,11 @@ type SubagentItem = { id: string; name?: string; description?: string; enabled: 
 
 export function CapabilitiesTab({ link, top, bottom }: { link: MachineLink; top: number; bottom: number }) {
   const { c } = useTheme();
+  const router = useRouter();
+  const modelVersion = useStore(remoteModelsVersion)[link.machine.id] ?? 0;
   const tabs = useMemo((): SubTab[] => {
     const out: SubTab[] = [];
-    if (link.supports("provider/list")) out.push("providers");
+    if (link.supports("provider/list") || link.supports("provider/create")) out.push("providers");
     if (link.supports("mcp/list")) out.push("mcp");
     if (link.supports("skill/list") || link.supports("skill/builtinList")) out.push("skills");
     if (link.supports("plugin/list")) out.push("plugins");
@@ -87,7 +91,7 @@ export function CapabilitiesTab({ link, top, bottom }: { link: MachineLink; top:
     }
   }, [link]);
 
-  useEffect(() => { void load(tab, true); }, [load, tab]);
+  useEffect(() => { void load(tab, true); }, [load, modelVersion, tab]);
 
   const tabLabel = (id: SubTab) => {
     switch (id) {
@@ -227,30 +231,49 @@ export function CapabilitiesTab({ link, top, bottom }: { link: MachineLink; top:
 
       <SoftEnter key={tab}>
       {tab === "providers" ? (
-        providers === null ? <Skeleton rows={3} /> : !providers.length ? <Empty icon="agent" text={t("noItems")} /> : (
-          <Group>
-            {providers.map((p, index) => (
-              <Row
-                key={p.id}
-                mark={<ServiceMark id={serviceAt(p.baseUrl ?? "")} color={c.ink} fallback="agent" />}
-                title={p.name}
-                note={t("modelCount", { count: p.models?.length ?? 0 })}
-                last={index === providers.length - 1}
-                right={
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                    {link.supports("provider/testConnection") ? (
-                      busyId === `prov:${p.id}`
-                        ? <ActivityIndicator size="small" color={c.ink3} style={{ width: 36 }} />
-                        : <IconButton name="retry" label={t("testConnection")} size={17} box={36} color={c.ink2} onPress={() => void testProvider(p)} />
-                    ) : null}
-                    {link.supports("provider/update") ? (
-                      <Toggle label={p.name} value={p.enabled} onChange={(next) => void toggleProvider(p, next)} />
-                    ) : null}
-                  </View>
-                }
-              />
-            ))}
-          </Group>
+        providers === null ? <Skeleton rows={3} /> : (
+          <View style={{ gap: space.m }}>
+            {!providers.length ? <Empty icon="agent" text={t("noModels")} /> : null}
+            {providers.length || link.supports("provider/create") ? (
+              <Group>
+                {providers.map((p, index) => {
+                  const canManage = link.supports("provider/update") || link.supports("provider/delete");
+                  const isLast = index === providers.length - 1 && !link.supports("provider/create");
+                  return (
+                    <Row
+                      key={p.id}
+                      more={canManage}
+                      mark={<ServiceMark id={serviceAt(p.baseUrl ?? "")} color={c.ink} fallback="agent" />}
+                      title={p.name}
+                      note={t("modelCount", { count: p.models?.length ?? 0 })}
+                      last={isLast}
+                      onPress={canManage ? () => router.push(`/machine-provider/${encodeURIComponent(link.machine.id)}/${encodeURIComponent(p.id)}`) : undefined}
+                      right={
+                        <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                          {link.supports("provider/testConnection") ? (
+                            busyId === `prov:${p.id}`
+                              ? <ActivityIndicator size="small" color={c.ink3} style={{ width: 36 }} />
+                              : <IconButton name="retry" label={t("testConnection")} size={17} box={36} color={c.ink2} onPress={() => void testProvider(p)} />
+                          ) : null}
+                          {link.supports("provider/update") ? (
+                            <Toggle label={p.name} value={p.enabled} onChange={(next) => void toggleProvider(p, next)} />
+                          ) : null}
+                        </View>
+                      }
+                    />
+                  );
+                })}
+                {link.supports("provider/create") ? (
+                  <Row
+                    last
+                    icon="plus"
+                    title={t("addProvider")}
+                    onPress={() => router.push(`/machine-provider/${encodeURIComponent(link.machine.id)}/new`)}
+                  />
+                ) : null}
+              </Group>
+            ) : null}
+          </View>
         )
       ) : null}
 
