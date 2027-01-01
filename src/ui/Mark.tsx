@@ -1,12 +1,14 @@
-import Svg, { Circle, Path } from "react-native-svg";
+import Svg, { Circle, Path, Rect } from "react-native-svg";
 
-/** The PI-Desktop mark, traced from its icon. */
+/** The AIUO 2x2 geometric vowel mark (a i / u o). */
 export function Mark({ size, color }: { size: number; color: string }) {
   return (
-    <Svg width={size} height={size} viewBox="253 250 505 505" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-      <Path fill={color} d="M270 751C261 751 256 745 257 737L313 385C325 310 385 254 460 254L556 254C665 254 754 343 754 452C754 562 665 651 556 651L567 583C569 570 577 559 590 553C627 537 652 497 652 452C652 397 607 352 552 352L470 352C442 352 420 371 415 400L361 737C359 746 354 751 345 751Z" />
-      <Path fill={color} d="M470 541L546 541L521 700C516 730 495 751 466 751L427 751C419 751 414 745 415 737L447 560C449 549 458 541 470 541Z" />
-      <Circle fill={color} cx={518} cy={452} r={53} />
+    <Svg width={size} height={size} viewBox="0 0 556 556" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+      <Path fill={color} fillRule="evenodd" d="M192 0H250V250H192V230.53A125 125 0 1 1 192 19.47ZM125 58A67 67 0 1 0 125 192A67 67 0 1 0 125 58Z" />
+      <Circle fill={color} cx={431} cy={36.5} r={36.5} />
+      <Rect fill={color} x={402} y={106} width={58} height={144} />
+      <Path fill={color} d="M3 308H61V434A64 64 0 0 0 189 434V308H247V434A122 122 0 0 1 3 434Z" />
+      <Path fill={color} fillRule="evenodd" d="M431 306A125 125 0 1 0 431 556A125 125 0 1 0 431 306ZM431 364A67 67 0 1 0 431 498A67 67 0 1 0 431 364Z" />
     </Svg>
   );
 }

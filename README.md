@@ -1,6 +1,10 @@
 <div align="center">
 
-<img src="docs/readme/logo.png" alt="AIUO" width="108" />
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/logo-dark.png" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/readme/logo.png" />
+  <img src="docs/readme/logo.png" alt="AIUO" width="108" />
+</picture>
 
 # AIUO
 
