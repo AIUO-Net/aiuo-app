@@ -197,7 +197,7 @@ function Pair({ link }: { link: string | undefined }) {
             <Text accessibilityRole="header" accessibilityLiveRegion="polite" style={[type.lead, { color: problem ? c.danger : c.ink }]}>
               {problem ?? t(pairing ? "pairing" : denied ? "cameraDenied" : "scanHint")}
             </Text>
-            <Text style={[type.note, { color: c.ink2, fontSize: 14, lineHeight: 20 }]}>{t(unreachable ? "pairNetworkHint" : "pairPath")}</Text>
+            <Text style={[type.callout, { color: c.ink2 }]}>{t(unreachable ? "pairNetworkHint" : "pairPath")}</Text>
           </View>
           <View style={{ gap: space.s }}>
             {off ? <Button kind="primary" label={t(permission.canAskAgain ? "allowCamera" : "openSystemSettings")} onPress={() => void (permission.canAskAgain ? ask() : Linking.openSettings())} /> : unreachable ? <Button kind="primary" label={t("openSystemSettings")} onPress={() => void Linking.openSettings()} /> : null}

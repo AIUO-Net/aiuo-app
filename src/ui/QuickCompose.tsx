@@ -1,7 +1,7 @@
 import { feel } from "./feel";
 import { useRouter } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, FlatList, Text, View } from "react-native";
+import { FlatList, Text, View } from "react-native";
 
 import { errorText, joinLabel, t } from "@/i18n";
 import { handOver } from "@/lib/handoff";
@@ -27,7 +27,7 @@ import { LAN_TEMPORARY_PROJECT, type LanModelOption, type LanProject } from "@/r
 import { radius, space, type, useTheme } from "@/theme";
 
 import { Choice, Composer, LINE } from "./Composer";
-import { Button, Empty, Row, Search } from "./controls";
+import { Button, Empty, Row, Search, Skeleton } from "./controls";
 import { GlassPanel } from "./Glass";
 import { Icon } from "./Icon";
 import { ModelSheet } from "./ModelSheet";
@@ -335,7 +335,7 @@ export function QuickComposeSheets({ state }: { state: QuickComposeState }) {
         ) : !ownProjects && projectsError ? (
           <Empty text={projectsError} action={<Button label={t("retry")} onPress={retryProjects} />} />
         ) : !ownProjects ? (
-          <ActivityIndicator accessibilityLabel={t("loading")} color={c.ink3} style={{ padding: space.xxl }} />
+          <Skeleton />
         ) : (
           <FlatList
             accessibilityRole="radiogroup"

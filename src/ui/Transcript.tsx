@@ -63,10 +63,10 @@ function AttachmentFileChip({ attachment }: { attachment: RichAttachment }) {
       maxWidth: "100%",
     }}>
       <Icon name={attachment.kind === "image" ? "image" : "file"} size={14} color={c.ink2} />
-      <Text numberOfLines={1} ellipsizeMode="middle" style={{ fontFamily: mono, fontSize: 12, color: c.ink, flexShrink: 1 }}>
+      <Text numberOfLines={1} ellipsizeMode="middle" style={[type.codeSmall, { color: c.ink, flexShrink: 1 }]}>
         {`${attachment.name}${range}`}
       </Text>
-      {size ? <Text style={{ fontSize: 11, color: c.ink3, fontVariant: ["tabular-nums"] }}>{size}</Text> : null}
+      {size ? <Text style={[type.count, { color: c.ink3, fontVariant: ["tabular-nums"] }]}>{size}</Text> : null}
     </View>
   );
 }
@@ -112,7 +112,7 @@ function MentionChips({ message }: { message: RichMessage }) {
       {chips.map((chip, index) => (
         <View key={index} style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 8, paddingVertical: 2, borderRadius: 8, backgroundColor: c.surface, borderWidth: HAIR, borderColor: c.line }}>
           <Icon name={chip.kind === "agent" ? "agent" : "sparkles"} size={12} color={c.ink2} />
-          <Text style={[type.note, { color: c.ink, fontSize: 12, fontWeight: "600" }]}>{chip.label}</Text>
+          <Text style={[type.caption, { color: c.ink, fontWeight: "600" }]}>{chip.label}</Text>
         </View>
       ))}
     </View>
@@ -427,8 +427,8 @@ function TurnChangesCard({ files, onOpenReview }: { files: readonly TurnChangedF
         <Text style={[type.caption, { color: c.ink, fontWeight: "600" }]}>{t("turnChangesTitle")}</Text>
         <Text style={[type.caption, { color: c.ink3, fontWeight: "400", flex: 1 }]}>{t("chipFiles", { count: files.length })}</Text>
         <View style={{ flexDirection: "row", gap: 4 }}>
-          {totalAdd > 0 ? <Text style={{ fontFamily: mono, fontSize: 11, fontWeight: "600", color: "#1B7F3A" }}>{`+${totalAdd}`}</Text> : null}
-          {totalDel > 0 ? <Text style={{ fontFamily: mono, fontSize: 11, fontWeight: "600", color: c.danger }}>{`−${totalDel}`}</Text> : null}
+          {totalAdd > 0 ? <Text style={[type.count, { fontFamily: mono, fontWeight: "600", color: "#1B7F3A" }]}>{`+${totalAdd}`}</Text> : null}
+          {totalDel > 0 ? <Text style={[type.count, { fontFamily: mono, fontWeight: "600", color: c.danger }]}>{`−${totalDel}`}</Text> : null}
         </View>
       </Pressable>
       {open ? (
@@ -441,10 +441,10 @@ function TurnChangesCard({ files, onOpenReview }: { files: readonly TurnChangedF
               style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space.s, paddingHorizontal: space.m, paddingVertical: 6, opacity: pressed && onOpenReview ? 0.65 : 1 })}
             >
               <Icon name="file" size={13} color={c.ink2} />
-              <Text numberOfLines={1} ellipsizeMode="middle" style={{ fontFamily: mono, fontSize: 12, color: c.ink, flex: 1 }}>{file.path}</Text>
+              <Text numberOfLines={1} ellipsizeMode="middle" style={[type.codeSmall, { color: c.ink, flex: 1 }]}>{file.path}</Text>
               <View style={{ flexDirection: "row", gap: 4 }}>
-                {file.additions > 0 ? <Text style={{ fontFamily: mono, fontSize: 11, color: "#1B7F3A", fontVariant: ["tabular-nums"] }}>{`+${file.additions}`}</Text> : null}
-                {file.deletions > 0 ? <Text style={{ fontFamily: mono, fontSize: 11, color: c.danger, fontVariant: ["tabular-nums"] }}>{`−${file.deletions}`}</Text> : null}
+                {file.additions > 0 ? <Text style={[type.count, { fontFamily: mono, color: "#1B7F3A", fontVariant: ["tabular-nums"] }]}>{`+${file.additions}`}</Text> : null}
+                {file.deletions > 0 ? <Text style={[type.count, { fontFamily: mono, color: c.danger, fontVariant: ["tabular-nums"] }]}>{`−${file.deletions}`}</Text> : null}
               </View>
               {onOpenReview ? <Icon name="next" size={12} color={c.ink3} /> : null}
             </Pressable>
@@ -496,14 +496,14 @@ function ToolStepCard({
         {running ? <Running size={14} /> : <Icon name={failed ? "warning" : toolIcon(name)} size={15} color={ink} />}
         <Text style={[type.label, { color: running ? c.ink : ink }]}>{toolWord(name)}</Text>
         {step.summary ? (
-          <Text numberOfLines={1} ellipsizeMode="middle" style={{ flex: 1, fontFamily: mono, fontSize: 12, lineHeight: 18, color: ink }}>
+          <Text numberOfLines={1} ellipsizeMode="middle" style={[type.codeSmall, { flex: 1, color: ink }]}>
             {step.summary}
           </Text>
         ) : <View style={{ flex: 1 }} />}
         {isSubagent && onStopSubagent ? (
           <IconButton name="close" label={t("stopSubagent")} size={14} box={28} color={c.danger} onPress={() => onStopSubagent(step.toolCallId)} />
         ) : null}
-        {duration ? <Text style={{ fontSize: 11, color: c.ink3, fontVariant: ["tabular-nums"] }}>{duration}</Text> : null}
+        {duration ? <Text style={[type.count, { color: c.ink3, fontVariant: ["tabular-nums"] }]}>{duration}</Text> : null}
         {hasDetails ? (
           <View style={{ transform: [{ rotate: open ? "180deg" : "0deg" }] }}>
             <Icon name="down" size={14} color={c.ink3} />

@@ -10,7 +10,7 @@ import type { MachineLink } from "@/machines/link";
 import { errorCode } from "@/machines/remote-conversation";
 import { formatDuration } from "@/machines/tool-presentation";
 import { mono, radius, space, type, useTheme } from "@/theme";
-import { Button, Empty, Field, Group, IconButton, Row, Segmented, Toggle } from "@/ui/controls";
+import { Button, Empty, Field, Group, IconButton, Row, Segmented, Skeleton, Toggle } from "@/ui/controls";
 import { CopyButton } from "@/ui/Markdown";
 import { column, underBars } from "@/ui/Screen";
 import { Confirm, Sheet } from "@/ui/Sheet";
@@ -190,7 +190,7 @@ export function TasksTab({ link, top, bottom }: { link: MachineLink; top: number
         {canBg ? (
           <Group title={t("backgroundTasks")}>
             {bgTasks === null ? (
-              <ActivityIndicator color={c.ink3} style={{ padding: space.xl }} />
+              <Skeleton rows={2} />
             ) : !bgTasks.length ? (
               <Text style={[type.note, { color: c.ink2, paddingHorizontal: space.xl, paddingVertical: space.s }]}>{t("noBackgroundTasks")}</Text>
             ) : (
@@ -222,7 +222,7 @@ export function TasksTab({ link, top, bottom }: { link: MachineLink; top: number
             action={canScheduledCreate ? <IconButton name="plus" label={t("createScheduled")} size={19} box={36} onPress={() => setCreating(true)} /> : undefined}
           >
             {scheduled === null ? (
-              <ActivityIndicator color={c.ink3} style={{ padding: space.xl }} />
+              <Skeleton rows={2} />
             ) : !scheduled.length ? (
               <Empty
                 icon="clock"
@@ -277,7 +277,7 @@ export function TasksTab({ link, top, bottom }: { link: MachineLink; top: number
               {taskOut.loading && !combinedOut ? (
                 <ActivityIndicator color={c.ink3} style={{ padding: space.l }} />
               ) : combinedOut ? (
-                <Text selectable style={{ fontFamily: mono, fontSize: 12, lineHeight: 18, color: c.ink }}>{combinedOut}</Text>
+                <Text selectable style={[type.codeSmall, { color: c.ink }]}>{combinedOut}</Text>
               ) : (
                 <Text style={[type.note, { color: c.ink3 }]}>{t("noOutputYet")}</Text>
               )}

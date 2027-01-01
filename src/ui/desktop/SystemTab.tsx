@@ -9,7 +9,7 @@ import { errorCode } from "@/machines/remote-conversation";
 import { formatBytes } from "@/machines/tool-presentation";
 import { deviceAccessLevel, type RacpRole } from "@/racp";
 import { space, type, useTheme } from "@/theme";
-import { Button, Group, Row } from "@/ui/controls";
+import { Button, Group, Row, Skeleton } from "@/ui/controls";
 import { column, underBars } from "@/ui/Screen";
 import { Confirm, Sheet } from "@/ui/Sheet";
 import { toast } from "@/ui/toast";
@@ -147,7 +147,7 @@ export function SystemTab({ link, top, bottom }: { link: MachineLink; top: numbe
         {canDevices ? (
           <Group title={t("pairedDevices")}>
             {devices === null ? (
-              <ActivityIndicator color={c.ink3} style={{ padding: space.xl }} />
+              <Skeleton rows={2} />
             ) : (
               devices.map((device, index) => {
                 const level = deviceAccessLevel(device.roles);
@@ -178,7 +178,7 @@ export function SystemTab({ link, top, bottom }: { link: MachineLink; top: numbe
         {canUpdate && update ? (
           <Group title={t("desktopUpdate")}>
             <View style={{ paddingHorizontal: space.xl, gap: space.m }}>
-              <Text style={[type.note, { color: c.ink2, fontSize: 14, lineHeight: 20 }]}>{updateSummary}</Text>
+              <Text style={[type.callout, { color: c.ink2 }]}>{updateSummary}</Text>
               <View style={{ flexDirection: "row", gap: space.s }}>
                 {update.status === "downloaded" && link.supports("update/install") ? (
                   <Button kind="primary" icon="download" label={t("installUpdate")} busy={busyUpdate} onPress={() => void runUpdate("update/install")} style={{ flex: 1 }} />

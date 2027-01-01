@@ -9,7 +9,7 @@ import type { MachineLink } from "@/machines/link";
 import { errorCode } from "@/machines/remote-conversation";
 import type { LanProject } from "@/racp";
 import { mono, radius, space, type, useTheme } from "@/theme";
-import { Button, Empty, Field, Group, HAIR, IconButton, Row } from "@/ui/controls";
+import { Button, Empty, Field, Group, HAIR, IconButton, Row, Skeleton } from "@/ui/controls";
 import { Icon } from "@/ui/Icon";
 import { ScalePressable } from "@/ui/motion";
 import { RenameSheet } from "@/ui/RenameSheet";
@@ -87,14 +87,14 @@ function FolderBrowserSheet({
         >
           <Icon name="back" size={16} color={c.ink2} />
           <Text style={[type.label, { color: c.ink2 }]}>{t("parentFolder")}</Text>
-          <Text numberOfLines={1} ellipsizeMode="head" style={{ fontFamily: mono, fontSize: 12, color: c.ink3, flex: 1 }}>
+          <Text numberOfLines={1} ellipsizeMode="head" style={[type.codeSmall, { color: c.ink3, flex: 1 }]}>
             {dir.parent}
           </Text>
         </Pressable>
       ) : null}
 
       {loading && !dir ? (
-        <ActivityIndicator color={c.ink3} style={{ padding: space.xxl }} />
+        <Skeleton rows={6} />
       ) : error ? (
         <Empty text={error} action={<Button label={t("retry")} onPress={() => void load(dir?.path)} />} />
       ) : (
@@ -261,7 +261,7 @@ export function ProjectsTab({ link, top, bottom }: { link: MachineLink; top: num
         </View>
 
         {projects === null ? (
-          <ActivityIndicator color={c.ink3} style={{ padding: space.xxl }} />
+          <Skeleton rows={4} />
         ) : !projects.length ? (
           <Empty icon="folder" text={t("noProjects")} />
         ) : (
@@ -380,7 +380,7 @@ export function ProjectsTab({ link, top, bottom }: { link: MachineLink; top: num
             })}
           >
             <Icon name="folder" size={18} color={c.ink2} />
-            <Text numberOfLines={1} ellipsizeMode="head" style={{ fontFamily: mono, fontSize: 13, color: cloneParent ? c.ink : c.ink2, flex: 1 }}>
+            <Text numberOfLines={1} ellipsizeMode="head" style={[type.code, { color: cloneParent ? c.ink : c.ink2, flex: 1 }]}>
               {cloneParent || t("addProjectFolder")}
             </Text>
             <Icon name="next" size={16} color={c.ink3} />

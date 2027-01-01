@@ -1,6 +1,6 @@
 import { feel } from "./feel";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, FlatList, PanResponder, Text, View } from "react-native";
+import { FlatList, PanResponder, Text, View } from "react-native";
 import Animated, { useAnimatedStyle, useReducedMotion, withSpring, withTiming } from "react-native-reanimated";
 
 import { t } from "@/i18n";
@@ -8,7 +8,7 @@ import { makerOf } from "@/models/makers";
 import { formatTokenCount } from "@/models/models-dev";
 import { radius, space, type, useTheme } from "@/theme";
 
-import { Button, Empty, HAIR, Row, Search } from "./controls";
+import { Button, Empty, HAIR, Row, Search, Skeleton } from "./controls";
 import { SLIDE_SPRING } from "./motion";
 import { ServiceMark } from "./ServiceMark";
 import { Sheet } from "./Sheet";
@@ -127,7 +127,7 @@ export function Levels({ levels, value, onChange }: { levels: readonly string[];
         borderTopColor: c.line,
       }}
     >
-      <Text style={[type.note, { color: c.ink2, fontSize: 12 }]}>{t("reasoningShort")}</Text>
+      <Text style={[type.caption, { color: c.ink2 }]}>{t("reasoningShort")}</Text>
       <View
         accessible
         accessibilityRole="adjustable"
@@ -213,7 +213,7 @@ export function ModelSheet({ open, onClose, options, selected, problem, onRetry,
     <Sheet open={open} title={t("model")} onClose={onClose} tall={(options?.length ?? 0) > 6}>
       {(options?.length ?? 0) > 8 ? <View style={{ flexDirection: "row", paddingHorizontal: space.xl, paddingBottom: space.s }}><Search value={query} onChange={setQuery} placeholder={t("searchModels")} /></View> : null}
       {problem ? <Empty text={problem} action={onRetry ? <Button label={t("retry")} onPress={onRetry} /> : null} />
-        : !options ? <ActivityIndicator accessibilityLabel={t("loading")} color={c.ink3} style={{ padding: space.xxl }} />
+        : !options ? <Skeleton />
           : (
             <FlatList
               accessibilityRole="radiogroup" data={found} keyExtractor={({ providerId, modelId }) => `${providerId}/${modelId}`} keyboardShouldPersistTaps="handled" style={{ flexGrow: 0, flexShrink: 1 }}
