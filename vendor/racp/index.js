@@ -527,8 +527,6 @@ import Type9 from "typebox";
 var Text3 = Type9.String({ minLength: 1, maxLength: 2e5 });
 var SessionId = Type9.Object({ sessionId: Id }, strict);
 var ModeId = Type9.Object({ id: Id }, strict);
-var Host = { hostKey: Type9.String({ minLength: 1, maxLength: 200 }) };
-var Path = Type9.String({ minLength: 1, maxLength: 4096 });
 var Limit = Type9.Union([Type9.Integer({ minimum: 1 }), Type9.Null()]);
 var run = { sessionId: Id, runId: Id, expectedRevision: Type9.Integer({ minimum: 1 }) };
 var Run = typed();
@@ -594,30 +592,7 @@ var agentWorkOperations = {
   "voice/getModels": defineOperation({ role: "owner", idempotency: "none", params: EmptyParams, result: typed() }),
   "voice/downloadModel": defineOperation({ ...owned, params: Type9.Object({ modelId: Id }, strict), result: OkResult }),
   "voice/deleteModel": defineOperation({ ...owned, params: Type9.Object({ modelId: Id }, strict), result: OkResult }),
-  "voice/updateSettings": defineOperation({ ...owned, params: Type9.Object({ settings: Type9.Unsafe({ type: "object" }) }, strict), result: OkResult }),
-  /** A machine this Host controls: its folders, projects and conversations. Its owner is this Host. */
-  "remoteHost/projects": defineOperation({ role: "owner", idempotency: "none", params: Type9.Object(Host, strict), result: typed() }),
-  "remoteHost/browseProjects": defineOperation({ role: "owner", idempotency: "none", params: Type9.Object({ ...Host, path: Type9.Optional(Path) }, strict), result: typed() }),
-  "remoteHost/registerProject": defineOperation({ ...owned, params: Type9.Object({ ...Host, path: Path }, strict), result: typed() }),
-  "remoteHost/sessions": defineOperation({ role: "owner", idempotency: "none", params: Type9.Object(Host, strict), result: typed() }),
-  "remoteHost/createSession": defineOperation({
-    role: "owner",
-    idempotency: "key",
-    params: Type9.Object({
-      ...Host,
-      projectId: Id,
-      title: Type9.Optional(Type9.String({ minLength: 1, maxLength: 200 })),
-      mode: Type9.Optional(Type9.Unsafe({ type: "string" })),
-      permissionMode: Type9.Optional(Type9.Unsafe({ type: "string" }))
-    }, strict),
-    result: typed()
-  }),
-  "remoteHost/syncProviders": defineOperation({
-    ...owned,
-    params: Type9.Object({ ...Host, providerIds: Type9.Array(Id, { minItems: 1, maxItems: 1e3 }), setDefault: Type9.Boolean() }, strict),
-    result: typed()
-  }),
-  "projectGroup/createRemote": defineOperation({ role: "owner", idempotency: "key", params: Type9.Object({ ...Host, name: Type9.String({ minLength: 1, maxLength: 200 }), path: Path }, strict), result: typed() })
+  "voice/updateSettings": defineOperation({ ...owned, params: Type9.Object({ settings: Type9.Unsafe({ type: "object" }) }, strict), result: OkResult })
 };
 
 // ../PI-Desktop/packages/shared/src/racp/operations/live-voice.ts
@@ -782,13 +757,13 @@ var conversationOperations = {
 
 // ../PI-Desktop/packages/shared/src/racp/operations/projects.ts
 import Type12 from "typebox";
-var Path2 = Type12.String({ minLength: 1, maxLength: 4096 });
+var Path = Type12.String({ minLength: 1, maxLength: 4096 });
 var Name = Type12.String({ minLength: 1, maxLength: 200 });
-var Folders = Type12.Array(Path2, { minItems: 1, maxItems: 100 });
+var Folders = Type12.Array(Path, { minItems: 1, maxItems: 100 });
 var Content = Type12.String({ maxLength: 1e6 });
 var Entries = Type12.Array(Type12.Unsafe({ type: "object" }), { maxItems: 2e3 });
 var ByGroup = Type12.Object({ groupId: Id }, strict);
-var ByPath = Type12.Object({ projectPath: Path2 }, strict);
+var ByPath = Type12.Object({ projectPath: Path }, strict);
 var Group = typed();
 var Memory = typed();
 var read6 = { role: "owner", idempotency: "none" };
@@ -799,7 +774,7 @@ var projectOperations = {
   "projectGroup/rename": defineOperation({ ...write5, params: Type12.Object({ groupId: Id, name: Name }, strict), result: Group }),
   "projectGroup/update": defineOperation({
     ...write5,
-    params: Type12.Object({ groupId: Id, name: Name, folders: Folders, primary: Type12.Optional(Path2) }, strict),
+    params: Type12.Object({ groupId: Id, name: Name, folders: Folders, primary: Type12.Optional(Path) }, strict),
     result: Group
   }),
   "projectGroup/memoryGet": defineOperation({ ...read6, params: ByGroup, result: Memory }),
@@ -807,15 +782,15 @@ var projectOperations = {
   "projectGroup/instructionsGet": defineOperation({ ...read6, params: ByGroup, result: typed() }),
   "projectGroup/instructionsSave": defineOperation({ ...write5, params: Type12.Object({ groupId: Id, content: Content }, strict), result: typed() }),
   "project/memoryGet": defineOperation({ ...read6, params: ByPath, result: Memory }),
-  "project/memorySave": defineOperation({ ...write5, params: Type12.Object({ projectPath: Path2, entries: Entries }, strict), result: Memory }),
+  "project/memorySave": defineOperation({ ...write5, params: Type12.Object({ projectPath: Path, entries: Entries }, strict), result: Memory }),
   /** Deletes the record and its conversations; the folder stays. Refused while one of them runs. */
   "project/remove": defineOperation({
     ...write5,
-    params: Type12.Object({ path: Path2, deleteGroup: Type12.Optional(Type12.Boolean()) }, strict),
+    params: Type12.Object({ path: Path, deleteGroup: Type12.Optional(Type12.Boolean()) }, strict),
     result: typed()
   }),
   /** Clones into a new folder of `parentPath`; `projectGroup/create` then makes it a project. */
-  "project/clone": defineOperation({ ...create3, params: Type12.Object({ url: Type12.String({ minLength: 1, maxLength: 4096 }), parentPath: Path2 }, strict), result: typed() })
+  "project/clone": defineOperation({ ...create3, params: Type12.Object({ url: Type12.String({ minLength: 1, maxLength: 4096 }), parentPath: Path }, strict), result: typed() })
 };
 
 // ../PI-Desktop/packages/shared/src/racp/operations/scheduled.ts
@@ -880,10 +855,9 @@ var record3 = () => Type14.Unsafe({ type: "object" });
 var read7 = { role: "owner", idempotency: "none", params: EmptyParams };
 var write6 = { role: "owner", idempotency: "natural", params: EmptyParams };
 var State = typed();
-var Path3 = Type14.String({ minLength: 1, maxLength: 4096 });
+var Path2 = Type14.String({ minLength: 1, maxLength: 4096 });
 var Password = Type14.String({ minLength: 1, maxLength: 4096 });
 var Approval = Type14.Object({ input: record3() }, strict);
-var HostKey = Type14.Object({ hostKey: Type14.String({ minLength: 1, maxLength: 200 }) }, strict);
 var configSyncOperations = {
   "configSync/getState": defineOperation({ ...read7, result: State }),
   /** What a running sync is doing, reread after a `configSyncProgress` notice. */
@@ -898,31 +872,13 @@ var configSyncOperations = {
   /** Folders of this Host for a synced project, from `project/browse`. */
   "configSync/mapProject": defineOperation({
     ...write6,
-    params: Type14.Object({ logicalId: Type14.String({ minLength: 1, maxLength: 512 }), path: Type14.Optional(Path3), paths: Type14.Optional(Type14.Array(Path3, { maxItems: 100 })) }, strict),
+    params: Type14.Object({ logicalId: Type14.String({ minLength: 1, maxLength: 512 }), path: Type14.Optional(Path2), paths: Type14.Optional(Type14.Array(Path2, { maxItems: 100 })) }, strict),
     result: State
   }),
   "configSync/listHistory": defineOperation({ ...read7, result: typed() }),
   "configSync/restore": defineOperation({ ...write6, params: Type14.Object({ input: record3() }, strict), result: State }),
   "configSync/changePassword": defineOperation({ ...write6, params: Type14.Object({ input: record3() }, strict), result: State }),
   "configSync/disconnect": defineOperation({ ...write6, result: State })
-};
-var remoteHostOperations = {
-  "remoteHost/list": defineOperation({ ...read7, result: typed() }),
-  "remoteHost/pair": defineOperation({
-    role: "owner",
-    idempotency: "key",
-    params: Type14.Object({ input: record3() }, strict),
-    result: typed()
-  }),
-  /** Installs `pi-host` over SSH from the Host; answers when it is paired. */
-  "remoteHost/bootstrap": defineOperation({
-    role: "owner",
-    idempotency: "key",
-    params: Type14.Object({ input: record3() }, strict),
-    result: typed()
-  }),
-  "remoteHost/reconnect": defineOperation({ ...write6, params: HostKey, result: typed() }),
-  "remoteHost/remove": defineOperation({ ...write6, params: HostKey, result: OkResult })
 };
 
 // ../PI-Desktop/packages/shared/src/racp/operations/system.ts
@@ -1007,7 +963,6 @@ var adminOperations = {
   ...pluginUiOperations,
   ...liveVoiceOperations,
   ...configSyncOperations,
-  ...remoteHostOperations,
   "provider/list": defineOperation({
     role: "owner",
     idempotency: "none",
