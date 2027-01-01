@@ -1055,23 +1055,23 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
                   style={{ flex: 1 }}
                 />
               </SoftEnter>
+            ) : searching ? (
+              <View key="dock-search" style={{ flexDirection: "row" }}>
+                <Glass style={{ flex: 1, minHeight: LINE, flexDirection: "row", alignItems: "center", borderRadius: LINE / 2, paddingRight: space.xs }}>
+                  <Search onGlass autoFocus value={query} onChange={setQuery} placeholder={target ? t("searchIn", { name: target.name }) : t("search")} />
+                  <ScalePressable scaleTo={0.94} accessibilityRole="button" accessibilityLabel={t("cancel")} onPress={() => { feel.tap(); stopSearch(); }} hitSlop={6} style={({ pressed }) => ({ paddingHorizontal: space.m, height: 38, justifyContent: "center", opacity: pressed ? 0.6 : 1 })}>
+                    <Text style={[type.label, { color: c.ink }]}>{t("cancel")}</Text>
+                  </ScalePressable>
+                </Glass>
+              </View>
             ) : (
-              <View style={{ flexDirection: "row", gap: space.s + 2 }}>
-                {searching ? (
-                  <SoftEnter key="dock-search" duration={DURATION.quick} style={{ flex: 1 }}>
-                    <Glass style={{ flex: 1, flexDirection: "row", alignItems: "center", borderRadius: LINE / 2, paddingRight: space.xs }}>
-                      <Search onGlass autoFocus value={query} onChange={setQuery} placeholder={target ? t("searchIn", { name: target.name }) : t("search")} />
-                      <ScalePressable scaleTo={0.94} accessibilityRole="button" accessibilityLabel={t("cancel")} onPress={() => { feel.tap(); stopSearch(); }} hitSlop={6} style={({ pressed }) => ({ paddingHorizontal: space.m, height: 38, justifyContent: "center", opacity: pressed ? 0.6 : 1 })}>
-                        <Text style={[type.label, { color: c.ink }]}>{t("cancel")}</Text>
-                      </ScalePressable>
-                    </Glass>
-                  </SoftEnter>
-                ) : aside ? (
+              <View key="dock-compose" style={{ flexDirection: "row", gap: space.s + 2 }}>
+                {aside ? (
                   <>
                     <GlassButton size={LINE} name="search" label={t("search")} onPress={() => { feel.tap(); setSearching(true); }} />
                     <Glass interactive style={{ flex: 1, borderRadius: LINE / 2 }}>
-                      <ScalePressable scaleTo={0.98} containerStyle={{ flex: 1 }} accessibilityRole="button" accessibilityLabel={t("newTitle")} onPress={() => { feel.tap(); begin(); }}
-                        style={({ pressed }) => ({ minHeight: LINE, paddingLeft: space.xl, paddingRight: space.s, borderRadius: LINE / 2, flexDirection: "row", alignItems: "center", gap: space.m, backgroundColor: pressed && !GLASS ? c.fill : undefined })}>
+                      <ScalePressable scaleTo={0.98} accessibilityRole="button" accessibilityLabel={t("newTitle")} onPress={() => { feel.tap(); begin(); }}
+                        style={({ pressed }) => ({ width: "100%", minHeight: LINE, paddingLeft: space.xl, paddingRight: space.s, borderRadius: LINE / 2, flexDirection: "row", alignItems: "center", gap: space.m, backgroundColor: pressed && !GLASS ? c.fill : undefined })}>
                         <Text numberOfLines={1} style={[type.row, { color: c.ink2, flex: 1, fontWeight: "400" }]}>{compose}</Text>
                         <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: c.ink, alignItems: "center", justifyContent: "center" }}><Icon name="compose" size={18} color={c.onInk} weight={2} /></View>
                       </ScalePressable>
