@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Keyboard, Platform, Pressable, Text, TextInput, View, type TextInputInstance } from "react-native";
+import { Keyboard, LayoutAnimation, Platform, Pressable, Text, TextInput, View, type TextInputInstance } from "react-native";
 import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import Animated, { interpolate, useAnimatedStyle } from "react-native-reanimated";
 
@@ -13,6 +13,13 @@ import { GUTTER, column, useBarInset, useLow, useRest } from "./Screen";
 
 /** The height of one line at the bottom, whatever it holds: a composer at rest, a search field, the way to a new conversation. */
 export const LINE = 52;
+
+const EXPAND_ANIM = {
+  duration: 210,
+  create: { type: LayoutAnimation.Types.easeInEaseOut, property: LayoutAnimation.Properties.opacity },
+  update: { type: LayoutAnimation.Types.easeInEaseOut },
+  delete: { type: LayoutAnimation.Types.easeInEaseOut, property: LayoutAnimation.Properties.opacity },
+};
 
 /**
  * Holds what floats at the bottom of a `Body`. It clears the home indicator and
@@ -41,20 +48,21 @@ export function Dock({ children, dense, onSize }: { children: ReactNode; dense?:
   return <Foot {...(onSize ? { onSize } : {})}><GlassPanel radius={radius.panel} dense={dense} style={shrink} contentStyle={shrink}>{children}</GlassPanel></Foot>;
 }
 
-/** A setting of the next message. At rest its mark is enough, if it has one; the words come with the keyboard. */
+/** Model & reasoning selector pill shown inside the expanded composer toolbar. */
 export function Choice({ mark, label, badge, name, onPress, disabled, short }: { mark: ReactNode | null; label: string; badge?: string; name: string; onPress(): void; disabled?: boolean; short?: boolean }) {
   const { c } = useTheme();
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={[name, label, badge].filter(Boolean).join("，")} accessibilityState={{ disabled: Boolean(disabled) }} disabled={disabled} onPress={onPress} hitSlop={{ top: 6, bottom: 6 }}
-      style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 6, height: 36, paddingHorizontal: space.s + 2, borderRadius: 18, flexShrink: 1, opacity: disabled ? 0.45 : 1, backgroundColor: pressed ? c.fill : undefined })}>
+      style={({ pressed }) => ({
+        flexDirection: "row", alignItems: "center", gap: 6, height: 34, paddingLeft: 10, paddingRight: 8,
+        borderRadius: 17, flexShrink: 1, backgroundColor: c.fill, opacity: disabled ? 0.45 : pressed ? 0.72 : 1,
+      })}>
       {mark}
-      {short && mark ? null : <Text numberOfLines={1} ellipsizeMode="middle" maxFontSizeMultiplier={1.4} style={[type.note, { color: c.ink2, fontWeight: "500", flexShrink: 1 }]}>{label}</Text>}
+      {short && mark ? null : <Text numberOfLines={1} ellipsizeMode="middle" maxFontSizeMultiplier={1.35} style={[type.note, { color: c.ink, fontSize: 13.5, lineHeight: 18, fontWeight: "500", flexShrink: 1 }]}>{label}</Text>}
       {badge ? (
-        <View style={{ paddingHorizontal: 6, paddingVertical: 1.5, borderRadius: 6, backgroundColor: c.fill }}>
-          <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={{ fontSize: 11.5, lineHeight: 15, color: c.ink2, fontWeight: "500" }}>{badge}</Text>
-        </View>
+        <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={{ fontSize: 12.5, lineHeight: 17, color: c.ink2, fontWeight: "500" }}>{`· ${badge}`}</Text>
       ) : null}
-      <Icon name="down" size={14} color={c.ink3} />
+      <Icon name="down" size={13} color={c.ink3} />
     </Pressable>
   );
 }
@@ -64,8 +72,8 @@ function RoundButton({ icon, label, onPress, disabled, quiet }: { icon: IconName
   const ink = disabled ? c.ink3 : quiet ? c.ink : c.onInk;
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: Boolean(disabled) }} disabled={disabled} onPress={onPress} hitSlop={6}
-      style={({ pressed }) => ({ width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center", backgroundColor: quiet || disabled ? c.fill : c.ink, opacity: pressed ? 0.7 : 1 })}>
-      {icon === "stop" ? <View style={{ width: 12, height: 12, borderRadius: 3, backgroundColor: ink }} /> : <Icon name={icon} size={20} color={ink} weight={2.2} />}
+      style={({ pressed }) => ({ width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center", backgroundColor: quiet || disabled ? c.fill : c.ink, opacity: pressed ? 0.72 : 1 })}>
+      {icon === "stop" ? <View style={{ width: 11, height: 11, borderRadius: 2.5, backgroundColor: ink }} /> : <Icon name={icon} size={19} color={ink} weight={2.3} />}
     </Pressable>
   );
 }
@@ -73,10 +81,14 @@ function RoundButton({ icon, label, onPress, disabled, quiet }: { icon: IconName
 /** Unsent text outlives its screen, not the app. */
 const drafts = new Map<string, string>();
 
-/** One line while nothing is written, and always where there is no height for more. With the keyboard or a draft the text gets the full width and its settings move below. */
-export function Composer({ id, placeholder, onSend, onStop, disabled, autoFocus, children }: {
+/**
+ * ChatGPT-style floating composer:
+ * - At rest (unfocused, empty): a single clean pill with placeholder + send/stop button; model controls stay hidden.
+ * - On focus / draft / active picker: smoothly unfolds a second toolbar row below the input for model & reasoning controls.
+ */
+export function Composer({ id, placeholder, onSend, onStop, disabled, autoFocus, expanded, children }: {
   id: string; placeholder: string; /** Resolve with `false` to give the text back. */
-  onSend(text: string): unknown; onStop?: (() => void) | undefined; disabled?: boolean; autoFocus?: boolean; children?(short: boolean): ReactNode;
+  onSend(text: string): unknown; onStop?: (() => void) | undefined; disabled?: boolean; autoFocus?: boolean; expanded?: boolean; children?(short: boolean): ReactNode;
 }) {
   const { c } = useTheme();
   const look = useFieldLook();
@@ -90,26 +102,50 @@ export function Composer({ id, placeholder, onSend, onStop, disabled, autoFocus,
     return () => hidden.remove();
   }, []);
   const low = useLow();
-  const open = !low && (focused || text !== "");
+  const open = focused || text !== "" || Boolean(expanded);
   const change = (next: string) => { setText(next); if (next) drafts.set(id, next); else drafts.delete(id); };
   const ready = text.trim() !== "" && !disabled;
   const send = async () => {
     const message = text.trim();
+    LayoutAnimation.configureNext(EXPAND_ANIM);
     change("");
     if (await onSend(message) === false) change(message);
   };
+  const extra = open ? children?.(false) : null;
+  const twoRows = open && (Boolean(extra) || text !== "");
+
   return (
-    <View style={{ flexDirection: "row", flexWrap: open ? "wrap" : "nowrap", alignItems: "center", minHeight: LINE, paddingRight: space.s, paddingBottom: open ? space.s : 0 }}>
+    <View style={twoRows ? { paddingBottom: 9 } : { flexDirection: "row", alignItems: "center", minHeight: LINE, paddingRight: 9 }}>
       <TextInput
-        ref={input} accessibilityLabel={placeholder} placeholder={placeholder} {...look} value={text} onChangeText={change} multiline autoFocus={autoFocus} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
-        textAlignVertical="top"
-        style={{ flexGrow: 1, flexShrink: 1, flexBasis: open ? "100%" : 120, minWidth: 0, minHeight: open ? 46 : LINE, maxHeight: low ? LINE : 176, paddingLeft: space.xl, paddingRight: open ? space.m : space.s, paddingTop: 15, paddingBottom: open ? space.xs : 15, color: c.ink, fontSize: 16, lineHeight: 22 }}
+        ref={input}
+        accessibilityLabel={placeholder}
+        placeholder={placeholder}
+        {...look}
+        value={text}
+        onChangeText={change}
+        multiline
+        autoFocus={autoFocus}
+        onFocus={() => { LayoutAnimation.configureNext(EXPAND_ANIM); setFocused(true); }}
+        onBlur={() => { LayoutAnimation.configureNext(EXPAND_ANIM); setFocused(false); }}
+        textAlignVertical={twoRows ? "top" : "center"}
+        style={twoRows
+          ? { width: "100%", minWidth: 0, minHeight: 44, maxHeight: low ? 84 : 172, paddingLeft: 18, paddingRight: 16, paddingTop: 14, paddingBottom: 8, color: c.ink, fontSize: 16, lineHeight: 22 }
+          : { flex: 1, minWidth: 0, minHeight: LINE, maxHeight: LINE, paddingLeft: 18, paddingRight: space.s, paddingTop: 15, paddingBottom: 15, color: c.ink, fontSize: 16, lineHeight: 22 }}
       />
-      <View style={{ flexDirection: "row", alignItems: "center", flexGrow: open ? 1 : 0, flexShrink: 1, gap: space.s, paddingLeft: open ? space.s : 0 }}>
-        {children?.(!open)}
-        <View style={{ flexGrow: open ? 1 : 0 }} />
-        {onStop ? <RoundButton icon="stop" label={t("stop")} onPress={onStop} quiet={text.trim() !== ""} /> : null}
-        {onStop && !text.trim() ? null : <RoundButton icon="send" label={t("send")} disabled={!ready} onPress={() => void send()} />}
+      <View
+        style={twoRows
+          ? { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.s, paddingLeft: 10, paddingRight: 9, paddingTop: 2 }
+          : { flexDirection: "row", alignItems: "center", gap: space.s }}
+      >
+        {twoRows ? (
+          <View style={{ flexDirection: "row", alignItems: "center", flexShrink: 1, gap: space.s }}>
+            {extra}
+          </View>
+        ) : null}
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space.s }}>
+          {onStop ? <RoundButton icon="stop" label={t("stop")} onPress={onStop} quiet={text.trim() !== ""} /> : null}
+          {onStop && !text.trim() ? null : <RoundButton icon="send" label={t("send")} disabled={!ready} onPress={() => void send()} />}
+        </View>
       </View>
     </View>
   );

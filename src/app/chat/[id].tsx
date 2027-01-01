@@ -57,8 +57,8 @@ function Talk({ talk }: { talk: LocalConversation }) {
             <Transcript ref={list} entries={entries} top={top} bottom={foot} onRetry={() => void talk.retry()} />
           </MediaProvider>
           <Dock onSize={setFoot}>
-            <Composer id={chat.id} placeholder={t("message")} disabled={busy} onSend={(text) => { list.current?.latest(); void talk.send(text); }} onStop={busy ? () => talk.stop() : undefined}>
-              {(short) => <Choice short={short} mark={maker ? <ServiceMark id={maker} size={17} color={c.ink2} /> : null} name={t("model")} label={chat.model.modelId} disabled={busy} onPress={() => setSheet("model")} />}
+            <Composer id={chat.id} expanded={sheet === "model"} placeholder={t("message")} disabled={busy} onSend={(text) => { list.current?.latest(); void talk.send(text); }} onStop={busy ? () => talk.stop() : undefined}>
+              {(short) => <Choice short={short} mark={maker ? <ServiceMark id={maker} size={15} color={c.ink2} /> : null} name={t("model")} label={chat.model.modelId} disabled={busy} onPress={() => setSheet("model")} />}
             </Composer>
           </Dock>
         </Body>
