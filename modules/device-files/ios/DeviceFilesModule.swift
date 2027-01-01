@@ -150,6 +150,20 @@ public class DeviceFilesModule: Module {
     return sample.contains(0)
   }
 
+  private func topViewController() -> UIViewController? {
+    guard let rootVC = UIApplication.shared.connectedScenes
+      .compactMap({ $0 as? UIWindowScene })
+      .flatMap({ $0.windows })
+      .first(where: { $0.isKeyWindow })?.rootViewController else {
+      return nil
+    }
+    var topVC = rootVC
+    while let presented = topVC.presentedViewController {
+      topVC = presented
+    }
+    return topVC
+  }
+
   public func definition() -> ModuleDefinition {
     Name("AiuoDeviceFiles")
 
