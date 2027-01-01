@@ -13,6 +13,7 @@
     },
     "ios": {
       "bundleIdentifier": "net.aiuo.app",
+      "buildNumber": "1",
       "supportsTablet": true,
       "infoPlist": {
         "CFBundleAllowMixedLocalizations": true,
@@ -25,6 +26,7 @@
     },
     "android": {
       "package": "net.aiuo.app",
+      "versionCode": 1,
       "adaptiveIcon": {
         "backgroundColor": "#ECECEC",
         "foregroundImage": "./assets/android-foreground.png",
@@ -41,7 +43,8 @@
       }],
       ["expo-build-properties", { "android": { "usesCleartextTraffic": true } }],
       "expo-localization",
-      "expo-sqlite"
+      "expo-sqlite",
+      "./plugins/withReleaseSigning.js"
     ],
     "experiments": { "reactCompiler": true }
   }
