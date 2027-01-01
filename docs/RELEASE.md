@@ -136,5 +136,7 @@ AIUO_UPLOAD_KEY_PASSWORD=你的key密码
 
 ```sh
 CI=1 pnpm exec expo prebuild --platform android --clean
-cd android && ./gradlew bundleRelease assembleRelease
+cd android && ./gradlew assembleRelease
+# 若需同时构建 Google Play AAB，请单独执行（AAB 会自动关闭 ABI 分包）：
+# ./gradlew bundleRelease
 ```

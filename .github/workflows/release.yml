@@ -241,10 +241,9 @@ jobs:
           UPLOAD_GOOGLE_PLAY: ${{ needs.prepare.outputs.upload_google_play }}
         run: |
           cd android
+          ./gradlew assembleRelease --no-daemon
           if [[ "$UPLOAD_GOOGLE_PLAY" == "true" ]]; then
-            ./gradlew assembleRelease bundleRelease --no-daemon
-          else
-            ./gradlew assembleRelease --no-daemon
+            ./gradlew bundleRelease --no-daemon
           fi
 
       - name: Collect Android artifacts
@@ -254,8 +253,24 @@ jobs:
           UPLOAD_GOOGLE_PLAY: ${{ needs.prepare.outputs.upload_google_play }}
         run: |
           mkdir -p "$RUNNER_TEMP/android-artifacts"
-          cp android/app/build/outputs/apk/release/app-release.apk \
-            "$RUNNER_TEMP/android-artifacts/AIUO-v${APP_VERSION}-${APP_BUILD_NUMBER}.apk"
+          shopt -s nullglob
+          apk_count=0
+          for apk in android/app/build/outputs/apk/release/*.apk; do
+            base=$(basename "$apk")
+            if [[ "$base" == "app-release.apk" ]]; then
+              target="AIUO-v${APP_VERSION}-${APP_BUILD_NUMBER}.apk"
+            else
+              abi="${base#app-}"
+              abi="${abi%-release.apk}"
+              target="AIUO-v${APP_VERSION}-${APP_BUILD_NUMBER}-${abi}.apk"
+            fi
+            cp "$apk" "$RUNNER_TEMP/android-artifacts/${target}"
+            apk_count=$((apk_count + 1))
+          done
+          if (( apk_count == 0 )); then
+            echo "::error::No release APK found in android/app/build/outputs/apk/release"
+            exit 1
+          fi
           if [[ "$UPLOAD_GOOGLE_PLAY" == "true" && -f android/app/build/outputs/bundle/release/app-release.aab ]]; then
             cp android/app/build/outputs/bundle/release/app-release.aab \
               "$RUNNER_TEMP/android-artifacts/AIUO-v${APP_VERSION}-${APP_BUILD_NUMBER}.aab"

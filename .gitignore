@@ -17,3 +17,4 @@ npm-debug.*
 *.tsbuildinfo
 /ios
 /android
+modules/*/android/build/

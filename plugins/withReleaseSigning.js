@@ -5,6 +5,7 @@ const {
 } = require('expo/config-plugins');
 
 const RELEASE_SIGNING_MARKER = '// @aiuo-release-signing';
+const ABI_SPLITS_MARKER = '// @aiuo-abi-splits';
 
 function parseBuildNumber(raw) {
   if (!raw) return null;
@@ -77,18 +78,66 @@ function configureAndroidSigning(config) {
   });
 }
 
-function configureGradleJvmArgs(config) {
-  return withGradleProperties(config, (mod) => {
-    const props = mod.modResults;
-    const jvmArgs = '-Xmx4096m -XX:MaxMetaspaceSize=1024m';
-    const existing = props.find(
-      (item) => item.type === 'property' && item.key === 'org.gradle.jvmargs'
-    );
-    if (existing) {
-      existing.value = jvmArgs;
-    } else {
-      props.push({ type: 'property', key: 'org.gradle.jvmargs', value: jvmArgs });
+function configureAndroidAbiSplits(config) {
+  return withAppBuildGradle(config, (mod) => {
+    if (mod.modResults.language !== 'groovy') {
+      throw new Error('withReleaseSigning only supports Groovy android/app/build.gradle');
     }
+
+    let contents = mod.modResults.contents;
+    if (contents.includes(ABI_SPLITS_MARKER)) {
+      return mod;
+    }
+
+    const packagingBlockPattern =
+      /    packagingOptions \{\n        jniLibs \{\n            def enableLegacyPackaging = findProperty\('expo\.useLegacyPackaging'\) \?: 'false'\n            useLegacyPackaging enableLegacyPackaging\.toBoolean\(\)\n        \}\n    \}/;
+
+    if (!packagingBlockPattern.test(contents)) {
+      throw new Error('Could not find packagingOptions.jniLibs block in android/app/build.gradle');
+    }
+
+    const abiSplitsAndPackagingBlock = `    ${ABI_SPLITS_MARKER}
+    def enableSeparateBuildPerCPUArchitecture = (findProperty('android.enableSeparateBuildPerCPUArchitecture') ?: 'false').toBoolean()
+    def isBundleTask = gradle.startParameter.taskNames.any { it.toLowerCase().contains('bundle') }
+    def enableAbiSplits = enableSeparateBuildPerCPUArchitecture && !isBundleTask
+    def splitAbis = (findProperty('reactNativeArchitectures') ?: 'arm64-v8a,armeabi-v7a')
+        .split(',')
+        .collect { it.trim() }
+        .findAll { it }
+    splits {
+        abi {
+            reset()
+            enable enableAbiSplits
+            universalApk false
+            include(*splitAbis)
+        }
+    }
+    packagingOptions {
+        jniLibs {
+            def enableLegacyPackaging = (findProperty('expo.useLegacyPackaging') ?: 'false').toBoolean() || enableAbiSplits
+            useLegacyPackaging enableLegacyPackaging
+        }
+    }`;
+
+    contents = contents.replace(packagingBlockPattern, abiSplitsAndPackagingBlock);
+    mod.modResults.contents = contents;
+    return mod;
+  });
+}
+
+function setGradleProperty(props, key, value) {
+  const existing = props.find((item) => item.type === 'property' && item.key === key);
+  if (existing) {
+    existing.value = value;
+  } else {
+    props.push({ type: 'property', key, value });
+  }
+}
+
+function configureGradleProperties(config) {
+  return withGradleProperties(config, (mod) => {
+    setGradleProperty(mod.modResults, 'org.gradle.jvmargs', '-Xmx4096m -XX:MaxMetaspaceSize=1024m');
+    setGradleProperty(mod.modResults, 'android.enableSeparateBuildPerCPUArchitecture', 'true');
     return mod;
   });
 }
@@ -185,7 +234,8 @@ function withReleaseSigning(config) {
   }
 
   config = configureAndroidSigning(config);
-  config = configureGradleJvmArgs(config);
+  config = configureAndroidAbiSplits(config);
+  config = configureGradleProperties(config);
   config = configureIosSigning(config);
   return config;
 }
