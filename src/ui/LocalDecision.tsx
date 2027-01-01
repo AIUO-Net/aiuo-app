@@ -1,4 +1,4 @@
-import * as Haptics from "expo-haptics";
+import { feel } from "./feel";
 import { useEffect, useState } from "react";
 import { ScrollView, Text, View, useWindowDimensions } from "react-native";
 
@@ -49,7 +49,7 @@ export function LocalDecision({ approval, onDecide }: { approval: LocalToolAppro
   });
 
   const decide = (decision: LocalToolDecision) => {
-    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    feel.tap();
     onDecide(decision);
   };
 

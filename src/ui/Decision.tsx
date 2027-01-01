@@ -1,4 +1,4 @@
-import * as Haptics from "expo-haptics";
+import { feel } from "./feel";
 import { createContext, use, useEffect, useRef, useState, type ReactNode } from "react";
 import { Keyboard, Pressable, ScrollView, Text, TextInput, View, useWindowDimensions, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollViewInstance, type ViewInstance } from "react-native";
 
@@ -8,7 +8,7 @@ import { errorCode, type RemoteConversation } from "@/machines/remote-conversati
 import type { LanConversation, LanExpertConfirmation, LanInputRequest, LanProposal, LanToolApproval } from "@/racp";
 import { mono, radius, space, type, useTheme } from "@/theme";
 
-import { Button, HAIR, Segmented, useFieldLook } from "./controls";
+import { Button, HAIR, Segmented, Tag, useFieldLook } from "./controls";
 import { Icon } from "./Icon";
 import { Markdown } from "./Markdown";
 import { useLow } from "./Screen";
@@ -58,10 +58,12 @@ function Panel({ title, lead, note, badge, alarm, actions, children, online }: {
   useEffect(() => { const timer = setTimeout(() => setArmed(true), ARM_MS); return () => clearTimeout(timer); }, []);
   const run = async (action: Action) => {
     setBusy(action.label);
-    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    feel.tap();
     try {
       await action.run();
+      if (action.primary) feel.success();
     } catch (error) {
+      feel.warn();
       const code = errorCode(error) === "FAILED" ? String((error as { code?: unknown }).code ?? "FAILED") : errorCode(error);
       toast(["GONE", "APPROVAL_EXPIRED", "APPROVAL_STALE", "CONFLICT"].includes(code) ? t("decidedElsewhere") : errorText(code));
     } finally {
@@ -74,11 +76,18 @@ function Panel({ title, lead, note, badge, alarm, actions, children, online }: {
         <View style={{ flexDirection: "row", alignItems: "flex-start", gap: space.s + 2 }}>
           <View style={{ paddingTop: 2 }}><Needed size={19} /></View>
           <Text accessibilityRole="header" accessibilityLiveRegion="polite" style={[type.lead, { color: c.ink, flex: 1 }]}>{title}</Text>
-          {badge ? <Text style={[type.label, { color: c.danger, paddingTop: 3 }]}>{badge}</Text> : null}
+          {badge ? <View style={{ paddingTop: 3 }}><Tag tone="danger" label={badge} /></View> : null}
         </View>
-        {lead ? <Text style={[type.body, { color: c.ink, lineHeight: 23 }]}>{lead}</Text> : null}
-        {alarm ? <Text style={[type.label, { color: c.danger }]}>{alarm}</Text> : null}
-        {note ? <Text style={[type.note, { color: c.ink2 }]}>{note}</Text> : null}
+        <View style={{ paddingLeft: 19 + space.s + 2, gap: space.xs }}>
+          {lead ? <Text style={[type.body, { color: c.ink }]}>{lead}</Text> : null}
+          {alarm ? (
+            <View accessibilityRole="alert" style={{ alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: space.xs, paddingHorizontal: space.s, paddingVertical: 4, borderRadius: radius.s, borderCurve: "continuous", backgroundColor: c.dangerWash }}>
+              <View style={{ width: 5, height: 5, borderRadius: 3, backgroundColor: c.danger }} />
+              <Text style={[type.label, { color: c.danger }]}>{alarm}</Text>
+            </View>
+          ) : null}
+          {note ? <Text style={[type.caption, { color: c.ink2 }]}>{note}</Text> : null}
+        </View>
       </View>
       <ScrollView ref={list} style={{ maxHeight: height * 0.4, flexGrow: 0, flexShrink: 1 }} keyboardShouldPersistTaps="handled" scrollEventThrottle={64}
         onLayout={({ nativeEvent }) => { measure({ room: nativeEvent.layout.height }); reveal(); }} onContentSizeChange={(_, length) => measure({ length })} onScroll={scrolled} onScrollEndDrag={scrolled} onMomentumScrollEnd={scrolled}>
@@ -96,7 +105,7 @@ function Panel({ title, lead, note, badge, alarm, actions, children, online }: {
 function Option({ label, description, picked, many, onPress }: { label: string; description?: string | undefined; picked: boolean; many: boolean; onPress(): void }) {
   const { c } = useTheme();
   return (
-    <Pressable accessibilityRole={many ? "checkbox" : "radio"} accessibilityState={{ checked: picked }} onPress={() => { void Haptics.selectionAsync(); Keyboard.dismiss(); onPress(); }}
+    <Pressable accessibilityRole={many ? "checkbox" : "radio"} accessibilityState={{ checked: picked }} onPress={() => { feel.select(); Keyboard.dismiss(); onPress(); }}
       style={({ pressed }) => ({ flexDirection: "row", gap: space.m, alignItems: "center", minHeight: 52, paddingHorizontal: space.m, paddingVertical: space.s + 2, borderRadius: radius.m, borderCurve: "continuous", borderWidth: 1.5, borderColor: picked ? c.ink : "transparent", backgroundColor: pressed ? c.pressed : c.fill })}>
       <View style={{ flex: 1, gap: 1 }}>
         <Text style={[type.row, { color: c.ink }]}>{label}</Text>
@@ -128,14 +137,31 @@ type Common = { talk: RemoteConversation; online: boolean };
 /** The change an edit makes, line by line. */
 function Diff({ before, after }: { before: string; after: string }) {
   const { c } = useTheme();
+  const lines = diffLines(before, after);
+  const added = lines.filter(({ kind }) => kind === "added").length;
+  const removed = lines.filter(({ kind }) => kind === "removed").length;
   return (
-    <View style={{ borderRadius: radius.m, borderCurve: "continuous", overflow: "hidden", backgroundColor: c.fill, paddingVertical: space.s }}>
-      {diffLines(before, after).map(({ kind, text }, index) => (
-        <View key={index} style={{ flexDirection: "row", paddingHorizontal: space.m, backgroundColor: kind === "removed" ? c.dangerWash : kind === "added" ? c.added : undefined }}>
-          <Text accessibilityLabel={kind === "same" ? "" : t(kind)} style={[type.code, { width: 16, color: c.ink2 }]}>{kind === "removed" ? "−" : kind === "added" ? "+" : " "}</Text>
-          <Text selectable style={[type.code, { flex: 1, color: kind === "same" ? c.ink2 : c.ink }]}>{text || " "}</Text>
+    <View style={{ borderRadius: radius.m, borderCurve: "continuous", overflow: "hidden", backgroundColor: c.fill }}>
+      <View accessible accessibilityLabel={`${t("added")} ${added}, ${t("removed")} ${removed}`} style={{ flexDirection: "row", alignItems: "center", gap: space.s, paddingHorizontal: space.m, paddingVertical: space.s, borderBottomWidth: HAIR, borderBottomColor: c.ink3 }}>
+        <Text style={[type.micro, { color: c.ink, fontFamily: mono, fontVariant: ["tabular-nums"] }]}>{`+${added}`}</Text>
+        <Text style={[type.micro, { color: c.danger, fontFamily: mono, fontVariant: ["tabular-nums"] }]}>{`−${removed}`}</Text>
+        <View style={{ flexDirection: "row", gap: 2, marginLeft: "auto" }}>
+          {Array.from({ length: 5 }, (_, slot) => {
+            const total = added + removed || 1;
+            const greens = Math.round((added / total) * 5);
+            return <View key={slot} style={{ width: 7, height: 7, borderRadius: 2, backgroundColor: slot < greens ? c.added : c.dangerWash, borderWidth: HAIR, borderColor: c.ink3 }} />;
+          })}
         </View>
-      ))}
+      </View>
+      <View style={{ paddingVertical: space.xs }}>
+        {lines.map(({ kind, text }, index) => (
+          <View key={index} style={{ flexDirection: "row", paddingRight: space.m, backgroundColor: kind === "removed" ? c.dangerWash : kind === "added" ? c.added : undefined }}>
+            <View style={{ width: 3, backgroundColor: kind === "removed" ? c.danger : kind === "added" ? c.ink2 : "transparent", opacity: kind === "same" ? 0 : 0.6 }} />
+            <Text accessibilityLabel={kind === "same" ? "" : t(kind)} style={[type.code, { width: 22, textAlign: "center", color: kind === "removed" ? c.danger : c.ink2 }]}>{kind === "removed" ? "−" : kind === "added" ? "+" : " "}</Text>
+            <Text selectable style={[type.code, { flex: 1, fontFamily: mono, color: kind === "same" ? c.ink2 : c.ink, textDecorationLine: kind === "removed" ? "line-through" : "none", textDecorationColor: c.danger }]}>{text || " "}</Text>
+          </View>
+        ))}
+      </View>
     </View>
   );
 }

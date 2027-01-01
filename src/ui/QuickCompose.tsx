@@ -1,4 +1,4 @@
-import * as Haptics from "expo-haptics";
+import { feel } from "./feel";
 import { useRouter } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, FlatList, Text, View } from "react-native";
@@ -234,7 +234,7 @@ export function QuickComposeBar({ state }: { state: QuickComposeState }) {
               containerStyle={{ flexShrink: 1 }}
               accessibilityRole="button"
               accessibilityLabel={joinLabel(t("chooseTarget"), targetLabel)}
-              onPress={() => { void Haptics.selectionAsync(); setSheet("target"); }}
+              onPress={() => { feel.select(); setSheet("target"); }}
               hitSlop={{ top: 6, bottom: 6 }}
               style={({ pressed }) => ({
                 flexDirection: "row",
@@ -262,7 +262,7 @@ export function QuickComposeBar({ state }: { state: QuickComposeState }) {
                 name={t("model")}
                 label={activeModelLabel}
                 disabled={(!phone && !online) || creating}
-                onPress={() => { void Haptics.selectionAsync(); setSheet("model"); }}
+                onPress={() => { feel.select(); setSheet("model"); }}
               />
             ) : null}
           </>
@@ -323,7 +323,7 @@ export function QuickComposeSheets({ state }: { state: QuickComposeState }) {
                   note={services.length > 1 ? item.providerLabel : null}
                   selected={usableLocalModel?.providerId === item.providerId && usableLocalModel?.modelId === item.modelId}
                   last={index === phoneModels(services).length - 1}
-                  onPress={() => { void Haptics.selectionAsync(); chooseLocalModel({ providerId: item.providerId, modelId: item.modelId }); }}
+                  onPress={() => { feel.select(); chooseLocalModel({ providerId: item.providerId, modelId: item.modelId }); }}
                 />
               )}
             />
@@ -352,7 +352,7 @@ export function QuickComposeSheets({ state }: { state: QuickComposeState }) {
                 note={item.note}
                 selected={item.id === projectId}
                 last={index === projectRows.length - 1}
-                onPress={() => { void Haptics.selectionAsync(); pickProject(item.id); setSheet(null); }}
+                onPress={() => { feel.select(); pickProject(item.id); setSheet(null); }}
               />
             )}
           />

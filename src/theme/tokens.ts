@@ -29,13 +29,24 @@ export const TAP = Platform.OS === "android" ? 48 : 44;
 
 export const mono = Platform.select({ ios: "ui-monospace", default: "monospace" });
 const text = <T extends Record<string, TextStyle>>(styles: T) => styles;
+/**
+ * One ladder, whole points only. Each step is at least one point and one weight
+ * from its neighbours, so hierarchy is read at a glance instead of measured.
+ * Large type tightens, small type opens up a little, as the system fonts do.
+ */
 export const type = text({
   hero: { fontSize: 30, lineHeight: 37, fontWeight: "700", letterSpacing: -0.6 },
   title: { fontSize: 22, lineHeight: 28, fontWeight: "700", letterSpacing: -0.4 },
   lead: { fontSize: 17, lineHeight: 23, fontWeight: "600", letterSpacing: -0.2 },
   body: { fontSize: 16, lineHeight: 26 },
   row: { fontSize: 16, lineHeight: 22, fontWeight: "500" },
+  /** Secondary sentences that are still read: previews, notices, toasts. */
+  callout: { fontSize: 14, lineHeight: 20 },
   note: { fontSize: 13, lineHeight: 18 },
   label: { fontSize: 13, lineHeight: 18, fontWeight: "600" },
+  /** Metadata that is scanned, not read: times, places, section names. */
+  caption: { fontSize: 12, lineHeight: 16, fontWeight: "500" },
+  /** Inside a tag only. */
+  micro: { fontSize: 11, lineHeight: 14, fontWeight: "600", letterSpacing: 0.1 },
   code: { fontSize: 13, lineHeight: 20, fontFamily: mono },
 });

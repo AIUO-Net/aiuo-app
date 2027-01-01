@@ -3,7 +3,7 @@ export const zh = {
   back: "返回", next: "下一张", cancel: "取消", save: "保存", done: "完成", close: "关闭", retry: "重试", remove: "移除", copy: "拷贝", copied: "已拷贝", more: "更多", clear: "清空", undo: "撤销",
   settings: "设置", loading: "正在载入",
   // Home
-  phone: "本机", everything: "全部会话", addMachine: "添加电脑", waiting: "等你处理", search: "搜索会话", searchIn: "在 {name} 里搜索", noMatches: "没有匹配的结果", noSessions: "还没有会话",
+  phone: "本机", everything: "全部会话", addMachine: "添加电脑", waiting: "等你处理", search: "搜索会话", searchIn: "在 {name} 里搜索", noMatches: "没有匹配的结果", noSessions: "还没有会话", noSessionsNote: "在下方写下第一个任务，Agent 需要你拍板时会在这里亮起。",
   untitled: "未命名", temporary: "临时会话", temporaryNote: "不属于任何项目", running: "运行中", pinned: "已置顶",
   groupToday: "今天", groupYesterday: "昨天", groupWeek: "近 7 天", groupEarlier: "更早", searchResults: "找到 {count} 个会话",
   readOnlyShort: "只读", isolatedShort: "独立分支", mode_ptc: "PTC", mode_plan: "Plan", mode_goal: "Goal", mode_expert: "Expert",

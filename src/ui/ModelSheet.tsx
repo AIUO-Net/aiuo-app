@@ -1,4 +1,4 @@
-import * as Haptics from "expo-haptics";
+import { feel } from "./feel";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, FlatList, PanResponder, Text, View } from "react-native";
 import Animated, { useAnimatedStyle, useReducedMotion, withSpring, withTiming } from "react-native-reanimated";
@@ -74,7 +74,7 @@ export function Levels({ levels, value, onChange }: { levels: readonly string[];
       dragRef.current = next;
       setDragIndex(next);
       if (levelsRef.current[next] !== valueRef.current) {
-        void Haptics.selectionAsync();
+        feel.select();
       }
     },
     onPanResponderMove: (_event, gesture) => {
@@ -82,7 +82,7 @@ export function Levels({ levels, value, onChange }: { levels: readonly string[];
       if (next !== dragRef.current) {
         dragRef.current = next;
         setDragIndex(next);
-        void Haptics.selectionAsync();
+        feel.select();
       }
     },
     onPanResponderRelease: () => {
@@ -127,7 +127,7 @@ export function Levels({ levels, value, onChange }: { levels: readonly string[];
         borderTopColor: c.line,
       }}
     >
-      <Text style={[type.note, { color: c.ink2, fontSize: 12.5 }]}>{t("reasoningShort")}</Text>
+      <Text style={[type.note, { color: c.ink2, fontSize: 12 }]}>{t("reasoningShort")}</Text>
       <View
         accessible
         accessibilityRole="adjustable"

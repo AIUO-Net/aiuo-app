@@ -10,10 +10,15 @@ import { t } from "@/i18n";
 import { space, type, useTheme } from "@/theme";
 
 import { Button, IconButton } from "./controls";
+import { feel } from "./feel";
 import { GlassPanel } from "./Glass";
 import { SHEET_SPRING } from "./motion";
 
 const EDGE = space.s;
+/** How far down a pull has to go before letting go closes the sheet. */
+const LET_GO = 90;
+/** The most a sheet gives when pulled the wrong way. */
+const STRETCH = 28;
 
 /**
  * Choices and short forms over the current screen: a panel of glass that hangs
@@ -30,6 +35,7 @@ export function Sheet({ open, title, note, onClose, children, tall, keepKeyboard
   const away = useSharedValue(1);
   const pulled = useSharedValue(0);
   const pullOrigin = useSharedValue(0);
+  const armed = useSharedValue(false);
   const size = useSharedValue(height * 0.6);
   const keyboard = useReanimatedKeyboardAnimation();
   // Rounder where the screen itself is round.
@@ -64,12 +70,22 @@ export function Sheet({ open, title, note, onClose, children, tall, keepKeyboard
     activeOffsetY: 8,
     failOffsetY: -10,
     failOffsetX: [-12, 12],
-    onActivate: ({ translationY }) => { "worklet"; pullOrigin.value = translationY; },
-    onUpdate: ({ translationY }) => { "worklet"; pulled.value = Math.max(0, translationY - pullOrigin.value); },
+    onActivate: ({ translationY }) => { "worklet"; pullOrigin.value = translationY; armed.value = false; },
+    onUpdate: ({ translationY }) => {
+      "worklet";
+      const delta = translationY - pullOrigin.value;
+      // Upwards it gives a little and resists more the further it goes, as glass on a spring would.
+      pulled.value = delta >= 0 ? delta : -STRETCH * (1 - 1 / ((-delta * 0.55) / STRETCH + 1));
+      const over = delta > LET_GO;
+      if (over !== armed.value) {
+        armed.value = over;
+        if (over) runOnJS(feel.edge)();
+      }
+    },
     onDeactivate: ({ translationY, velocityY }) => {
       "worklet";
       const delta = translationY - pullOrigin.value;
-      if (delta > 90 || velocityY > 800) runOnJS(onClose)();
+      if (delta > LET_GO || velocityY > 800) runOnJS(onClose)();
       else pulled.value = withSpring(0, SHEET_SPRING);
     },
   });
@@ -117,10 +133,10 @@ export function Confirm({ open, title, text, action, onClose, onConfirm }: { ope
   return (
     <Sheet open={open} title={title} onClose={onClose}>
       <View style={{ paddingHorizontal: space.xl, gap: space.xl }}>
-        <Text style={[type.body, { color: c.ink2, lineHeight: 24 }]}>{text}</Text>
+        <Text style={[type.callout, { color: c.ink2, fontSize: 15, lineHeight: 22 }]}>{text}</Text>
         <View style={{ flexDirection: "row", gap: space.s }}>
           <Button label={t("cancel")} onPress={onClose} style={{ flex: 1 }} />
-          <Button kind="danger" label={action} onPress={() => { onClose(); onConfirm(); }} style={{ flex: 1.6 }} />
+          <Button kind="danger" label={action} onPress={() => { feel.warn(); onClose(); onConfirm(); }} style={{ flex: 1.6 }} />
         </View>
       </View>
     </Sheet>

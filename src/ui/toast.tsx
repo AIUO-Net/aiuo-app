@@ -1,4 +1,4 @@
-import * as Haptics from "expo-haptics";
+import { feel } from "./feel";
 import { useEffect } from "react";
 import { AccessibilityInfo, Text, View } from "react-native";
 import Animated, { FadeInUp, FadeOutUp, useReducedMotion } from "react-native-reanimated";
@@ -37,14 +37,14 @@ export function ToastHost() {
   const runAction = () => {
     const action = current.action;
     message.set((shown) => (shown?.id === current.id ? null : shown));
-    void Haptics.selectionAsync();
+    feel.select();
     action?.onPress();
   };
   return (
     <View pointerEvents="box-none" style={{ position: "absolute", left: space.xl, right: space.xl, top: insets.top + TAP + space.xl, alignItems: "center", zIndex: 10 }}>
       <Animated.View key={current.id} entering={still ? undefined : FadeInUp.duration(200).easing(CRISP_EASE)} exiting={still ? undefined : FadeOutUp.duration(140)}
         style={{ backgroundColor: c.ink, borderRadius: radius.l, borderCurve: "continuous", paddingLeft: space.l, paddingRight: current.action ? space.s : space.l, paddingVertical: current.action ? space.s : space.m, maxWidth: 480, flexDirection: "row", alignItems: "center", gap: space.m }}>
-        <Text style={[type.note, { color: c.onInk, fontSize: 14, lineHeight: 20, flexShrink: 1 }]}>{current.text}</Text>
+        <Text onPress={() => message.set((shown) => (shown?.id === current.id ? null : shown))} suppressHighlighting style={[type.callout, { color: c.onInk, fontWeight: "500", flexShrink: 1 }]}>{current.text}</Text>
         {current.action ? (
           <ScalePressable scaleTo={0.94} accessibilityRole="button" accessibilityLabel={current.action.label} onPress={runAction} hitSlop={8}
             style={({ pressed }) => ({ paddingHorizontal: space.m, paddingVertical: 6, borderRadius: radius.m, backgroundColor: pressed ? `${c.onInk}2E` : `${c.onInk}1F` })}>

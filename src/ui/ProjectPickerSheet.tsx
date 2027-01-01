@@ -1,4 +1,4 @@
-import * as Haptics from "expo-haptics";
+import { feel } from "./feel";
 import { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, FlatList, View } from "react-native";
 
@@ -91,7 +91,7 @@ export function ProjectPickerSheet({
               selected={item.id === selectedKey}
               last={index === items.length - 1}
               onPress={() => {
-                void Haptics.selectionAsync();
+                feel.select();
                 onClose();
                 onPick(item.isTemp ? null : item.id, item.label);
               }}

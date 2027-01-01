@@ -1,4 +1,4 @@
-import * as Haptics from "expo-haptics";
+import { feel } from "./feel";
 import { useRouter } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
 import { FlatList, Pressable, Text, View } from "react-native";
@@ -101,7 +101,7 @@ export function QuickSwitchSheet({
   const pick = (machineId: string, sessionId: string) => {
     onClose();
     if (machineId === currentMachineId && sessionId === currentSessionId) return;
-    void Haptics.selectionAsync();
+    feel.select();
     router.replace(pathOf(machineId, sessionId));
   };
 
@@ -116,7 +116,7 @@ export function QuickSwitchSheet({
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={t("newTitle")}
-          onPress={() => { void Haptics.selectionAsync(); onClose(); onNew(); }}
+          onPress={() => { feel.select(); onClose(); onNew(); }}
           style={({ pressed }) => ({
             flexDirection: "row",
             alignItems: "center",

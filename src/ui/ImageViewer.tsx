@@ -1,4 +1,4 @@
-import * as Haptics from "expo-haptics";
+import { feel } from "./feel";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, Image, Linking, Modal, Platform, Pressable, ScrollView, Share, Text, View, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -439,7 +439,7 @@ function ImageLightbox({
 
   const handleSave = async () => {
     if (saving) return;
-    void Haptics.selectionAsync();
+    feel.select();
     setSaving(true);
     try {
       if (current.svgXml) {
@@ -447,7 +447,7 @@ function ImageLightbox({
         if (nativeDeviceFiles.supported) {
           const res = await nativeDeviceFiles.writeFile(`device://Documents/${fileName}`, current.svgXml);
           if (res.ok) {
-            void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+            feel.success();
             showNotice(t("imageSavedToFiles"));
             return;
           }
@@ -464,7 +464,7 @@ function ImageLightbox({
       const fileName = buildImageFileName(current.alt, payload.mimeType);
       const res = await saveImageToPhotos(payload.base64, payload.mimeType, fileName);
       if (res.ok) {
-        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        feel.success();
         showNotice(t("imageSaved"));
         return;
       }
