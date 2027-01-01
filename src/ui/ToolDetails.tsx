@@ -72,7 +72,7 @@ function SectionHead({ role, copy }: { role: ToolBlockRole; copy?: string }) {
   const { c } = useTheme();
   return (
     <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingLeft: space.m, paddingRight: space.xs, minHeight: 30, borderBottomWidth: HAIR, borderBottomColor: c.line }}>
-      <Text style={[type.note, { color: c.ink2, fontSize: 11.5, fontWeight: "600" }]}>{t(ROLE_LABELS[role])}</Text>
+      <Text style={[type.note, { color: c.ink2, fontSize: 11, fontWeight: "600" }]}>{t(ROLE_LABELS[role])}</Text>
       {copy ? <CopyButton text={copy} size={14} /> : null}
     </View>
   );
@@ -162,8 +162,8 @@ function BlockView({ block }: { block: ToolBlock }) {
               <Text numberOfLines={1} ellipsizeMode="middle" style={{ fontFamily: mono, fontSize: 12, fontWeight: "600", color: c.ink }}>{group.path}</Text>
               {group.lines.slice(0, 12).map((line, lIdx) => (
                 <View key={lIdx} style={{ flexDirection: "row", gap: space.s }}>
-                  <Text style={{ fontFamily: mono, fontSize: 11.5, lineHeight: 17, color: c.ink3, minWidth: 32, textAlign: "right", fontVariant: ["tabular-nums"] }}>{line.line}</Text>
-                  <Text selectable numberOfLines={2} style={{ fontFamily: mono, fontSize: 11.5, lineHeight: 17, color: c.ink2, flex: 1 }}>{line.text}</Text>
+                  <Text style={{ fontFamily: mono, fontSize: 11, lineHeight: 17, color: c.ink3, minWidth: 32, textAlign: "right", fontVariant: ["tabular-nums"] }}>{line.line}</Text>
+                  <Text selectable numberOfLines={2} style={{ fontFamily: mono, fontSize: 11, lineHeight: 17, color: c.ink2, flex: 1 }}>{line.text}</Text>
                 </View>
               ))}
             </View>

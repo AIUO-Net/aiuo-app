@@ -1,4 +1,4 @@
-import * as Haptics from "expo-haptics";
+import { feel } from "../feel";
 import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, RefreshControl, ScrollView, Text, View } from "react-native";
 
@@ -79,7 +79,7 @@ export function SystemTab({ link, top, bottom }: { link: MachineLink; top: numbe
   useEffect(() => { void load(true); }, [load]);
 
   const setRoles = async (device: DeviceItem, roles: RacpRole[]) => {
-    void Haptics.selectionAsync();
+    feel.select();
     try {
       await link.call("device/setRoles", { deviceId: device.id, roles });
       setDevices((prev) => prev?.map((d) => (d.id === device.id ? { ...d, roles } : d)) ?? prev);

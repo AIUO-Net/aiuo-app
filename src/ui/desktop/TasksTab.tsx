@@ -1,4 +1,4 @@
-import * as Haptics from "expo-haptics";
+import { feel } from "../feel";
 import { useRouter } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, RefreshControl, ScrollView, Text, View } from "react-native";
@@ -103,7 +103,7 @@ export function TasksTab({ link, top, bottom }: { link: MachineLink; top: number
   };
 
   const stopBgTask = async (task: BgTask) => {
-    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    feel.hold();
     try {
       await link.call("backgroundTask/stop", { id: task.id });
       toast(t("taskStoppedToast"));
@@ -125,7 +125,7 @@ export function TasksTab({ link, top, bottom }: { link: MachineLink; top: number
   };
 
   const executeScheduled = async (item: ScheduledItem) => {
-    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    feel.tap();
     try {
       const { sessionId } = await link.call("scheduled/execute", { id: item.id }, { idempotencyKey: newId() });
       toast(t("scheduledRunToast"), sessionId ? {

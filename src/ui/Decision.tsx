@@ -1,4 +1,4 @@
-import * as Haptics from "expo-haptics";
+import { feel } from "./feel";
 import { createContext, use, useEffect, useRef, useState, type ReactNode } from "react";
 import { Keyboard, Pressable, ScrollView, Text, TextInput, View, useWindowDimensions, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollViewInstance, type ViewInstance } from "react-native";
 
@@ -58,7 +58,7 @@ function Panel({ title, lead, note, badge, alarm, actions, children, online }: {
   useEffect(() => { const timer = setTimeout(() => setArmed(true), ARM_MS); return () => clearTimeout(timer); }, []);
   const run = async (action: Action) => {
     setBusy(action.label);
-    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    feel.tap();
     try {
       await action.run();
     } catch (error) {
@@ -96,7 +96,7 @@ function Panel({ title, lead, note, badge, alarm, actions, children, online }: {
 function Option({ label, description, picked, many, onPress }: { label: string; description?: string | undefined; picked: boolean; many: boolean; onPress(): void }) {
   const { c } = useTheme();
   return (
-    <Pressable accessibilityRole={many ? "checkbox" : "radio"} accessibilityState={{ checked: picked }} onPress={() => { void Haptics.selectionAsync(); Keyboard.dismiss(); onPress(); }}
+    <Pressable accessibilityRole={many ? "checkbox" : "radio"} accessibilityState={{ checked: picked }} onPress={() => { feel.select(); Keyboard.dismiss(); onPress(); }}
       style={({ pressed }) => ({ flexDirection: "row", gap: space.m, alignItems: "center", minHeight: 52, paddingHorizontal: space.m, paddingVertical: space.s + 2, borderRadius: radius.m, borderCurve: "continuous", borderWidth: 1.5, borderColor: picked ? c.ink : "transparent", backgroundColor: pressed ? c.pressed : c.fill })}>
       <View style={{ flex: 1, gap: 1 }}>
         <Text style={[type.row, { color: c.ink }]}>{label}</Text>

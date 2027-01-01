@@ -1,5 +1,5 @@
 import * as Clipboard from "expo-clipboard";
-import * as Haptics from "expo-haptics";
+import { feel } from "@/ui/feel";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Share, Text, View } from "react-native";
@@ -216,7 +216,7 @@ function Talk({ talk }: { talk: LocalConversation }) {
 
   const doFork = (throughMessageId?: string) => {
     close();
-    void Haptics.selectionAsync();
+    feel.select();
     const title = throughMessageId ? t("branchTitle", { title: chat.title || t("untitled") }) : undefined;
     const forkedId = forkChat(chat.id, {
       ...(title ? { title } : {}),
@@ -261,7 +261,7 @@ function Talk({ talk }: { talk: LocalConversation }) {
     const current = pendingResendRef.current;
     pendingResendRef.current = null;
     if (!current) return;
-    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    feel.tap();
     list.current?.latest();
     if (current.kind === "edit") {
       void talk.editMessage(current.messageId, current.text).then((ok) => current.done(ok), () => current.done(false));
@@ -273,7 +273,7 @@ function Talk({ talk }: { talk: LocalConversation }) {
   };
 
   const handleDeleteMessage = (messageId: string) => {
-    void Haptics.selectionAsync();
+    feel.select();
     if (talk.deleteMessage(messageId)) toast(t("deletedToast"));
   };
 
@@ -321,7 +321,7 @@ function Talk({ talk }: { talk: LocalConversation }) {
 
   const doCompact = () => {
     close();
-    void Haptics.selectionAsync();
+    feel.select();
     toast(t("compactStartedToast"));
     void talk.compact();
   };

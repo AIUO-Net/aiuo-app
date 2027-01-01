@@ -1,4 +1,4 @@
-import * as Haptics from "expo-haptics";
+import { feel } from "@/ui/feel";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useState } from "react";
 import { Linking, Platform, Pressable, ScrollView, Text, View } from "react-native";
@@ -74,7 +74,7 @@ function LookOption({ value, selected }: { value: Look; selected: boolean }) {
   const { c } = useTheme();
   const half = { width: WIDTH / 2, height: HEIGHT, overflow: "hidden" } as const;
   return (
-    <ScalePressable scaleTo={0.96} accessibilityRole="radio" accessibilityState={{ checked: selected }} accessibilityLabel={t(`look_${value}`)} onPress={() => { void Haptics.selectionAsync(); chooseLook(value); }} style={({ pressed }) => ({ alignItems: "center", gap: space.s, opacity: pressed ? 0.85 : 1 })}>
+    <ScalePressable scaleTo={0.96} accessibilityRole="radio" accessibilityState={{ checked: selected }} accessibilityLabel={t(`look_${value}`)} onPress={() => { feel.select(); chooseLook(value); }} style={({ pressed }) => ({ alignItems: "center", gap: space.s, opacity: pressed ? 0.85 : 1 })}>
       <View style={{ borderRadius: 19, borderCurve: "continuous", padding: 3, borderWidth: 2, borderColor: selected ? c.ink : "transparent" }}>
         <View style={{ borderRadius: 14, borderCurve: "continuous", overflow: "hidden", borderWidth: 1, borderColor: c.line, flexDirection: "row" }}>
           {value === "system" ? <><View style={half}><Miniature p={palettes.light} /></View><View style={half}><Miniature p={palettes.dark} right /></View></> : <Miniature p={palettes[value]} />}

@@ -1,4 +1,4 @@
-import * as Haptics from "expo-haptics";
+import { feel } from "../feel";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, RefreshControl, ScrollView, Text, View } from "react-native";
 
@@ -207,7 +207,7 @@ export function CapabilitiesTab({ link, top, bottom }: { link: MachineLink; top:
               scaleTo={0.95}
               accessibilityRole="button"
               accessibilityState={{ selected: active }}
-              onPress={() => { void Haptics.selectionAsync(); setTab(id); }}
+              onPress={() => { feel.select(); setTab(id); }}
               style={{
                 height: 32,
                 paddingHorizontal: 14,

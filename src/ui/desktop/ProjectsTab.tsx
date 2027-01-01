@@ -1,4 +1,4 @@
-import * as Haptics from "expo-haptics";
+import { feel } from "../feel";
 import { useRouter } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, FlatList, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
@@ -244,7 +244,7 @@ export function ProjectsTab({ link, top, bottom }: { link: MachineLink; top: num
                 scaleTo={0.95}
                 accessibilityRole="button"
                 accessibilityState={{ selected: active }}
-                onPress={() => { void Haptics.selectionAsync(); setArchived(flag); }}
+                onPress={() => { feel.select(); setArchived(flag); }}
                 style={{
                   height: 32,
                   paddingHorizontal: 14,
@@ -291,7 +291,7 @@ export function ProjectsTab({ link, top, bottom }: { link: MachineLink; top: num
                     </View>
                   }
                   onPress={() => {
-                    void Haptics.selectionAsync();
+                    feel.select();
                     setSelected(project);
                     setSheet("action");
                   }}

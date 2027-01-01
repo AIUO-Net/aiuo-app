@@ -1,4 +1,4 @@
-import * as Haptics from "expo-haptics";
+import { feel } from "./feel";
 import { useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
 import { Image, Keyboard, LayoutAnimation, Platform, Pressable, ScrollView, Text, TextInput, View, type TextInputInstance } from "react-native";
 import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
@@ -72,9 +72,9 @@ export function Choice({ mark, label, badge, name, onPress, disabled, readOnly, 
           borderRadius: 17, flexShrink: 1, backgroundColor: c.fill, opacity: disabled && !readOnly ? 0.45 : pressed && !inactive ? 0.78 : 1,
         })}>
         {mark}
-        {short && mark ? null : <Text numberOfLines={1} ellipsizeMode="middle" maxFontSizeMultiplier={1.35} style={[type.note, { color: c.ink, fontSize: 13.5, lineHeight: 18, fontWeight: "500", flexShrink: 1 }]}>{label}</Text>}
+        {short && mark ? null : <Text numberOfLines={1} ellipsizeMode="middle" maxFontSizeMultiplier={1.35} style={[type.note, { color: c.ink, fontSize: 13, lineHeight: 18, fontWeight: "500", flexShrink: 1 }]}>{label}</Text>}
         {badge ? (
-          <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={{ fontSize: 12.5, lineHeight: 17, color: c.ink2, fontWeight: "500" }}>{`· ${badge}`}</Text>
+          <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={{ fontSize: 12, lineHeight: 17, color: c.ink2, fontWeight: "500" }}>{`· ${badge}`}</Text>
         ) : null}
         {readOnly ? null : <Icon name="down" size={13} color={c.ink3} />}
       </Pressable>
@@ -209,7 +209,7 @@ export function Composer({
 
   const pickSuggestion = (item: ComposerSuggestion) => {
     if (!trigger) return;
-    void Haptics.selectionAsync();
+    feel.select();
     const next = `${text.slice(0, trigger.start)}${item.insertText}`;
     change(next);
     setMatches([]);
@@ -220,13 +220,13 @@ export function Composer({
     if (!onAttach) return;
     const picked = await onAttach(kind);
     if (!picked) return;
-    void Haptics.selectionAsync();
+    feel.select();
     LayoutAnimation.configureNext(EXPAND_ANIM);
     changeAttachments([...attachments, picked]);
   };
 
   const removeAttachment = (attId: string) => {
-    void Haptics.selectionAsync();
+    feel.select();
     changeAttachments(attachments.filter((a) => a.id !== attId));
   };
 
@@ -245,7 +245,7 @@ export function Composer({
     const message = text.trim();
     const currentAttachments = attachments;
     if ((!message && !currentAttachments.length) || disabled) return;
-    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    feel.tap();
     setAttachMenuOpen(false);
     setMatches([]);
     if (!hasExtra && !focused && !expanded) LayoutAnimation.configureNext(EXPAND_ANIM);
@@ -257,7 +257,7 @@ export function Composer({
       changeAttachments(currentAttachments);
     }
   };
-  const stop = onStop ? () => { void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium); onStop(); } : undefined;
+  const stop = onStop ? () => { feel.hold(); onStop(); } : undefined;
 
   return (
     <View>
@@ -412,7 +412,7 @@ export function Composer({
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={t("attach")}
-                  onPress={() => { void Haptics.selectionAsync(); setAttachMenuOpen((v) => !v); }}
+                  onPress={() => { feel.select(); setAttachMenuOpen((v) => !v); }}
                   hitSlop={6}
                   style={({ pressed }) => ({
                     width: 34,

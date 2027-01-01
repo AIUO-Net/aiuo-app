@@ -1,4 +1,4 @@
-import * as Haptics from "expo-haptics";
+import { feel } from "./feel";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, Platform, Pressable, StyleSheet, Switch, Text, TextInput, View, type StyleProp, type TextInputInstance, type TextInputProps, type ViewStyle } from "react-native";
 import Animated, { useAnimatedStyle, useReducedMotion, withSpring } from "react-native-reanimated";
@@ -171,7 +171,7 @@ export function Segmented<T extends string>({ label, options, value, onChange }:
       {options.map((option) => {
         const picked = option.value === value;
         return (
-          <Pressable key={option.value} accessibilityRole="radio" accessibilityState={{ checked: picked }} onPress={() => { if (!picked) void Haptics.selectionAsync(); onChange(option.value); }}
+          <Pressable key={option.value} accessibilityRole="radio" accessibilityState={{ checked: picked }} onPress={() => { if (!picked) feel.select(); onChange(option.value); }}
             style={{ flex: 1, minHeight: 40, alignItems: "center", justifyContent: "center", paddingHorizontal: space.xs }}>
             <Text numberOfLines={2} style={[type.label, { color: picked ? c.ink : c.ink2, textAlign: "center" }]}>{option.label}</Text>
           </Pressable>
@@ -189,7 +189,7 @@ export function Toggle({ value, onChange, disabled, label }: { value: boolean; o
       accessibilityLabel={label}
       value={value}
       disabled={disabled}
-      onValueChange={(next) => { void Haptics.selectionAsync(); onChange(next); }}
+      onValueChange={(next) => { feel.select(); onChange(next); }}
       trackColor={{ false: c.pressed, true: c.ink }}
       thumbColor={Platform.OS === "android" ? (value ? c.onInk : c.surface) : dark && value ? c.onInk : undefined}
       ios_backgroundColor={c.pressed}
@@ -201,13 +201,32 @@ export function Toggle({ value, onChange, disabled, label }: { value: boolean; o
 export function Empty({ icon, text, note, action }: { icon?: IconName; text: string; note?: string; action?: ReactNode }) {
   const { c } = useTheme();
   return (
-    <View style={{ alignItems: "center", gap: space.l, paddingHorizontal: space.xxl, paddingVertical: space.xxl * 1.5 }}>
-      {icon ? <Icon name={icon} size={30} color={c.ink3} weight={1.5} /> : null}
-      <View style={{ alignItems: "center", gap: space.s, maxWidth: 320 }}>
-        <Text style={[type.body, { color: c.ink2, lineHeight: 24, textAlign: "center" }]}>{text}</Text>
-        {note ? <Text style={[type.note, { color: c.ink2, fontSize: 14, lineHeight: 20, textAlign: "center" }]}>{note}</Text> : null}
+    <View accessibilityLiveRegion="polite" style={{ alignItems: "center", gap: space.l, paddingHorizontal: space.xxl, paddingVertical: space.xxl * 1.5 }}>
+      {icon ? (
+        <View style={{ width: 56, height: 56, borderRadius: 18, borderCurve: "continuous", backgroundColor: c.fill, alignItems: "center", justifyContent: "center" }}>
+          <Icon name={icon} size={26} color={c.ink2} weight={1.6} />
+        </View>
+      ) : null}
+      <View style={{ alignItems: "center", gap: space.xs + 2, maxWidth: 300 }}>
+        <Text accessibilityRole="header" style={[type.lead, { color: c.ink, textAlign: "center" }]}>{text}</Text>
+        {note ? <Text style={[type.callout, { color: c.ink2, textAlign: "center" }]}>{note}</Text> : null}
       </View>
-      {action}
+      {action ? <View style={{ paddingTop: space.xs }}>{action}</View> : null}
+    </View>
+  );
+}
+
+/**
+ * A word of state next to a title. Three tones and no more: `signal` only where
+ * the user is needed, `ink` for work in motion, `quiet` for everything else.
+ */
+export function Tag({ label, tone = "quiet" }: { label: string; tone?: "signal" | "ink" | "quiet" }) {
+  const { c } = useTheme();
+  const backgroundColor = tone === "signal" ? c.signalWash : c.fill;
+  const color = tone === "signal" ? c.signal : tone === "ink" ? c.ink : c.ink2;
+  return (
+    <View style={{ height: 18, paddingHorizontal: 6, borderRadius: 5, borderCurve: "continuous", justifyContent: "center", backgroundColor }}>
+      <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={[type.micro, { color }]}>{label}</Text>
     </View>
   );
 }

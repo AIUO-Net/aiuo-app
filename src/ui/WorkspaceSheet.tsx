@@ -1,4 +1,4 @@
-import * as Haptics from "expo-haptics";
+import { feel } from "./feel";
 import { useRouter } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, Text, View } from "react-native";
@@ -144,7 +144,7 @@ export function WorkspaceSheet({
   }, [canDiff, canReview, link, sessionId]);
 
   const toggleReviewTurn = async (turnId: string) => {
-    void Haptics.selectionAsync();
+    feel.select();
     if (expandedTurn === turnId) {
       setExpandedTurn(null);
       return;
@@ -161,7 +161,7 @@ export function WorkspaceSheet({
 
   const handleRollback = async (turnId: string, snapshotId: string) => {
     if (!canRollback || rollingBackId) return;
-    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    feel.hold();
     setRollingBackId(snapshotId);
     try {
       const res = await link.call("workspace/reviewRollback", { sessionId, snapshotId });
@@ -274,7 +274,7 @@ export function WorkspaceSheet({
 
   const updateGoalStatus = async (status: "active" | "paused" | "abandoned") => {
     if (!goal || !link.supports("goal/setStatus")) return;
-    void Haptics.selectionAsync();
+    feel.select();
     try {
       const res = await link.call("goal/setStatus", { sessionId, status, expectedRevision: goal.revision });
       setGoal(res.goal);
@@ -286,7 +286,7 @@ export function WorkspaceSheet({
 
   const clearGoal = async () => {
     if (!link.supports("goal/clear")) return;
-    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    feel.hold();
     try {
       await link.call("goal/clear", { sessionId });
       setGoal(null);
@@ -298,7 +298,7 @@ export function WorkspaceSheet({
 
   const controlModeRun = async (action: "pause" | "resume" | "stop") => {
     if (!modeRun || !link.supports("mode/runControl")) return;
-    void Haptics.selectionAsync();
+    feel.select();
     try {
       const res = await link.call("mode/runControl", {
         sessionId,
@@ -315,7 +315,7 @@ export function WorkspaceSheet({
 
   const stopSubagent = async (delegationId: string) => {
     if (!link.supports("subagentRun/stop")) return;
-    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    feel.hold();
     try {
       await link.call("subagentRun/stop", { sessionId, delegationIds: [delegationId] });
       toast(t("subagentStoppedToast"));
@@ -326,7 +326,7 @@ export function WorkspaceSheet({
   };
 
   const stopTask = async (id: string) => {
-    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    feel.hold();
     try {
       await link.call("backgroundTask/stop", { id });
       toast(t("taskStoppedToast"));
@@ -412,7 +412,7 @@ export function WorkspaceSheet({
                                   {item.path}
                                 </Text>
                                 {item.rolledBack ? (
-                                  <Text style={[type.note, { color: c.ink3, fontSize: 11.5 }]}>{t("rolledBackBadge")}</Text>
+                                  <Text style={[type.note, { color: c.ink3, fontSize: 11 }]}>{t("rolledBackBadge")}</Text>
                                 ) : canRollback ? (
                                   <Pressable
                                     accessibilityRole="button"
@@ -431,7 +431,7 @@ export function WorkspaceSheet({
                                     })}
                                   >
                                     <Icon name="undo" size={12} color={c.danger} />
-                                    <Text style={[type.label, { color: c.danger, fontSize: 11.5 }]}>{t("rollbackChange")}</Text>
+                                    <Text style={[type.label, { color: c.danger, fontSize: 11 }]}>{t("rollbackChange")}</Text>
                                   </Pressable>
                                 ) : null}
                               </View>
@@ -463,16 +463,16 @@ export function WorkspaceSheet({
                   <View key={file.path} style={{ borderRadius: radius.m, borderCurve: "continuous", borderWidth: HAIR, borderColor: c.line, backgroundColor: c.fill, overflow: "hidden" }}>
                     <Pressable
                       disabled={!expandable}
-                      onPress={() => { void Haptics.selectionAsync(); setExpandedFile(isOpen ? null : file.path); }}
+                      onPress={() => { feel.select(); setExpandedFile(isOpen ? null : file.path); }}
                       style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space.s, paddingHorizontal: space.m, paddingVertical: space.m, opacity: pressed && expandable ? 0.65 : 1 })}
                     >
                       <Icon name="file" size={15} color={c.ink2} />
-                      <Text numberOfLines={1} ellipsizeMode="middle" style={{ fontFamily: mono, fontSize: 12.5, color: c.ink, flex: 1 }}>
+                      <Text numberOfLines={1} ellipsizeMode="middle" style={{ fontFamily: mono, fontSize: 12, color: c.ink, flex: 1 }}>
                         {file.path}
                       </Text>
                       <View style={{ flexDirection: "row", gap: 4 }}>
-                        {file.additions > 0 ? <Text style={{ fontFamily: mono, fontSize: 11.5, fontWeight: "600", color: "#1B7F3A" }}>{`+${file.additions}`}</Text> : null}
-                        {file.deletions > 0 ? <Text style={{ fontFamily: mono, fontSize: 11.5, fontWeight: "600", color: c.danger }}>{`−${file.deletions}`}</Text> : null}
+                        {file.additions > 0 ? <Text style={{ fontFamily: mono, fontSize: 11, fontWeight: "600", color: "#1B7F3A" }}>{`+${file.additions}`}</Text> : null}
+                        {file.deletions > 0 ? <Text style={{ fontFamily: mono, fontSize: 11, fontWeight: "600", color: c.danger }}>{`−${file.deletions}`}</Text> : null}
                       </View>
                       {expandable ? (
                         <RotatingChevron open={isOpen}>
@@ -496,10 +496,10 @@ export function WorkspaceSheet({
                                     backgroundColor: line.type === "add" ? c.added : line.type === "delete" ? c.dangerWash : undefined,
                                   }}
                                 >
-                                  <Text style={{ fontFamily: mono, fontSize: 11.5, width: 14, color: line.type === "add" ? "#1B7F3A" : line.type === "delete" ? c.danger : c.ink3 }}>
+                                  <Text style={{ fontFamily: mono, fontSize: 11, width: 14, color: line.type === "add" ? "#1B7F3A" : line.type === "delete" ? c.danger : c.ink3 }}>
                                     {line.type === "add" ? "+" : line.type === "delete" ? "−" : " "}
                                   </Text>
-                                  <Text selectable style={{ fontFamily: mono, fontSize: 11.5, color: c.ink }}>{line.text}</Text>
+                                  <Text selectable style={{ fontFamily: mono, fontSize: 11, color: c.ink }}>{line.text}</Text>
                                 </View>
                               ))}
                             </View>
@@ -520,7 +520,7 @@ export function WorkspaceSheet({
           <View style={{ flex: 1, paddingHorizontal: space.xl, gap: space.s }}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: space.s }}>
               <IconButton name="back" label={t("back")} size={18} box={36} onPress={() => setPreview(null)} />
-              <Text numberOfLines={1} ellipsizeMode="middle" style={{ fontFamily: mono, fontSize: 12.5, color: c.ink, flex: 1 }}>{preview.path}</Text>
+              <Text numberOfLines={1} ellipsizeMode="middle" style={{ fontFamily: mono, fontSize: 12, color: c.ink, flex: 1 }}>{preview.path}</Text>
               {preview.content ? <CopyButton text={preview.content} size={15} /> : null}
             </View>
             <ScrollView style={{ flex: 1, borderRadius: radius.m, backgroundColor: c.fill }} contentContainerStyle={{ padding: space.m }}>

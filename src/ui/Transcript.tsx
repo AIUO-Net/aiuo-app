@@ -394,11 +394,11 @@ function TurnChangesCard({ files, onOpenReview }: { files: readonly TurnChangedF
         <RotatingChevron open={open} closedDeg={-90} openDeg={0}>
           <Icon name="down" size={13} color={c.ink3} />
         </RotatingChevron>
-        <Text style={[type.label, { color: c.ink, fontSize: 12.5 }]}>{t("turnChangesTitle")}</Text>
+        <Text style={[type.label, { color: c.ink, fontSize: 12 }]}>{t("turnChangesTitle")}</Text>
         <Text style={[type.note, { color: c.ink3, fontSize: 12, flex: 1 }]}>{t("chipFiles", { count: files.length })}</Text>
         <View style={{ flexDirection: "row", gap: 4 }}>
-          {totalAdd > 0 ? <Text style={{ fontFamily: mono, fontSize: 11.5, fontWeight: "600", color: "#1B7F3A" }}>{`+${totalAdd}`}</Text> : null}
-          {totalDel > 0 ? <Text style={{ fontFamily: mono, fontSize: 11.5, fontWeight: "600", color: c.danger }}>{`−${totalDel}`}</Text> : null}
+          {totalAdd > 0 ? <Text style={{ fontFamily: mono, fontSize: 11, fontWeight: "600", color: "#1B7F3A" }}>{`+${totalAdd}`}</Text> : null}
+          {totalDel > 0 ? <Text style={{ fontFamily: mono, fontSize: 11, fontWeight: "600", color: c.danger }}>{`−${totalDel}`}</Text> : null}
         </View>
       </Pressable>
       {open ? (
@@ -669,7 +669,7 @@ function AssistantMessage({
               hitSlop={6}
               style={({ pressed }) => ({ flex: 1, marginLeft: copy ? space.xs : 0, opacity: pressed && onInspectUsage ? 0.6 : 1 })}
             >
-              <Text numberOfLines={1} style={[type.note, { color: c.ink3, fontSize: 11.5, fontVariant: ["tabular-nums"] }]}>
+              <Text numberOfLines={1} style={[type.note, { color: c.ink3, fontSize: 11, fontVariant: ["tabular-nums"] }]}>
                 {metaParts.join(" · ")}
               </Text>
             </Pressable>

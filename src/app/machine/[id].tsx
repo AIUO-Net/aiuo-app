@@ -1,4 +1,4 @@
-import * as Haptics from "expo-haptics";
+import { feel } from "@/ui/feel";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Linking, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
@@ -242,7 +242,7 @@ function Details({ machine, link, first, initialTab }: { machine: Machine; link:
                     scaleTo={0.95}
                     accessibilityRole="tab"
                     accessibilityState={{ selected: active }}
-                    onPress={() => { void Haptics.selectionAsync(); setTab(id); }}
+                    onPress={() => { feel.select(); setTab(id); }}
                     style={{
                       height: 30,
                       paddingHorizontal: 13,
@@ -278,7 +278,7 @@ function Details({ machine, link, first, initialTab }: { machine: Machine; link:
               <View style={{ paddingHorizontal: space.xl, gap: space.m }}>
                 <Text style={[type.note, { color: c.ink2, fontSize: 14, lineHeight: 20, textAlign: "center" }]}>{t("offlineHint")}</Text>
                 <View style={{ flexDirection: "row", gap: space.s }}>
-                  <Button kind="primary" icon="retry" label={t("reconnect")} onPress={() => { void Haptics.selectionAsync(); link.wake(); toast(t("reconnectingToast")); }} style={{ flex: 1 }} />
+                  <Button kind="primary" icon="retry" label={t("reconnect")} onPress={() => { feel.select(); link.wake(); toast(t("reconnectingToast")); }} style={{ flex: 1 }} />
                   <Button label={t("openSystemSettings")} onPress={() => void Linking.openSettings()} style={{ flex: 1 }} />
                 </View>
               </View>

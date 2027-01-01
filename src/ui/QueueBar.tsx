@@ -1,4 +1,4 @@
-import * as Haptics from "expo-haptics";
+import { feel } from "./feel";
 import { Text, View } from "react-native";
 
 import { t } from "@/i18n";
@@ -55,7 +55,7 @@ export function QueueBar({
           }}
         >
           <Text style={[type.label, { color: c.ink2, marginRight: space.xs }]}>{t("queued")}</Text>
-          <Text numberOfLines={1} style={[type.note, { color: c.ink, flex: 1, fontSize: 13.5, lineHeight: 19 }]}>
+          <Text numberOfLines={1} style={[type.note, { color: c.ink, flex: 1, fontSize: 13, lineHeight: 19 }]}>
             {item.text}
           </Text>
           {canReorder && onMove && items.length > 1 ? (
@@ -67,7 +67,7 @@ export function QueueBar({
                 box={30}
                 color={c.ink2}
                 disabled={index === 0}
-                onPress={() => { void Haptics.selectionAsync(); onMove(item.id, "up"); }}
+                onPress={() => { feel.select(); onMove(item.id, "up"); }}
               />
               <IconButton
                 name="down"
@@ -76,7 +76,7 @@ export function QueueBar({
                 box={30}
                 color={c.ink2}
                 disabled={index === items.length - 1}
-                onPress={() => { void Haptics.selectionAsync(); onMove(item.id, "down"); }}
+                onPress={() => { feel.select(); onMove(item.id, "down"); }}
               />
             </>
           ) : null}
@@ -87,7 +87,7 @@ export function QueueBar({
               size={14}
               box={30}
               color={c.ink}
-              onPress={() => { void Haptics.selectionAsync(); onPrioritize(item.id); }}
+              onPress={() => { feel.select(); onPrioritize(item.id); }}
             />
           ) : null}
           {onEdit ? (
@@ -97,7 +97,7 @@ export function QueueBar({
               size={14}
               box={30}
               color={c.ink2}
-              onPress={() => { void Haptics.selectionAsync(); onEdit(item.id); }}
+              onPress={() => { feel.select(); onEdit(item.id); }}
             />
           ) : null}
           <IconButton
@@ -106,7 +106,7 @@ export function QueueBar({
             size={15}
             box={30}
             color={c.ink2}
-            onPress={() => { void Haptics.selectionAsync(); onCancel(item.id); }}
+            onPress={() => { feel.select(); onCancel(item.id); }}
           />
         </View>
       ))}
