@@ -253,7 +253,11 @@ export function Composer({
     if (!picked) return;
     feel.select();
     LayoutAnimation.configureNext(EXPAND_ANIM);
-    changeAttachments([...attachments, picked]);
+    setAttachments((prev) => {
+      const next = [...prev, picked];
+      draftAttachments.set(id, next);
+      return next;
+    });
   };
 
   const removeAttachment = (attId: string) => {
