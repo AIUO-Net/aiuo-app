@@ -142,7 +142,7 @@ export function chatRequest(service: Service, key: string, model: string, turns:
   const anthropic = service.protocol === "anthropic";
   const tools = options?.tools?.length ? options.tools : undefined;
   const maxOut = options?.maxOutputTokens && options.maxOutputTokens > 0
-    ? Math.min(options.maxOutputTokens, 64_000)
+    ? Math.min(options.maxOutputTokens, 128_000)
     : undefined;
   const payload: Record<string, unknown> = anthropic
     ? {

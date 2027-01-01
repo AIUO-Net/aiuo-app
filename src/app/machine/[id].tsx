@@ -5,7 +5,7 @@ import { Linking, Pressable, RefreshControl, ScrollView, Text, View } from "reac
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Line } from "react-native-svg";
 
-import { errorText, t } from "@/i18n";
+import { errorText, joinLabel, t } from "@/i18n";
 import { when } from "@/lib/time";
 import { useStore } from "@/lib/use-store";
 import { fetchRemoteModels } from "@/machines/catalog-data";
@@ -60,7 +60,7 @@ function Wire({ machine, status, compact = false }: { machine: Machine; status: 
     </View>
   );
   return (
-    <View accessible accessibilityLabel={[machine.name, troubleText(status, machine.name)].join("，")} style={{ flexDirection: "row", justifyContent: "center", paddingHorizontal: space.xxl, paddingVertical: compact ? space.m : space.xl }}>
+    <View accessible accessibilityLabel={joinLabel(machine.name, troubleText(status, machine.name))} style={{ flexDirection: "row", justifyContent: "center", paddingHorizontal: space.xxl, paddingVertical: compact ? space.m : space.xl }}>
       {end("phone", false)}
       <View style={{ flex: 1, maxWidth: 200, height: box, marginHorizontal: space.m, alignItems: "center", justifyContent: "center" }}>
         <Svg width="100%" height={2} style={{ position: "absolute" }}><Line x1="0" y1="1" x2="100%" y2="1" stroke={ink} strokeWidth={1.5} strokeLinecap="round" {...(online ? {} : { strokeDasharray: "2 7" })} /></Svg>

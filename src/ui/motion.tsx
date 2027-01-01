@@ -1,4 +1,4 @@
-import { useCallback, type ReactNode } from "react";
+import { useCallback, useEffect, type ReactNode } from "react";
 import { Pressable, type PressableProps, type StyleProp, type ViewStyle } from "react-native";
 import Animated, {
   Easing,
@@ -113,11 +113,16 @@ export function RotatingChevron({
   children: ReactNode;
 }) {
   const still = useReducedMotion();
-  const style = useAnimatedStyle(() => {
-    const target = open ? openDeg : closedDeg;
-    return {
-      transform: [{ rotate: `${still ? target : withTiming(target, { duration: 180, easing: CRISP_EASE })}deg` }],
-    };
-  }, [closedDeg, open, openDeg, still]);
+  const target = open ? openDeg : closedDeg;
+  const deg = useSharedValue(target);
+
+  useEffect(() => {
+    deg.value = still ? target : withTiming(target, { duration: 180, easing: CRISP_EASE });
+  }, [deg, still, target]);
+
+  const style = useAnimatedStyle(() => ({
+    transform: [{ rotate: `${deg.value}deg` }],
+  }));
+
   return <Animated.View style={style}>{children}</Animated.View>;
 }

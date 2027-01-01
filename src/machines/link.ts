@@ -171,9 +171,19 @@ export class MachineLink {
     this.scheduleRefresh(0);
   }
 
-  /** Fork a session into an independent copy and return its new id. */
-  async forkSession(sessionId: string, title?: string): Promise<string> {
-    const { session } = await this.call("session/fork", { sessionId, ...(title ? { title } : {}) }, { idempotencyKey: newId() });
+  /** Fork a session into an independent copy (optionally up through a specific message) and return its new id. */
+  async forkSession(sessionId: string, options?: string | { title?: string; throughMessageId?: string }): Promise<string> {
+    const title = typeof options === "string" ? options : options?.title;
+    const throughMessageId = typeof options === "string" ? undefined : options?.throughMessageId;
+    const { session } = await this.call(
+      "session/fork",
+      {
+        sessionId,
+        ...(title ? { title } : {}),
+        ...(throughMessageId ? { throughMessageId } : {}),
+      },
+      { idempotencyKey: newId() },
+    );
     this.scheduleRefresh(0);
     return session.id;
   }

@@ -140,11 +140,15 @@ export function buildLocalSystemPrompt(options: {
   hasRootShell?: boolean;
   hasAccessibility?: boolean;
   deviceFilesStatus?: DeviceFilesStatus | null;
+  allowRunJs?: boolean;
 }): string {
   const realFolders = options.deviceFilesStatus?.authorizedFolders ?? [];
+  const allowRunJs = options.allowRunJs ?? true;
   const lines: string[] = [
     "You are AIUO, a helpful AI agent running locally on the user's phone.",
-    "You have access to sandboxed workspace file tools (Read, Write, Edit, Glob, Grep), WebFetch for web pages/APIs, and RunJS for sandboxed JavaScript calculation and scripting.",
+    allowRunJs
+      ? "You have access to sandboxed workspace file tools (Read, Write, Edit, Glob, Grep), WebFetch for web pages/APIs, and RunJS for sandboxed JavaScript calculation and scripting."
+      : "You have access to sandboxed workspace file tools (Read, Write, Edit, Glob, Grep) and WebFetch for web pages/APIs.",
     ...(realFolders.length
       ? [
         `Real device file access is enabled (${options.deviceFilesStatus?.platform ?? "mobile"}). Use ListDir to inspect directories and Read/Write/Edit/DeleteFile with absolute paths or device:// URIs. Accessible roots: ${realFolders.map((f) => f.id === "documents" ? `device://Documents (${f.name})` : f.id === "sdcard" ? `device://sdcard (${f.name})` : `device://folder/${f.id} (${f.name})`).join(", ")}.`,

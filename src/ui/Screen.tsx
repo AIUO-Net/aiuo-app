@@ -4,7 +4,7 @@ import { Platform, Pressable, StyleSheet, Text, View, useWindowDimensions, type 
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { t } from "@/i18n";
+import { joinLabel, t } from "@/i18n";
 import { TAP, space, type, useTheme } from "@/theme";
 
 import { GlassButton } from "./controls";
@@ -113,7 +113,7 @@ export function Bar({ title, note, right, close, leave, onTitlePress, titleChevr
       <View pointerEvents="box-none" style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: space.m, paddingLeft: back ? GUTTER : space.xl, paddingRight: GUTTER }}>
         {back ? <GlassButton name={close ? "close" : "back"} label={t(close ? "close" : "back")} onPress={back} /> : null}
         {onTitlePress ? (
-          <Pressable accessibilityRole="button" accessibilityLabel={[title, note].filter(Boolean).join("，")} onPress={onTitlePress} style={({ pressed }) => ({ flex: 1, opacity: pressed ? 0.65 : 1 })}>
+          <Pressable accessibilityRole="button" accessibilityLabel={joinLabel(title, note)} onPress={onTitlePress} style={({ pressed }) => ({ flex: 1, opacity: pressed ? 0.65 : 1 })}>
             {heading}
           </Pressable>
         ) : <View style={{ flex: 1 }}>{heading}</View>}

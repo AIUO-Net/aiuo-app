@@ -63,6 +63,8 @@ export type RichMessage = Omit<LanMessage, "attachments"> & {
   hostedSearch?: HostedSearch;
   isCompaction?: boolean;
   compactionSummary?: string;
+  sessionMessage?: boolean;
+  steering?: boolean;
 };
 
 export type RacpItemLike = {
@@ -281,6 +283,8 @@ export function richMessageFromItem(item: RacpItemLike): RichMessage | null {
     ...(nestedParentToolCallId ? { nestedParentToolCallId } : {}),
     ...(agentName ? { agentName } : {}),
     ...(hostedSearch ? { hostedSearch } : {}),
+    ...(msg.sessionMessage != null ? { sessionMessage: true } : {}),
+    ...(msg.steering === true ? { steering: true } : {}),
   };
 }
 

@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:host": "vitest run --config vitest.host.config.ts",
-    "sync:racp": "node scripts/sync-racp.mjs"
+    "sync:racp": "node scripts/sync-racp.mjs",
+    "sync:models-dev": "node scripts/sync-models-dev.mjs"
   },
   "dependencies": {
     "@noble/ciphers": "^2.5.0",

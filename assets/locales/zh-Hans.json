@@ -1,6 +1,6 @@
 {
   "ios": {
-    "NSCameraUsageDescription": "用于扫描电脑上的配对码。",
-    "NSLocalNetworkUsageDescription": "用于连接同一网络中已配对的电脑。"
+    "NSCameraUsageDescription": "仅用于扫描电脑上的配对二维码，不会保存或上传任何照片。",
+    "NSLocalNetworkUsageDescription": "用于连接同一局域网中已配对的电脑。"
   }
 }

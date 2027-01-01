@@ -29,6 +29,7 @@ export function Sheet({ open, title, note, onClose, children, tall, keepKeyboard
   const [shown, setShown] = useState(open);
   const away = useSharedValue(1);
   const pulled = useSharedValue(0);
+  const pullOrigin = useSharedValue(0);
   const size = useSharedValue(height * 0.6);
   const keyboard = useReanimatedKeyboardAnimation();
   // Rounder where the screen itself is round.
@@ -61,10 +62,14 @@ export function Sheet({ open, title, note, onClose, children, tall, keepKeyboard
   }, [navigation, open]);
   const pull = usePanGesture({
     activeOffsetY: 8,
-    onUpdate: ({ translationY }) => { "worklet"; pulled.value = Math.max(0, translationY); },
+    failOffsetY: -10,
+    failOffsetX: [-12, 12],
+    onActivate: ({ translationY }) => { "worklet"; pullOrigin.value = translationY; },
+    onUpdate: ({ translationY }) => { "worklet"; pulled.value = Math.max(0, translationY - pullOrigin.value); },
     onDeactivate: ({ translationY, velocityY }) => {
       "worklet";
-      if (translationY > 90 || velocityY > 800) runOnJS(onClose)();
+      const delta = translationY - pullOrigin.value;
+      if (delta > 90 || velocityY > 800) runOnJS(onClose)();
       else pulled.value = withSpring(0, SHEET_SPRING);
     },
   });

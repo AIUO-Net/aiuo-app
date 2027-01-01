@@ -288,8 +288,89 @@ export class RemoteConversation {
     return this.settling(this.link.moveSessionProject(this.sessionId, projectId, projectLabel));
   }
 
-  fork(title?: string): Promise<string> {
-    return this.link.forkSession(this.sessionId, title);
+  fork(options?: string | { title?: string; throughMessageId?: string }): Promise<string> {
+    return this.link.forkSession(this.sessionId, options);
+  }
+
+  /**
+   * Delete a message on the host (1:1 with PI-Desktop `deleteMessage`):
+   * deleting a user message removes that prompt and all following non-user replies up to the next user prompt.
+   */
+  async deleteMessage(messageId: string): Promise<boolean> {
+    const { view } = this.state.get();
+    if (view?.activeTurnId || view?.waiting) return false;
+    const result = await this.link.call("session/deleteMessage", { sessionId: this.sessionId, messageId });
+    if (!result.deleted) {
+      await this.refresh();
+      return false;
+    }
+    this.state.set((state) => {
+      const start = state.messages.findIndex((m) => m.id === messageId);
+      if (start < 0) return state;
+      let end = start + 1;
+      if (state.messages[start]!.role === "user") {
+        while (end < state.messages.length && state.messages[end]!.role !== "user") end += 1;
+      }
+      const removed = new Set(state.messages.slice(start, end).map((m) => m.id));
+      this.older = this.older.filter((m) => !removed.has(m.id));
+      return { ...state, messages: [...state.messages.slice(0, start), ...state.messages.slice(end)] };
+    });
+    await this.refresh();
+    return true;
+  }
+
+  /**
+   * Edit a user message and resend from that point (1:1 with PI-Desktop `editUserMessage`):
+   * removes that user prompt and all subsequent turns on the host, then submits the edited text.
+   */
+  async editMessage(messageId: string, text: string): Promise<boolean> {
+    const trimmed = text.trim();
+    const { view, messages } = this.state.get();
+    if (!trimmed || view?.activeTurnId || view?.waiting) return false;
+    const index = messages.findIndex((m) => m.id === messageId);
+    if (index < 0 || messages[index]!.role !== "user" || messages[index]!.sessionMessage) return false;
+
+    const userIdsToRemove: string[] = [];
+    for (let i = messages.length - 1; i >= index; i -= 1) {
+      if (messages[i]!.role === "user") userIdsToRemove.push(messages[i]!.id);
+    }
+    try {
+      for (const id of userIdsToRemove) {
+        await this.link.call("session/deleteMessage", { sessionId: this.sessionId, messageId: id });
+      }
+    } catch (error) {
+      await this.refresh();
+      throw error;
+    }
+
+    const kept = messages.slice(0, index);
+    const keptIds = new Set(kept.map((m) => m.id));
+    this.older = this.older.filter((m) => keptIds.has(m.id));
+    this.state.set((state) => ({ ...state, messages: kept }));
+    await this.send(trimmed);
+    return true;
+  }
+
+  /**
+   * Regenerate an assistant reply (1:1 with PI-Desktop `retryAssistantMessage`):
+   * locates the originating user prompt, truncates from it onwards, and re-runs the turn.
+   */
+  async regenerate(assistantMessageId: string): Promise<boolean> {
+    const { view, messages } = this.state.get();
+    if (view?.activeTurnId || view?.waiting) return false;
+    const index = messages.findIndex((m) => m.id === assistantMessageId);
+    if (index < 0 || messages[index]!.role !== "assistant") return false;
+    let root: RichMessage | undefined;
+    for (let i = index - 1; i >= 0; i -= 1) {
+      const row = messages[i]!;
+      if (row.parentToolCallId || row.nestedParentToolCallId) continue;
+      if (row.role === "user" && !row.steering && !row.sessionMessage && (row.command?.trim() || row.text.trim())) {
+        root = row;
+        break;
+      }
+    }
+    if (!root) return false;
+    return this.editMessage(root.id, root.command || root.text);
   }
 
   compact(): Promise<boolean> {

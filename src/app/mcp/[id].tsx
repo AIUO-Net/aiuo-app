@@ -94,7 +94,7 @@ function McpForm({ initial, saved }: { initial: McpServerConfig; saved: boolean 
         contentContainerStyle={[column, { paddingTop: top + space.s, paddingBottom: foot + space.xl, gap: space.xl }]}
       >
         <View style={{ paddingHorizontal: space.xl, gap: space.xl }}>
-          <Field label={t("serviceName")} value={name} onChangeText={setName} placeholder={displayName || "My MCP"} maxLength={40} />
+          <Field label={t("serviceName")} value={name} onChangeText={setName} placeholder={displayName || t("mcpDefaultName")} maxLength={40} />
           <Field
             label={t("mcpUrl")}
             value={urlInput}

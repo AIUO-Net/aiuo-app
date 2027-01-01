@@ -30,6 +30,7 @@ type ChatRow = {
   pinned?: number;
   archived?: number;
   approval?: string | null;
+  last_text?: string | null;
 };
 type MessageRow = {
   seq: number;
@@ -69,15 +70,35 @@ type MessageMeta = {
 const isApprovalPolicy = (value: unknown): value is ApprovalPolicy =>
   value === "tiered" || value === "auto" || value === "ask";
 
-const toChat = (row: ChatRow): Chat => ({
-  id: row.id,
-  title: row.title,
-  model: { providerId: row.provider_id, modelId: row.model_id },
-  updatedAt: row.updated_at,
-  pinned: Boolean(row.pinned),
-  archived: Boolean(row.archived),
-  ...(isApprovalPolicy(row.approval) ? { approvalPolicy: row.approval } : {}),
-});
+function cleanPreview(raw: string | null | undefined, title: string): string | undefined {
+  if (!raw) return undefined;
+  const plain = raw
+    .replace(/```[\s\S]*?```/g, (block) => block.replace(/```[^\n]*\n?/g, " ").replace(/```/g, " "))
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/^#{1,6}\s+/gm, "")
+    .replace(/[*_`~>]+/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!plain) return undefined;
+  const normalizedTitle = title.replace(/\s+/g, " ").trim();
+  if (normalizedTitle && plain === normalizedTitle) return undefined;
+  return plain.length > 120 ? `${plain.slice(0, 120)}…` : plain;
+}
+
+const toChat = (row: ChatRow): Chat => {
+  const preview = cleanPreview(row.last_text, row.title);
+  return {
+    id: row.id,
+    title: row.title,
+    model: { providerId: row.provider_id, modelId: row.model_id },
+    updatedAt: row.updated_at,
+    pinned: Boolean(row.pinned),
+    archived: Boolean(row.archived),
+    ...(isApprovalPolicy(row.approval) ? { approvalPolicy: row.approval } : {}),
+    ...(preview ? { preview } : {}),
+  };
+};
 
 function parseMeta(raw: string | null | undefined): MessageMeta {
   if (!raw) return {};
@@ -153,6 +174,11 @@ const MIGRATIONS = [`
     provider_count INTEGER NOT NULL,
     records_json TEXT NOT NULL
   );
+`, `
+  CREATE TABLE IF NOT EXISTS models_dev_cache_chunk (
+    chunk_index INTEGER PRIMARY KEY,
+    payload TEXT NOT NULL
+  );
 `];
 
 function initFts(db: ReturnType<typeof openDatabaseSync>): boolean {
@@ -209,29 +235,72 @@ function toFtsQuery(raw: string): string | null {
 export function openChatStore(name = "chats.db"): ChatStore & { workspace: WorkspaceStore; remoteCache: RemoteCacheStore; modelsDevCache: ModelsDevCacheStore } {
   const { db, ftsReady } = openDb(name);
 
+  const CHUNK_SIZE = 200_000;
   const modelsDevCache: ModelsDevCacheStore = {
     load(): ModelsDevSnapshot | null {
-      const row = db.getFirstSync<{ fetched_at: number; provider_count: number; records_json: string }>(
-        "SELECT fetched_at, provider_count, records_json FROM models_dev_cache WHERE id = 1",
-      );
-      if (!row) return null;
       try {
-        const records = JSON.parse(row.records_json);
-        if (!Array.isArray(records)) return null;
-        return { fetchedAt: row.fetched_at, providerCount: row.provider_count, records };
+        const row = db.getFirstSync<{ fetched_at: number; provider_count: number; records_json: string }>(
+          "SELECT fetched_at, provider_count, records_json FROM models_dev_cache WHERE id = 1",
+        );
+        if (!row) return null;
+        let payloadText = row.records_json;
+        if (!payloadText) {
+          const chunks = db.getAllSync<{ payload: string }>(
+            "SELECT payload FROM models_dev_cache_chunk ORDER BY chunk_index ASC",
+          );
+          if (!chunks.length) return null;
+          payloadText = chunks.map((c) => c.payload).join("");
+        }
+        const parsed = JSON.parse(payloadText);
+        if (Array.isArray(parsed)) {
+          return { fetchedAt: row.fetched_at, providerCount: row.provider_count, records: parsed };
+        }
+        if (parsed && typeof parsed === "object" && Array.isArray(parsed.records)) {
+          return {
+            fetchedAt: row.fetched_at,
+            providerCount: row.provider_count,
+            records: parsed.records,
+            ...(parsed.providerApis && typeof parsed.providerApis === "object" ? { providerApis: parsed.providerApis } : {}),
+          };
+        }
+        return null;
       } catch {
         return null;
       }
     },
     save(snapshot) {
-      db.runSync(
-        `INSERT INTO models_dev_cache (id, fetched_at, provider_count, records_json) VALUES (1, ?, ?, ?)
-         ON CONFLICT(id) DO UPDATE SET fetched_at = excluded.fetched_at, provider_count = excluded.provider_count, records_json = excluded.records_json`,
-        snapshot.fetchedAt, snapshot.providerCount, JSON.stringify(snapshot.records),
-      );
+      try {
+        const payload = JSON.stringify({
+          records: snapshot.records,
+          ...(snapshot.providerApis ? { providerApis: snapshot.providerApis } : {}),
+        });
+        db.withTransactionSync(() => {
+          db.runSync("DELETE FROM models_dev_cache_chunk");
+          for (let offset = 0, index = 0; offset < payload.length; offset += CHUNK_SIZE, index += 1) {
+            db.runSync(
+              "INSERT INTO models_dev_cache_chunk (chunk_index, payload) VALUES (?, ?)",
+              index, payload.slice(offset, offset + CHUNK_SIZE),
+            );
+          }
+          db.runSync(
+            `INSERT INTO models_dev_cache (id, fetched_at, provider_count, records_json) VALUES (1, ?, ?, '')
+             ON CONFLICT(id) DO UPDATE SET fetched_at = excluded.fetched_at, provider_count = excluded.provider_count, records_json = ''`,
+            snapshot.fetchedAt, snapshot.providerCount,
+          );
+        });
+      } catch {
+        // Ignore storage write errors so in-memory models.dev catalog still works for the session.
+      }
     },
     clear() {
-      db.runSync("DELETE FROM models_dev_cache");
+      try {
+        db.withTransactionSync(() => {
+          db.runSync("DELETE FROM models_dev_cache");
+          db.runSync("DELETE FROM models_dev_cache_chunk");
+        });
+      } catch {
+        // ignore
+      }
     },
   };
 
@@ -316,7 +385,12 @@ export function openChatStore(name = "chats.db"): ChatStore & { workspace: Works
     chats(options) {
       const archived = options?.archived ? 1 : 0;
       return db.getAllSync<ChatRow>(
-        "SELECT * FROM chat WHERE archived = ? ORDER BY pinned DESC, updated_at DESC",
+        `SELECT c.*, (
+           SELECT m.text FROM message m
+           WHERE m.chat_id = c.id AND m.role IN ('user', 'assistant') AND trim(m.text) != ''
+           ORDER BY m.seq DESC LIMIT 1
+         ) AS last_text
+         FROM chat c WHERE c.archived = ? ORDER BY c.pinned DESC, c.updated_at DESC`,
         archived,
       ).map(toChat);
     },
@@ -335,15 +409,29 @@ export function openChatStore(name = "chats.db"): ChatStore & { workspace: Works
     archive(id, archived) {
       db.runSync("UPDATE chat SET archived = ?, pinned = CASE WHEN ? = 1 THEN 0 ELSE pinned END WHERE id = ?", archived ? 1 : 0, archived ? 1 : 0, id);
     },
-    fork(sourceChatId, targetChatId, title) {
+    fork(sourceChatId, targetChatId, title, throughMessageId) {
       const src = db.getFirstSync<ChatRow>("SELECT * FROM chat WHERE id = ?", sourceChatId);
       if (!src) return null;
+      let maxSeq: number | null = null;
+      if (throughMessageId) {
+        const anchor = db.getFirstSync<{ seq: number }>(
+          "SELECT seq FROM message WHERE chat_id = ? AND id = ?",
+          sourceChatId, throughMessageId,
+        );
+        if (!anchor) return null;
+        maxSeq = anchor.seq;
+      }
       const now = Date.now();
       const forkedTitle = title ?? (src.title ? `${src.title} (Fork)` : "");
-      const rows = db.getAllSync<MessageRow>(
-        'SELECT seq, id, role, text, "end", created_at, meta FROM message WHERE chat_id = ? ORDER BY seq ASC',
-        sourceChatId,
-      );
+      const rows = maxSeq !== null
+        ? db.getAllSync<MessageRow>(
+          'SELECT seq, id, role, text, "end", created_at, meta FROM message WHERE chat_id = ? AND seq <= ? ORDER BY seq ASC',
+          sourceChatId, maxSeq,
+        )
+        : db.getAllSync<MessageRow>(
+          'SELECT seq, id, role, text, "end", created_at, meta FROM message WHERE chat_id = ? ORDER BY seq ASC',
+          sourceChatId,
+        );
       db.withTransactionSync(() => {
         db.runSync(
           "INSERT INTO chat (id, title, provider_id, model_id, updated_at, pinned, archived, approval) VALUES (?, ?, ?, ?, ?, 0, 0, ?)",
@@ -387,6 +475,43 @@ export function openChatStore(name = "chats.db"): ChatStore & { workspace: Works
         'INSERT INTO message (id, chat_id, role, text, "end", created_at, meta) VALUES (?, ?, ?, ?, ?, ?, ?)',
         message.id, chatId, message.role, message.text, message.end ?? null, message.createdAt, packMeta(message),
       ),
+    truncateFrom(chatId, messageId) {
+      const anchor = db.getFirstSync<{ seq: number }>(
+        "SELECT seq FROM message WHERE chat_id = ? AND id = ?",
+        chatId, messageId,
+      );
+      if (!anchor) return false;
+      db.withTransactionSync(() => {
+        db.runSync("DELETE FROM message WHERE chat_id = ? AND seq >= ?", chatId, anchor.seq);
+      });
+      return true;
+    },
+    deleteMessage(chatId, messageId) {
+      const rows = db.getAllSync<{ seq: number; id: string; role: ChatMessage["role"] }>(
+        "SELECT seq, id, role FROM message WHERE chat_id = ? ORDER BY seq ASC",
+        chatId,
+      );
+      const start = rows.findIndex((row) => row.id === messageId);
+      if (start < 0) return false;
+      let end = start + 1;
+      if (rows[start]!.role === "user") {
+        while (end < rows.length && rows[end]!.role !== "user") end += 1;
+      }
+      db.withTransactionSync(() => {
+        if (end < rows.length) {
+          db.runSync(
+            "DELETE FROM message WHERE chat_id = ? AND seq >= ? AND seq < ?",
+            chatId, rows[start]!.seq, rows[end]!.seq,
+          );
+        } else {
+          db.runSync(
+            "DELETE FROM message WHERE chat_id = ? AND seq >= ?",
+            chatId, rows[start]!.seq,
+          );
+        }
+      });
+      return true;
+    },
     searchMessages(query) {
       const needle = query.trim();
       if (!needle) return [];

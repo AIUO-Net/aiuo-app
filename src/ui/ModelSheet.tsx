@@ -5,6 +5,7 @@ import Animated, { useAnimatedStyle, useReducedMotion, withSpring, withTiming } 
 
 import { t } from "@/i18n";
 import { makerOf } from "@/models/makers";
+import { formatTokenCount } from "@/models/models-dev";
 import { radius, space, type, useTheme } from "@/theme";
 
 import { Button, Empty, HAIR, Row, Search } from "./controls";
@@ -12,7 +13,14 @@ import { SLIDE_SPRING } from "./motion";
 import { ServiceMark } from "./ServiceMark";
 import { Sheet } from "./Sheet";
 
-export type ModelOption = { providerId: string; modelId: string; label: string; providerLabel: string };
+export type ModelOption = {
+  providerId: string;
+  modelId: string;
+  label: string;
+  providerLabel: string;
+  contextWindow?: number;
+  maxOutputTokens?: number;
+};
 type Selected = { providerId: string; modelId: string } | null;
 
 /** Matches PI-Desktop: reasoning levels display their canonical names (`omit`, `off`, `low`, `medium`, `high`, `xhigh`, `max`). */
@@ -210,9 +218,24 @@ export function ModelSheet({ open, onClose, options, selected, problem, onRetry,
             <FlatList
               accessibilityRole="radiogroup" data={found} keyExtractor={({ providerId, modelId }) => `${providerId}/${modelId}`} keyboardShouldPersistTaps="handled" style={{ flexGrow: 0, flexShrink: 1 }}
               ListEmptyComponent={<Empty text={options.length ? t("noMatches") : empty} />}
-              renderItem={({ item, index }) => (
-                <Row role="radio" mark={makers > 1 ? <ServiceMark id={makerOf(item.modelId)} size={20} color={c.ink} fallback="agent" /> : undefined} title={item.label} note={services > 1 ? item.providerLabel : null} last={index === found.length - 1} selected={selected?.providerId === item.providerId && selected.modelId === item.modelId} onPress={() => onChoose(item)} />
-              )}
+              renderItem={({ item, index }) => {
+                const note = [
+                  services > 1 ? item.providerLabel : "",
+                  item.contextWindow ? `${formatTokenCount(item.contextWindow)} ${t("modelCtxShort")}` : "",
+                  item.maxOutputTokens ? `${formatTokenCount(item.maxOutputTokens)} ${t("modelOutShort")}` : "",
+                ].filter(Boolean).join(" · ") || null;
+                return (
+                  <Row
+                    role="radio"
+                    mark={makers > 1 ? <ServiceMark id={makerOf(item.modelId)} size={20} color={c.ink} fallback="agent" /> : undefined}
+                    title={item.label}
+                    note={note}
+                    last={index === found.length - 1}
+                    selected={selected?.providerId === item.providerId && selected.modelId === item.modelId}
+                    onPress={() => onChoose(item)}
+                  />
+                );
+              }}
             />
           )}
       {children}

@@ -18,6 +18,7 @@ import {
   type ModelsDevCacheStore,
   type ModelsDevSnapshot,
 } from "@/models/models-dev";
+import bundledModelsDev from "@/models/models-dev-snapshot.json";
 import { StreamAccumulator, isContextOverflowError } from "@/models/protocol";
 import type { StreamFetch } from "@/models/service";
 import { MemoryWorkspace } from "@/models/tools";
@@ -119,6 +120,91 @@ describe("models.dev catalog & lookup", () => {
     expect(formatTokenCount(1_000_000)).toBe("1M");
     expect(formatTokenCount(200_000)).toBe("200K");
     expect(formatTokenCount(8_192)).toBe("8.2K");
+  });
+
+  it("prefers canonical & matching providers over resellers and normalizes dot/dash versions", () => {
+    const parsed = parseModelsDevPayload({
+      edenai: {
+        name: "Eden AI",
+        models: {
+          "deepseek-chat": { id: "deepseek-chat", name: "DeepSeek Chat", limit: { context: 131_072, output: 131_072 } },
+          "claude-sonnet-4.6": { id: "claude-sonnet-4.6", name: "Claude Sonnet 4.6", limit: { context: 200_000, output: 64_000 } },
+        },
+      },
+      "perplexity-agent": {
+        name: "Perplexity",
+        models: {
+          "anthropic/claude-sonnet-4-6": { id: "anthropic/claude-sonnet-4-6", name: "Claude Sonnet 4.6", limit: { context: 200_000, output: 128_000 } },
+        },
+      },
+      anthropic: {
+        name: "Anthropic",
+        models: {
+          "claude-sonnet-4-6": { id: "claude-sonnet-4-6", name: "Claude Sonnet 4.6", limit: { context: 1_000_000, output: 128_000 }, reasoning: true },
+        },
+      },
+      openrouter: {
+        name: "OpenRouter",
+        api: "https://openrouter.ai/api/v1",
+        models: {
+          "anthropic/claude-sonnet-4.6": { id: "anthropic/claude-sonnet-4.6", name: "Claude Sonnet 4.6", limit: { context: 1_000_000, output: 128_000 } },
+          "deepseek/deepseek-chat": { id: "deepseek/deepseek-chat", name: "DeepSeek Chat", limit: { context: 163_840, output: 16_000 } },
+        },
+      },
+      customhost: {
+        name: "Custom Host",
+        api: "https://api.customhost.example/v1",
+        models: {
+          "my-model": { id: "my-model", name: "My Model", limit: { context: 512_000, output: 32_768 } },
+        },
+      },
+    }, 2000);
+
+    const catalog = new ModelsDevCatalog({ load: () => parsed, save() {}, clear() {} });
+
+    // Dot/dash version normalization resolves custom relay `claude-sonnet-4.6` to canonical Anthropic (1M/128K), not edenai.
+    const dotClaude = catalog.lookup("claude-sonnet-4.6", { baseUrl: "https://relay.example.com/v1", protocol: "openai", name: "Relay" });
+    expect(dotClaude.source).toBe("models.dev");
+    expect(dotClaude.providerKey).toBe("anthropic");
+    expect(dotClaude.contextWindow).toBe(1_000_000);
+    expect(dotClaude.maxOutputTokens).toBe(128_000);
+
+    // OpenRouter `anthropic/claude-sonnet-4-6` matches OpenRouter's `anthropic/claude-sonnet-4.6` (1M), not perplexity-agent (200K).
+    const orClaude = catalog.lookup("anthropic/claude-sonnet-4-6", { baseUrl: "https://openrouter.ai/api/v1", protocol: "openai", name: "OpenRouter" });
+    expect(orClaude.providerKey).toBe("openrouter");
+    expect(orClaude.contextWindow).toBe(1_000_000);
+
+    // DeepSeek skips edenai's implausible output==context record in favor of OpenRouter's sane metadata.
+    const ds = catalog.lookup("deepseek-chat", { baseUrl: "https://api.deepseek.com/v1", protocol: "openai", name: "DeepSeek" });
+    expect(ds.source).toBe("models.dev");
+    expect(ds.providerKey).toBe("openrouter");
+    expect(ds.maxOutputTokens).toBe(16_000);
+
+    // Provider `api` URL extracted from models.dev automatically matches custom endpoints.
+    const custom = catalog.lookup("my-model", { baseUrl: "https://api.customhost.example/v1", protocol: "openai", name: "Custom" });
+    expect(custom.providerKey).toBe("customhost");
+    expect(custom.contextWindow).toBe(512_000);
+    expect(custom.maxOutputTokens).toBe(32_768);
+  });
+
+  it("loads the build-time bundled models.dev snapshot offline immediately", () => {
+    const catalog = new ModelsDevCatalog(null, bundledModelsDev);
+    const status = catalog.status();
+    expect(status.source).toBe("models.dev");
+    expect(status.modelCount).toBeGreaterThan(1_000);
+    expect(status.providerCount).toBeGreaterThan(50);
+
+    const claude = catalog.lookup("claude-sonnet-4-6", { baseUrl: "https://api.anthropic.com", protocol: "anthropic", name: "Anthropic" });
+    expect(claude.source).toBe("models.dev");
+    expect(claude.providerKey).toBe("anthropic");
+    expect(claude.contextWindow).toBe(1_000_000);
+    expect(claude.maxOutputTokens).toBe(128_000);
+
+    const gpt = catalog.lookup("gpt-5.4", { baseUrl: "https://api.openai.com/v1", protocol: "openai", name: "OpenAI" });
+    expect(gpt.source).toBe("models.dev");
+    expect(gpt.providerKey).toBe("openai");
+    expect(gpt.contextWindow).toBe(1_050_000);
+    expect(gpt.maxOutputTokens).toBe(128_000);
   });
 });
 

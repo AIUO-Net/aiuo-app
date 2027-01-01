@@ -1,6 +1,6 @@
 import { ScrollView, Text, View, useWindowDimensions } from "react-native";
 
-import { t, type CopyKey } from "@/i18n";
+import { joinList, t, type CopyKey } from "@/i18n";
 import type { ToolBlock, ToolBlockRole, ToolChip, ToolPresentation } from "@/machines/tool-presentation";
 import { mono, radius, space, type, useTheme } from "@/theme";
 
@@ -183,7 +183,7 @@ function BlockView({ block }: { block: ToolBlock }) {
             <View key={index} style={{ gap: 4 }}>
               <Text style={[type.note, { color: c.ink, fontWeight: "600" }]}>{`${index + 1}. ${item.question}`}</Text>
               <Text style={[type.note, { color: item.answers?.length ? c.ink2 : c.ink3 }]}>
-                {item.answers?.length ? item.answers.join("、") : t("skip")}
+                {item.answers?.length ? joinList(...item.answers) : t("skip")}
               </Text>
             </View>
           ))}

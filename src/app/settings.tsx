@@ -1,11 +1,11 @@
 import * as Haptics from "expo-haptics";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useState } from "react";
-import { Platform, Pressable, ScrollView, Text, View } from "react-native";
+import { Linking, Platform, Pressable, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { t } from "@/i18n";
-import { APP_VERSION } from "@/lib/app-info";
+import { LANGUAGES, chooseLanguage, joinLabel, language, t } from "@/i18n";
+import { APP_VERSION, PRIVACY_POLICY_URL, SUPPORT_URL, TERMS_URL } from "@/lib/app-info";
 import { LOOKS, chooseLook, look, type Look } from "@/lib/appearance";
 import { useStore } from "@/lib/use-store";
 import { showEndpoint } from "@/machines/pairing";
@@ -105,6 +105,7 @@ export default function Settings() {
   const [checkingRoot, setCheckingRoot] = useState(false);
   const states = useLinkStates();
   const current = useStore(look);
+  const currentLang = useStore(language);
 
   useFocusEffect(useCallback(() => {
     void refreshDeviceFilesStatus();
@@ -165,7 +166,7 @@ export default function Settings() {
         <Group title={t("machines")}>
           {computers.map(({ id, name, kind, endpoints }) => {
             const status = states.get(id)?.status ?? "connecting";
-            return <Row key={id} more icon={kind} title={name} note={showEndpoint(endpoints[0] ?? "")} right={status === "online" ? null : <Text style={[type.note, { color: needsUser(status) ? c.danger : c.ink2 }]}>{t(STATUS_COPY[status])}</Text>} label={`${name}，${t(STATUS_COPY[status])}`} onPress={() => router.push(`/machine/${encodeURIComponent(id)}`)} />;
+            return <Row key={id} more icon={kind} title={name} note={showEndpoint(endpoints[0] ?? "")} right={status === "online" ? null : <Text style={[type.note, { color: needsUser(status) ? c.danger : c.ink2 }]}>{t(STATUS_COPY[status])}</Text>} label={joinLabel(name, t(STATUS_COPY[status]))} onPress={() => router.push(`/machine/${encodeURIComponent(id)}`)} />;
           })}
           <Row last icon="plus" title={t("addMachine")} onPress={() => router.push("/pair")} />
         </Group>
@@ -207,7 +208,7 @@ export default function Settings() {
               onChange={(next) => setDefaultApprovalPolicy(next)}
               options={POLICIES.map((value) => ({ value, label: t(`approval_${value}`) }))}
             />
-            <Text style={[type.note, { color: c.ink2 }]}>{t("localApprovalNote")}</Text>
+            <Text style={[type.note, { color: c.ink2 }]}>{Platform.OS === "ios" ? t("localApprovalNoteIos") : t("localApprovalNote")}</Text>
           </View>
         </Group>
         <Group title={t("deviceFilesGroup")}>
@@ -312,6 +313,40 @@ export default function Settings() {
           <View accessibilityRole="radiogroup" accessibilityLabel={t("appearance")} style={{ flexDirection: "row", gap: space.l, paddingTop: space.xs, paddingHorizontal: space.xl - 5 }}>
             {LOOKS.map((value) => <LookOption key={value} value={value} selected={value === current} />)}
           </View>
+        </Group>
+        <Group title={t("language")}>
+          <View style={{ paddingHorizontal: space.xl, paddingTop: space.xs }}>
+            <Segmented
+              label={t("language")}
+              value={currentLang}
+              onChange={(next) => chooseLanguage(next)}
+              options={LANGUAGES.map((value) => ({ value, label: t(`lang_${value}`) }))}
+            />
+          </View>
+        </Group>
+        <Group title={t("aboutGroup")}>
+          <Row
+            more
+            icon="shield"
+            title={t("privacyPolicy")}
+            note={t("privacyPolicyNote")}
+            onPress={() => void Linking.openURL(PRIVACY_POLICY_URL).catch(() => undefined)}
+          />
+          <Row
+            more
+            icon="file"
+            title={t("termsOfUse")}
+            note={t("termsOfUseNote")}
+            onPress={() => void Linking.openURL(TERMS_URL).catch(() => undefined)}
+          />
+          <Row
+            last
+            more
+            icon="question"
+            title={t("supportLink")}
+            note={t("supportLinkNote")}
+            onPress={() => void Linking.openURL(SUPPORT_URL).catch(() => undefined)}
+          />
         </Group>
         <Text style={[type.note, { color: c.ink2, paddingHorizontal: space.xl }]}>AIUO {APP_VERSION}</Text>
       </ScrollView>

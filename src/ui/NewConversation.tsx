@@ -21,7 +21,7 @@ import {
 import { links } from "@/machines/registry";
 import { errorCode } from "@/machines/remote-conversation";
 import { makerOf, type ServiceId } from "@/models/makers";
-import { defaultModel, phoneModels, providers, startChat } from "@/models/registry";
+import { defaultModel, ensureModelsDevCatalog, modelsDevStatus, phoneModels, providers, startChat } from "@/models/registry";
 import type { ModelRef } from "@/models/types";
 import { LAN_TEMPORARY_PROJECT, type LanModelOption, type LanProject } from "@/racp";
 import { space, useTheme } from "@/theme";
@@ -46,6 +46,8 @@ export function NewConversation({ on, initialProject, pane = false, focus = true
   const top = useBarInset();
   const places = usePlaces();
   const services = useStore(providers);
+  useStore(modelsDevStatus);
+  useEffect(() => { ensureModelsDevCatalog(); }, []);
   const [chosen, setChosen] = useState(() => on ?? readLastPlace());
   const place = places.find(({ id }) => id === chosen) ?? places.find(({ id, status }) => id !== PHONE && status === "online") ?? places[0]!;
   const link = useStore(links).get(place.id);

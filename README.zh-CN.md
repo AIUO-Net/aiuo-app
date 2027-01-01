@@ -371,6 +371,9 @@ pnpm sync:racp  # 从 PI-Desktop 重新同步 vendor/racp
 ### 相关文档
 
 [正式签名与自动发版指南](docs/RELEASE.md) ·
+[隐私政策](docs/PRIVACY.md) ·
+[使用条款](docs/TERMS.md) ·
+[技术支持与帮助](docs/SUPPORT.md) ·
 [PI-Desktop 桌面端](https://github.com/vastsa/PI-Desktop) ·
 [PI-Desktop 使用文档](https://pi-docs.aiuo.net/)
 

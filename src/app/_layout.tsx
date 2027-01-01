@@ -1,4 +1,3 @@
-import { reloadAppAsync } from "expo";
 import { useLocales } from "expo-localization";
 import { NavigationBar } from "expo-navigation-bar";
 import { Stack } from "expo-router";
@@ -9,7 +8,7 @@ import { Platform, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 
-import { isOutdated } from "@/i18n";
+import { syncSystemLocale, useLocale } from "@/i18n";
 import { startAppearance } from "@/lib/appearance";
 import { startMachines } from "@/machines/registry";
 import { useTheme } from "@/theme";
@@ -24,15 +23,16 @@ export default function Layout() {
   const wide = useWide();
   const started = useStarted();
   const locales = useLocales();
+  const activeLocale = useLocale();
   useEffect(() => startMachines(), []);
-  useEffect(() => { if (isOutdated()) void reloadAppAsync(); }, [locales]);
+  useEffect(() => syncSystemLocale(locales[0]?.languageCode ?? null), [locales]);
   useEffect(() => void SystemUI.setBackgroundColorAsync(c.plate), [c.plate]);
   return (
     <GestureHandlerRootView style={{ flex: 1, backgroundColor: c.plate }}>
       <KeyboardProvider>
         <StatusBar style={dark ? "light" : "dark"} />
         <NavigationBar style={dark ? "light" : "dark"} />
-        <View style={{ flex: 1, flexDirection: "row" }}>
+        <View key={activeLocale} style={{ flex: 1, flexDirection: "row" }}>
           {wide && started ? <View style={{ width: 348 }}><Conversations aside /></View> : null}
           <View style={{ flex: 1 }}>
             <Stack

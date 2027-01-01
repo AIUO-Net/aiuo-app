@@ -2,7 +2,7 @@ import * as Haptics from "expo-haptics";
 import { useEffect, useState } from "react";
 import { ActivityIndicator, FlatList, Pressable, Text, View } from "react-native";
 
-import { errorText, t } from "@/i18n";
+import { errorText, joinLabel, t } from "@/i18n";
 import { when } from "@/lib/time";
 import { useStore } from "@/lib/use-store";
 import type { Row as CatalogRow } from "@/machines/catalog";
@@ -176,7 +176,7 @@ export function ArchivedSheet({
               return (
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={[session.title || t("untitled"), note].filter(Boolean).join("，")}
+                  accessibilityLabel={joinLabel(session.title || t("untitled"), note)}
                   onPress={() => { onClose(); onOpen(machineId, session.id); }}
                   style={({ pressed }) => ({ paddingHorizontal: space.xl, backgroundColor: pressed ? c.fill : undefined })}
                 >

@@ -2,10 +2,11 @@ import { describe, expect, it, vi } from "vitest";
 
 import { LocalConversation } from "@/models/local-conversation";
 import { buildMcpToolBindings, callMcpTool, discoverMcpTools } from "@/models/mcp";
+import { PRESETS, presetLabel } from "@/models/presets";
 import { StreamAccumulator, chatRequest } from "@/models/protocol";
 import type { StreamFetch } from "@/models/service";
 import { buildLocalSystemPrompt, normalizeSkillUrl, parseSkillMarkdown, resolveSlashSkill } from "@/models/skills";
-import { EDIT_TOOL, GLOB_TOOL, GREP_TOOL, MemoryWorkspace, READ_SKILL_TOOL, READ_TOOL, RUN_JS_TOOL, WEB_FETCH_TOOL, WRITE_TOOL, normalizeWorkspacePath } from "@/models/tools";
+import { EDIT_TOOL, GLOB_TOOL, GREP_TOOL, MemoryWorkspace, READ_SKILL_TOOL, READ_TOOL, RUN_JS_TOOL, WEB_FETCH_TOOL, WRITE_TOOL, activeBuiltinTools, normalizeWorkspacePath } from "@/models/tools";
 import type { Chat, ChatMessage, ChatStore, McpServerConfig, Provider, SkillRecord } from "@/models/types";
 
 const encoder = new TextEncoder();
@@ -338,5 +339,19 @@ describe("LocalConversation multi-step agent loop and tiered approvals", () => {
     const denied = talk.state.get().messages.find((m) => m.role === "tool");
     expect(denied?.toolStatus).toBe("denied");
     expect(talk.state.get().messages.at(-1)?.text).toBe("Understood, I did not write the file.");
+  });
+
+  it("omits RunJS tool and prompt mention when allowRunJs is false and localizes preset labels", () => {
+    const iosTools = activeBuiltinTools([], { allowRunJs: false }).map((spec) => spec.def.name);
+    expect(iosTools).not.toContain("RunJS");
+    expect(iosTools).toContain("Read");
+    expect(iosTools).toContain("WebFetch");
+
+    const prompt = buildLocalSystemPrompt({ skills: [], mcpServers: [], allowRunJs: false });
+    expect(prompt).not.toContain("RunJS");
+
+    const alibaba = PRESETS.find((p) => p.id === "alibaba")!;
+    expect(presetLabel(alibaba, "zh-CN")).toBe("阿里云百炼");
+    expect(presetLabel(alibaba, "en")).toBe("Alibaba Cloud Bailian");
   });
 });

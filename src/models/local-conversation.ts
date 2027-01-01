@@ -68,6 +68,7 @@ export type LocalAgentDeps = {
   accessibility?(): AccessibilityExecutor | null;
   deviceFiles?(): DeviceFilesExecutor | null;
   deviceFilesStatus?(): DeviceFilesStatus | null;
+  allowRunJs?: boolean;
   onWorkspaceChanged?(): void;
 };
 
@@ -176,6 +177,92 @@ export class LocalConversation {
     if (last && (last.role === "user" || last.role === "tool")) {
       await this.runLoop(last.role === "user" ? last.text : "");
     }
+  }
+
+  /**
+   * Edit a user message and resend from that point (1:1 with PI-Desktop `editUserMessage`):
+   * truncates the target user message and all following messages, then submits the edited prompt.
+   */
+  async editMessage(messageId: string, text: string): Promise<boolean> {
+    if (this.running || this.removed) return false;
+    const trimmed = text.trim();
+    if (!trimmed) return false;
+    const chatId = this.state.get().chat.id;
+    const all = this.allMessages();
+    const index = all.findIndex((m) => m.id === messageId);
+    if (index < 0 || all[index]!.role !== "user") return false;
+    if (this.deps.store.truncateFrom && !this.deps.store.truncateFrom(chatId, messageId)) {
+      return false;
+    }
+
+    if (this.deps.store.messagesPage) {
+      const page = this.deps.store.messagesPage(chatId, { limit: Math.max(INITIAL_PAGE_SIZE, index) });
+      this.oldestSeq = page.oldestSeq;
+      this.state.set((state) => ({ ...state, messages: page.messages, hasOlder: page.hasOlder, error: null }));
+    } else {
+      this.oldestSeq = null;
+      this.state.set((state) => ({ ...state, messages: all.slice(0, index), hasOlder: false, error: null }));
+    }
+
+    this.breaker.noteUserPrompt();
+    const message: ChatMessage = { id: newId(), role: "user", text: trimmed, createdAt: Date.now() };
+    this.deps.store.append(chatId, message);
+    this.state.set((state) => ({ ...state, messages: [...state.messages, message] }));
+    const userCount = this.state.get().messages.filter((m) => m.role === "user").length;
+    this.touch(!this.state.get().hasOlder && userCount === 1 ? { title: titleOf(trimmed) } : {});
+    await this.runLoop(trimmed);
+    return true;
+  }
+
+  /**
+   * Regenerate an assistant reply (1:1 with PI-Desktop `retryAssistantMessage`):
+   * locates the originating user prompt, truncates from it onwards, and re-runs the turn.
+   */
+  async regenerate(assistantMessageId: string): Promise<boolean> {
+    if (this.running || this.removed) return false;
+    const all = this.allMessages();
+    const index = all.findIndex((m) => m.id === assistantMessageId);
+    if (index < 0 || all[index]!.role !== "assistant") return false;
+    let root: ChatMessage | undefined;
+    for (let i = index - 1; i >= 0; i -= 1) {
+      const candidate = all[i]!;
+      if (candidate.role === "user" && candidate.text.trim()) {
+        root = candidate;
+        break;
+      }
+    }
+    if (!root) return false;
+    return this.editMessage(root.id, root.text);
+  }
+
+  /**
+   * Delete a message (1:1 with PI-Desktop `deleteMessage`):
+   * deleting a user message removes that prompt and all following non-user replies up to the next user prompt.
+   */
+  deleteMessage(messageId: string): boolean {
+    if (this.running || this.removed) return false;
+    const chatId = this.state.get().chat.id;
+    const all = this.allMessages();
+    const start = all.findIndex((m) => m.id === messageId);
+    if (start < 0) return false;
+    if (this.deps.store.deleteMessage && !this.deps.store.deleteMessage(chatId, messageId)) {
+      return false;
+    }
+
+    if (this.deps.store.messagesPage) {
+      const page = this.deps.store.messagesPage(chatId, { limit: Math.max(INITIAL_PAGE_SIZE, this.state.get().messages.length) });
+      this.oldestSeq = page.oldestSeq;
+      this.state.set((state) => ({ ...state, messages: page.messages, hasOlder: page.hasOlder, error: null }));
+    } else {
+      let end = start + 1;
+      if (all[start]!.role === "user") {
+        while (end < all.length && all[end]!.role !== "user") end += 1;
+      }
+      const next = [...all.slice(0, start), ...all.slice(end)];
+      this.state.set((state) => ({ ...state, messages: next, error: null }));
+    }
+    this.touch({});
+    return true;
   }
 
   /** Manually compact the current conversation into a concise summary checkpoint. */
@@ -420,7 +507,8 @@ export class LocalConversation {
         const rootShell = agent?.rootShell?.() ?? null;
         const accessibility = agent?.accessibility?.() ?? null;
         const deviceFiles = agent?.deviceFiles?.() ?? null;
-        const builtins = agent ? activeBuiltinTools(currentSkills, { rootShell, accessibility, deviceFiles }) : [];
+        const allowRunJs = agent?.allowRunJs ?? true;
+        const builtins = agent ? activeBuiltinTools(currentSkills, { rootShell, accessibility, deviceFiles, allowRunJs }) : [];
         const builtinByName = new Map(builtins.map((spec) => [spec.def.name, spec]));
         const mcpBindings = agent ? buildMcpToolBindings(currentMcp) : [];
         const mcpByName = new Map(mcpBindings.map((binding) => [binding.callName, binding]));
@@ -434,6 +522,7 @@ export class LocalConversation {
             hasRootShell: Boolean(rootShell?.supported),
             hasAccessibility: Boolean(accessibility?.supported),
             deviceFilesStatus: deviceFiles?.supported ? (agent.deviceFilesStatus?.() ?? null) : null,
+            allowRunJs,
           })
           : undefined;
 

@@ -14,7 +14,7 @@ import { needsUser, type Machine } from "@/machines/types";
 import { makerOf } from "@/models/makers";
 import { LAN_TEMPORARY_PROJECT, type LanModelCatalog, type LanThinking } from "@/racp";
 import { space, type, useTheme } from "@/theme";
-import { Choice, Composer, Dock, LINE, type ComposerHandle } from "@/ui/Composer";
+import { Choice, Composer, Dock, LINE } from "@/ui/Composer";
 import { Button, Empty, GlassGroup, HAIR, IconButton, Row } from "@/ui/controls";
 import { Decision, canDecide } from "@/ui/Decision";
 import { Icon } from "@/ui/Icon";
@@ -105,9 +105,14 @@ function Talk({ link, machine, sessionId }: { link: MachineLink; machine: Machin
   const top = useBarInset();
   const wide = useWide();
   const list = useRef<TranscriptHandle>(null);
-  const composer = useRef<ComposerHandle>(null);
   const [foot, setFoot] = useState(LINE);
   const [sheet, setSheet] = useState<"more" | "rename" | "model" | "moveProject" | "switch" | "workspace" | "remove" | null>(null);
+  const pendingResendRef = useRef<
+    | { kind: "edit"; messageId: string; text: string; done(confirmed: boolean): void }
+    | { kind: "regenerate"; messageId: string }
+    | null
+  >(null);
+  const [resendConfirmOpen, setResendConfirmOpen] = useState(false);
   const otherWaiting = useOtherWaitingCount(machine.id, sessionId);
   useEffect(() => {
     const first = takeOver(sessionId);
@@ -129,6 +134,7 @@ function Talk({ link, machine, sessionId }: { link: MachineLink; machine: Machin
   const canMoveProject = online && link.supports("session/moveProject");
   const canFork = online && link.supports("session/fork");
   const canCompact = online && link.supports("session/compact");
+  const canEditMessages = online && link.supports("session/deleteMessage");
   const sessionNote = [machine.name, known ? known.projectLabel ?? t("temporary") : ""].filter(Boolean).join(" · ");
 
   const archiveOrRestore = () => {
@@ -168,12 +174,60 @@ function Talk({ link, machine, sessionId }: { link: MachineLink; machine: Machin
     router.push(`/new?on=${encodeURIComponent(machine.id)}&project=${encodeURIComponent(project)}`);
   };
 
-  const forkCurrent = () => {
+  const forkCurrent = (throughMessageId?: string) => {
     close();
     void Haptics.selectionAsync();
-    void talk.fork().then((nextId) => {
+    const title = throughMessageId ? t("branchTitle", { title: session?.title || t("untitled") }) : undefined;
+    void talk.fork(throughMessageId ? { ...(title ? { title } : {}), throughMessageId } : undefined).then((nextId) => {
       toast(t("forkedToast"));
       router.replace(`/s/${encodeURIComponent(machine.id)}/${encodeURIComponent(nextId)}`);
+    }, report);
+  };
+
+  const requestEditMessage = (messageId: string, text: string): Promise<boolean> =>
+    new Promise<boolean>((resolve) => {
+      if (pendingResendRef.current?.kind === "edit") pendingResendRef.current.done(false);
+      pendingResendRef.current = { kind: "edit", messageId, text, done: resolve };
+      setResendConfirmOpen(true);
+    });
+
+  const requestRegenerate = (messageId: string) => {
+    if (pendingResendRef.current?.kind === "edit") pendingResendRef.current.done(false);
+    pendingResendRef.current = { kind: "regenerate", messageId };
+    setResendConfirmOpen(true);
+  };
+
+  const closeResendConfirm = () => {
+    const current = pendingResendRef.current;
+    setResendConfirmOpen(false);
+    queueMicrotask(() => {
+      if (pendingResendRef.current === current) {
+        pendingResendRef.current = null;
+        if (current?.kind === "edit") current.done(false);
+      }
+    });
+  };
+
+  const confirmResend = () => {
+    const current = pendingResendRef.current;
+    pendingResendRef.current = null;
+    if (!current) return;
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    list.current?.latest();
+    if (current.kind === "edit") {
+      void talk.editMessage(current.messageId, current.text).then(
+        (ok) => current.done(ok),
+        (error) => { report(error); current.done(false); },
+      );
+    } else {
+      void talk.regenerate(current.messageId).catch(report);
+    }
+  };
+
+  const handleDeleteMessage = (messageId: string) => {
+    void Haptics.selectionAsync();
+    void talk.deleteMessage(messageId).then((deleted) => {
+      if (deleted) toast(t("deletedToast"));
     }, report);
   };
 
@@ -228,7 +282,21 @@ function Talk({ link, machine, sessionId }: { link: MachineLink; machine: Machin
         ? <View style={{ flex: 1, justifyContent: "center" }}><ActivityIndicator accessibilityLabel={t("loading")} color={c.ink3} /></View>
         : (
           <MediaProvider caller={link} scope={machine.id} sessionId={sessionId} projectId={known?.projectId ?? null}>
-            <Transcript ref={list} entries={entries} top={top} bottom={foot} onOlder={state.hasOlder ? () => void talk.loadOlder() : undefined} footer={state.hasOlder ? <ActivityIndicator accessibilityLabel={t("older")} color={c.ink3} style={{ padding: space.l }} /> : null} onRetry={(id) => void talk.retry(id)} onDiscard={(id) => talk.discard(id)} onReuse={!closed && online && view ? (text) => composer.current?.setText(text) : undefined} />
+            <Transcript
+              ref={list}
+              entries={entries}
+              busy={busy}
+              top={top}
+              bottom={foot}
+              onOlder={state.hasOlder ? () => void talk.loadOlder() : undefined}
+              footer={state.hasOlder ? <ActivityIndicator accessibilityLabel={t("older")} color={c.ink3} style={{ padding: space.l }} /> : null}
+              onRetry={(id) => void talk.retry(id)}
+              onDiscard={(id) => talk.discard(id)}
+              onEditMessage={!closed && canEditMessages && view ? requestEditMessage : undefined}
+              onDeleteMessage={!closed && canEditMessages && view ? handleDeleteMessage : undefined}
+              onRegenerateMessage={!closed && canEditMessages && view ? requestRegenerate : undefined}
+              onForkMessage={canFork && view ? (messageId) => forkCurrent(messageId) : undefined}
+            />
           </MediaProvider>
         )}
       <Dock dense={decision !== null} onSize={setFoot}>
@@ -237,7 +305,7 @@ function Talk({ link, machine, sessionId }: { link: MachineLink; machine: Machin
         {view?.queue.length ? <Queue talk={talk} items={view.queue} /> : null}
         {view?.waiting && !decision && !closed ? <Notice icon="lock" text={t("needApprover")} /> : null}
         {closed ? <Notice {...closed} /> : decision ?? (
-          <Composer ref={composer} id={sessionId} expanded={sheet === "model"} placeholder={view?.activeTurnId ? t("followUp") : t("message")} disabled={!online || !view} onSend={(text) => { list.current?.latest(); void talk.send(text); }} onStop={view?.activeTurnId && online ? () => void talk.stop().catch(report) : undefined}>
+          <Composer id={sessionId} expanded={sheet === "model"} placeholder={view?.activeTurnId ? t("followUp") : t("message")} disabled={!online || !view} onSend={(text) => { list.current?.latest(); void talk.send(text); }} onStop={view?.activeTurnId && online ? () => void talk.stop().catch(report) : undefined}>
             {(short) => (
               <>
                 {view?.canSelectModel ? (
@@ -303,7 +371,7 @@ function Talk({ link, machine, sessionId }: { link: MachineLink; machine: Machin
             <Row icon="rename" title={t("rename")} onPress={() => setSheet("rename")} />
             <Row icon={session.pinned ? "unpin" : "pin"} title={t(session.pinned ? "unpin" : "pin")} onPress={() => { close(); const next = !session.pinned; void talk.organize({ pinned: next }).then(() => toast(t(next ? "pinnedToast" : "unpinnedToast")), report); }} />
             {canMoveProject && !closed ? <Row icon="folderMove" title={t("moveProject")} onPress={() => setSheet("moveProject")} /> : null}
-            {canFork ? <Row icon="branch" title={t("forkSession")} onPress={forkCurrent} /> : null}
+            {canFork ? <Row icon="branch" title={t("forkSession")} onPress={() => forkCurrent()} /> : null}
             {canCompact && !closed && !busy ? <Row icon="compact" title={t("compactContext")} onPress={compactCurrent} /> : null}
             <Row last={!canDelete} icon={session.archived ? "restore" : "archive"} title={t(session.archived ? "restore" : "archive")} onPress={archiveOrRestore} />
             {canDelete ? <Row last danger icon="remove" title={t("deleteChat")} onPress={() => setSheet("remove")} /> : null}
@@ -325,6 +393,7 @@ function Talk({ link, machine, sessionId }: { link: MachineLink; machine: Machin
             onPick={(projectId, label) => void talk.moveProject(projectId, projectId ? label : null).then(() => toast(t("movedProjectToast", { name: label })), report)}
           />
           <Confirm open={sheet === "remove"} title={t("deleteChat")} text={t("deleteChatConfirm")} action={t("deleteIt")} onClose={close} onConfirm={removeSession} />
+          <Confirm open={resendConfirmOpen} title={t("resendConfirmTitle")} text={t("resendConfirmBody")} action={t("resendConfirmAction")} onClose={closeResendConfirm} onConfirm={confirmResend} />
           <RenameSheet open={sheet === "rename"} value={session.title} onClose={close} onSave={(name) => void talk.organize({ name }).then(() => toast(t("renamedToast")), report)} />
         </>
       ) : null}

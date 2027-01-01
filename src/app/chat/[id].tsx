@@ -1,7 +1,7 @@
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Share, Text, View } from "react-native";
 
 import { errorText, t } from "@/i18n";
@@ -15,6 +15,7 @@ import { formatTokenCount } from "@/models/models-dev";
 import {
   archiveChat,
   defaultApprovalPolicy,
+  ensureModelsDevCatalog,
   exportLocalChatJson,
   exportLocalChatMarkdown,
   forkChat,
@@ -30,7 +31,7 @@ import {
 } from "@/models/registry";
 import type { ApprovalPolicy, ChatMessage } from "@/models/types";
 import { radius, space, type, useTheme } from "@/theme";
-import { Choice, Composer, Dock, LINE, type ComposerHandle } from "@/ui/Composer";
+import { Choice, Composer, Dock, LINE } from "@/ui/Composer";
 import { Empty, GlassGroup, Row, Segmented } from "@/ui/controls";
 import { MediaProvider } from "@/ui/ImageViewer";
 import { LocalDecision } from "@/ui/LocalDecision";
@@ -94,18 +95,24 @@ function Talk({ talk }: { talk: LocalConversation }) {
   const state = useStoreInSteps(talk.state);
   const services = useStore(providers);
   const catalog = useStore(modelsDevStatus);
+  useEffect(() => { ensureModelsDevCatalog(); }, []);
   const fallbackPolicy = useStore(defaultApprovalPolicy);
   const top = useBarInset();
   const wide = useWide();
   const list = useRef<TranscriptHandle>(null);
-  const composer = useRef<ComposerHandle>(null);
   const [foot, setFoot] = useState(LINE);
   const [sheet, setSheet] = useState<"more" | "rename" | "model" | "switch" | "remove" | null>(null);
+  const pendingResendRef = useRef<
+    | { kind: "edit"; messageId: string; text: string; done(confirmed: boolean): void }
+    | { kind: "regenerate"; messageId: string }
+    | null
+  >(null);
+  const [resendConfirmOpen, setResendConfirmOpen] = useState(false);
   const entries = useMemo(() => localEntries(state), [state]);
   const { chat, live, liveThinking, step, approval, hasOlder } = state;
   const provider = services.find((p) => p.id === chat.model.providerId) ?? null;
-  const meta = useMemo(() => lookupModelMeta(chat.model.modelId, provider), [chat.model.modelId, provider, catalog.fetchedAt]);
-  const ctxUsage = useMemo(() => talk.contextUsage(), [state.messages, chat.model.modelId, catalog.fetchedAt, talk]);
+  const meta = useMemo(() => lookupModelMeta(chat.model.modelId, provider), [chat.model.modelId, provider, catalog]);
+  const ctxUsage = useMemo(() => talk.contextUsage(), [state.messages, chat.model.modelId, catalog, talk]);
   const pct = Math.min(100, Math.round(ctxUsage.ratio * 100));
   const specLine = [
     `${formatTokenCount(meta.contextWindow)} ${t("modelCtxShort")}`,
@@ -145,13 +152,59 @@ function Talk({ talk }: { talk: LocalConversation }) {
     }
   };
 
-  const doFork = () => {
+  const doFork = (throughMessageId?: string) => {
     close();
     void Haptics.selectionAsync();
-    const forkedId = forkChat(chat.id);
+    const title = throughMessageId ? t("branchTitle", { title: chat.title || t("untitled") }) : undefined;
+    const forkedId = forkChat(chat.id, {
+      ...(title ? { title } : {}),
+      ...(throughMessageId ? { throughMessageId } : {}),
+    });
     if (!forkedId) return;
     toast(t("forkedToast"));
     router.replace(`/chat/${forkedId}`);
+  };
+
+  const requestEditMessage = (messageId: string, text: string): Promise<boolean> =>
+    new Promise<boolean>((resolve) => {
+      if (pendingResendRef.current?.kind === "edit") pendingResendRef.current.done(false);
+      pendingResendRef.current = { kind: "edit", messageId, text, done: resolve };
+      setResendConfirmOpen(true);
+    });
+
+  const requestRegenerate = (messageId: string) => {
+    if (pendingResendRef.current?.kind === "edit") pendingResendRef.current.done(false);
+    pendingResendRef.current = { kind: "regenerate", messageId };
+    setResendConfirmOpen(true);
+  };
+
+  const closeResendConfirm = () => {
+    const current = pendingResendRef.current;
+    setResendConfirmOpen(false);
+    queueMicrotask(() => {
+      if (pendingResendRef.current === current) {
+        pendingResendRef.current = null;
+        if (current?.kind === "edit") current.done(false);
+      }
+    });
+  };
+
+  const confirmResend = () => {
+    const current = pendingResendRef.current;
+    pendingResendRef.current = null;
+    if (!current) return;
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    list.current?.latest();
+    if (current.kind === "edit") {
+      void talk.editMessage(current.messageId, current.text).then((ok) => current.done(ok), () => current.done(false));
+    } else {
+      void talk.regenerate(current.messageId);
+    }
+  };
+
+  const handleDeleteMessage = (messageId: string) => {
+    void Haptics.selectionAsync();
+    if (talk.deleteMessage(messageId)) toast(t("deletedToast"));
   };
 
   const doCompact = () => {
@@ -191,12 +244,16 @@ function Talk({ talk }: { talk: LocalConversation }) {
             <Transcript
               ref={list}
               entries={entries}
+              busy={busy}
               top={top}
               bottom={foot}
               onOlder={hasOlder ? () => talk.loadOlder() : undefined}
               footer={hasOlder ? <ActivityIndicator accessibilityLabel={t("older")} color={c.ink3} style={{ padding: space.l }} /> : null}
               onRetry={() => void talk.retry()}
-              onReuse={!archived ? (text) => composer.current?.setText(text) : undefined}
+              onEditMessage={!archived ? requestEditMessage : undefined}
+              onDeleteMessage={!archived ? handleDeleteMessage : undefined}
+              onRegenerateMessage={!archived ? requestRegenerate : undefined}
+              onForkMessage={(messageId) => doFork(messageId)}
             />
           </MediaProvider>
           <Dock onSize={setFoot}>
@@ -205,7 +262,7 @@ function Talk({ talk }: { talk: LocalConversation }) {
             ) : approval ? (
               <LocalDecision approval={approval} onDecide={(decision) => talk.decide(approval.requestId, decision)} />
             ) : (
-              <Composer ref={composer} id={chat.id} expanded={sheet === "model"} placeholder={t("message")} disabled={busy} onSend={(text) => { list.current?.latest(); void talk.send(text); }} onStop={busy ? () => talk.stop() : undefined}>
+              <Composer id={chat.id} expanded={sheet === "model"} placeholder={t("message")} disabled={busy} onSend={(text) => { list.current?.latest(); void talk.send(text); }} onStop={busy ? () => talk.stop() : undefined}>
                 {(short) => <Choice short={short} mark={maker ? <ServiceMark id={maker} size={15} color={c.ink2} /> : null} name={t("model")} label={chat.model.modelId} disabled={busy} onPress={() => setSheet("model")} />}
               </Composer>
             )}
@@ -246,7 +303,7 @@ function Talk({ talk }: { talk: LocalConversation }) {
         </View>
         <Row icon="folder" more title={t("localWorkspace")} onPress={() => { close(); router.push("/workspace"); }} />
         <Row icon="compact" title={t("compactContext")} onPress={doCompact} />
-        <Row icon="branch" title={t("forkSession")} onPress={doFork} />
+        <Row icon="branch" title={t("forkSession")} onPress={() => doFork()} />
         <Row icon="download" title={t("exportMarkdown")} onPress={() => void doExport("md")} />
         <Row icon="code" title={t("exportJson")} onPress={() => void doExport("json")} />
         <Row icon={chat.pinned ? "unpin" : "pin"} title={t(chat.pinned ? "unpin" : "pin")} onPress={() => { close(); const next = !chat.pinned; pinChat(chat.id, next); toast(t(next ? "pinnedToast" : "unpinnedToast")); }} />
@@ -255,6 +312,7 @@ function Talk({ talk }: { talk: LocalConversation }) {
         <Row last danger icon="remove" title={t("deleteChat")} onPress={() => setSheet("remove")} />
       </Sheet>
       <Confirm open={sheet === "remove"} title={t("deleteChat")} text={t("deleteChatConfirm")} action={t("deleteIt")} onClose={close} onConfirm={() => { if (wide) router.replace("/"); else router.dismissTo("/"); removeChat(chat.id); toast(t("deletedToast")); }} />
+      <Confirm open={resendConfirmOpen} title={t("resendConfirmTitle")} text={t("resendConfirmBody")} action={t("resendConfirmAction")} onClose={closeResendConfirm} onConfirm={confirmResend} />
       <RenameSheet open={sheet === "rename"} value={chat.title} onClose={close} onSave={(name) => { renameChat(chat.id, name); toast(t("renamedToast")); }} />
     </View>
   );

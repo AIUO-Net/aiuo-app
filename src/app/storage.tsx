@@ -1,6 +1,6 @@
 import * as Clipboard from "expo-clipboard";
 import { useFocusEffect, useRouter } from "expo-router";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ScrollView, Share, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -10,6 +10,7 @@ import { formatBytes } from "@/machines/tool-presentation";
 import {
   clearLocalWorkspace,
   clearOfflineRemoteCache,
+  ensureModelsDevCatalog,
   exportAllLocalBackup,
   localStorageStats,
   modelsDevStatus,
@@ -32,6 +33,7 @@ export default function StorageScreen() {
   const insets = useSafeAreaInsets();
   const [stats, setStats] = useState<StorageStats>(() => localStorageStats());
   const catalog = useStore(modelsDevStatus);
+  useEffect(() => { ensureModelsDevCatalog(); }, []);
   const [syncingCatalog, setSyncingCatalog] = useState(false);
   const [confirm, setConfirm] = useState<"prune" | "workspace" | "cache" | null>(null);
 
@@ -58,7 +60,7 @@ export default function StorageScreen() {
   const shareBackup = async () => {
     const json = exportAllLocalBackup();
     try {
-      await Share.share({ message: json, title: "AIUO Backup (JSON)" });
+      await Share.share({ message: json, title: t("exportBackupTitle") });
     } catch {
       await Clipboard.setStringAsync(json);
       toast(t("copied"));

@@ -757,9 +757,17 @@ export function createDeleteFileTool(deviceFiles: DeviceFilesExecutor): BuiltinT
 
 export function activeBuiltinTools(
   skills: readonly SkillRecord[],
-  options?: { rootShell?: ShellExecutor | null; accessibility?: AccessibilityExecutor | null; deviceFiles?: DeviceFilesExecutor | null },
+  options?: {
+    rootShell?: ShellExecutor | null;
+    accessibility?: AccessibilityExecutor | null;
+    deviceFiles?: DeviceFilesExecutor | null;
+    allowRunJs?: boolean;
+  },
 ): BuiltinToolSpec[] {
-  const list: BuiltinToolSpec[] = [...CORE_BUILTIN_TOOLS];
+  const allowRunJs = options?.allowRunJs ?? true;
+  const list: BuiltinToolSpec[] = allowRunJs
+    ? [...CORE_BUILTIN_TOOLS]
+    : CORE_BUILTIN_TOOLS.filter((spec) => spec !== RUN_JS_TOOL);
   if (options?.deviceFiles?.supported) {
     list.push(createListDirTool(options.deviceFiles));
     list.push(createDeleteFileTool(options.deviceFiles));

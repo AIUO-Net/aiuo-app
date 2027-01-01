@@ -1,14 +1,14 @@
 import { useImperativeHandle, useMemo, useRef, useState, type ReactElement, type Ref } from "react";
-import { FlatList, Linking, Pressable, Text, View, useWindowDimensions, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
+import { FlatList, Linking, Pressable, Text, TextInput, View, useWindowDimensions, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import Animated, { FadeIn, FadeOut, ZoomOut, withTiming } from "react-native-reanimated";
 
-import { t } from "@/i18n";
+import { joinLabel, t } from "@/i18n";
 import type { HostedSearch, RichAttachment, RichMessage } from "@/machines/messages";
 import { buildToolPresentation, formatBytes, formatDuration, type ToolImage } from "@/machines/tool-presentation";
 import type { Block } from "@/machines/transcript";
 import { mono, radius, space, type, useTheme } from "@/theme";
 
-import { GlassButton, HAIR, IconButton } from "./controls";
+import { GlassButton, HAIR, IconButton, useFieldLook } from "./controls";
 import { Icon } from "./Icon";
 import { ResolvedImage } from "./ImageViewer";
 import { CopyButton, Markdown } from "./Markdown";
@@ -118,11 +118,128 @@ function MentionChips({ message }: { message: RichMessage }) {
   );
 }
 
-function Bubble({ text, message, faint, onReuse }: { text: string; message?: RichMessage; faint?: boolean; onReuse?: ((text: string) => void) | undefined }) {
+function Bubble({
+  text,
+  message,
+  faint,
+  busy,
+  onEditMessage,
+  onDeleteMessage,
+}: {
+  text: string;
+  message?: RichMessage;
+  faint?: boolean;
+  busy?: boolean;
+  onEditMessage?: ((messageId: string, text: string) => Promise<boolean> | boolean | void) | undefined;
+  onDeleteMessage?: ((messageId: string) => void) | undefined;
+}) {
   const { c } = useTheme();
+  const look = useFieldLook();
   const [showActions, setShowActions] = useState(false);
+  const editable = Boolean(message && !message.sessionMessage && !faint);
+  const editSeed = (editable && message?.command) || text;
+  const [editing, setEditing] = useState(false);
+  const [editValue, setEditValue] = useState(editSeed);
+  const [retrying, setRetrying] = useState(false);
   const display = (message?.command && (message.skillMentions?.length || message.agentMentions?.length)) ? message.command : text;
   const attachments = message?.attachments;
+  const canSubmit = Boolean(editValue.trim() || attachments?.length) && !busy && !retrying;
+
+  const beginEdit = () => {
+    if (!editable || !onEditMessage || busy) return;
+    setEditValue(editSeed);
+    setShowActions(false);
+    setEditing(true);
+  };
+
+  const cancelEdit = () => {
+    setEditValue(editSeed);
+    setEditing(false);
+  };
+
+  const submitEdit = async () => {
+    if (!message || !onEditMessage || !canSubmit) return;
+    const next = editValue.trim();
+    setRetrying(true);
+    try {
+      const saved = await onEditMessage(message.id, next);
+      if (saved !== false) setEditing(false);
+    } finally {
+      setRetrying(false);
+    }
+  };
+
+  if (editing && editable) {
+    return (
+      <View style={{ width: "100%", alignItems: "flex-end", gap: space.xs }}>
+        {attachments?.length ? <AttachmentsRow attachments={attachments} align="flex-end" /> : null}
+        <View
+          style={{
+            width: "100%",
+            backgroundColor: c.fill,
+            borderRadius: radius.l,
+            borderCurve: "continuous",
+            borderWidth: 1.5,
+            borderColor: c.ink,
+            paddingHorizontal: space.m + 2,
+            paddingTop: space.s + 2,
+            paddingBottom: space.s,
+            gap: space.s,
+          }}
+        >
+          <TextInput
+            accessibilityLabel={t("editMessage")}
+            {...look}
+            value={editValue}
+            onChangeText={setEditValue}
+            multiline
+            autoFocus
+            editable={!retrying}
+            textAlignVertical="top"
+            style={[type.body, { color: c.ink, lineHeight: 24, minHeight: 56, maxHeight: 240, padding: 0 }]}
+          />
+          <View style={{ flexDirection: "row", justifyContent: "flex-end", alignItems: "center", gap: space.s }}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t("cancel")}
+              disabled={retrying}
+              onPress={cancelEdit}
+              style={({ pressed }) => ({
+                minHeight: 34,
+                paddingHorizontal: space.m,
+                borderRadius: radius.m,
+                alignItems: "center",
+                justifyContent: "center",
+                opacity: retrying ? 0.45 : pressed ? 0.7 : 1,
+              })}
+            >
+              <Text style={[type.label, { color: c.ink2 }]}>{t("cancel")}</Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={retrying ? t("retryingEdit") : t("retryEdit")}
+              disabled={!canSubmit}
+              onPress={() => void submitEdit()}
+              style={({ pressed }) => ({
+                minHeight: 34,
+                paddingHorizontal: space.l,
+                borderRadius: radius.m,
+                alignItems: "center",
+                justifyContent: "center",
+                backgroundColor: canSubmit ? c.ink : c.pressed,
+                opacity: pressed && canSubmit ? 0.82 : 1,
+              })}
+            >
+              <Text style={[type.label, { color: canSubmit ? c.onInk : c.ink3 }]}>
+                {retrying ? t("retryingEdit") : t("retryEdit")}
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+      </View>
+    );
+  }
+
   return (
     <View style={{ alignSelf: "flex-end", alignItems: "flex-end", maxWidth: "88%", gap: space.xs, opacity: faint ? 0.6 : 1 }}>
       {attachments?.length ? <AttachmentsRow attachments={attachments} align="flex-end" /> : null}
@@ -134,8 +251,20 @@ function Bubble({ text, message, faint, onReuse }: { text: string; message?: Ric
       ) : null}
       {showActions && display.trim() ? (
         <Animated.View entering={FadeIn.duration(140)} exiting={FadeOut.duration(100)} style={{ flexDirection: "row", alignItems: "center", marginRight: -space.xs, marginBottom: -space.xs }}>
-          {onReuse ? <IconButton name="compose" label={t("reusePrompt")} size={15} color={c.ink2} onPress={() => { setShowActions(false); onReuse(display); }} /> : null}
-          <CopyButton text={display} size={15} />
+          <CopyButton text={text} size={15} />
+          {editable && onEditMessage ? (
+            <IconButton name="rename" label={t("editMessage")} size={15} color={c.ink2} disabled={busy} onPress={beginEdit} />
+          ) : null}
+          {editable && onDeleteMessage && message ? (
+            <IconButton
+              name="remove"
+              label={t("deleteMessage")}
+              size={15}
+              color={c.danger}
+              disabled={busy}
+              onPress={() => { setShowActions(false); onDeleteMessage(message.id); }}
+            />
+          ) : null}
         </Animated.View>
       ) : null}
     </View>
@@ -267,7 +396,7 @@ function ToolStepCard({
       <Pressable
         accessibilityRole={hasDetails ? "button" : "text"}
         accessibilityState={hasDetails ? { expanded: open } : undefined}
-        accessibilityLabel={[toolWord(name), step.summary, failed ? t("stepFailed") : ""].filter(Boolean).join("，")}
+        accessibilityLabel={joinLabel(toolWord(name), step.summary, failed ? t("stepFailed") : "")}
         disabled={!hasDetails}
         onPress={() => setOpen((v) => !v)}
         hitSlop={4}
@@ -356,7 +485,7 @@ function Steps({ block, open, toggle }: { block: Extract<Block, { kind: "steps" 
     <View style={{ gap: space.xs }}>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={[t("steps", { count: block.tools }), ...new Set(block.names.map(toolWord)), failed].filter(Boolean).join("，")}
+        accessibilityLabel={joinLabel(t("steps", { count: block.tools }), ...new Set(block.names.map(toolWord)), failed)}
         accessibilityState={{ expanded: open }}
         onPress={toggle}
         hitSlop={8}
@@ -403,14 +532,21 @@ function AssistantMessage({
   note,
   copy,
   generatedImages,
+  busy,
+  onForkMessage,
+  onRegenerateMessage,
 }: {
   message: RichMessage;
   note?: string;
   copy?: string;
   generatedImages?: readonly ToolImage[];
+  busy?: boolean;
+  onForkMessage?: ((messageId: string) => void) | undefined;
+  onRegenerateMessage?: ((messageId: string) => void) | undefined;
 }) {
   const { c } = useTheme();
   const statusNote = note ?? (message.outputTruncated ? t("cutOff") : message.status === "aborted" ? t("stopped") : undefined);
+  const complete = Boolean(copy && !message.errorMessage);
   const metaParts = [
     message.responseModelId ?? message.modelId ?? "",
     message.usage?.totalTokens ? t("tokensUsed", { count: formatTokens(message.usage.totalTokens) }) : "",
@@ -432,10 +568,16 @@ function AssistantMessage({
       ) : null}
       {statusNote ? <Text style={[type.note, { color: c.ink2 }]}>{statusNote}</Text> : null}
       {(copy || metaParts.length > 0) ? (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space.s, marginLeft: copy ? -space.m : 0, marginBottom: copy ? -space.s : 0 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs, marginLeft: copy ? -space.m : 0, marginBottom: copy ? -space.s : 0 }}>
           {copy ? <CopyButton text={copy} /> : null}
+          {complete && onForkMessage ? (
+            <IconButton name="branch" label={t("forkResponse")} size={15} color={c.ink2} onPress={() => onForkMessage(message.id)} />
+          ) : null}
+          {complete && onRegenerateMessage ? (
+            <IconButton name="retry" label={t("regenerate")} size={15} color={c.ink2} disabled={busy} onPress={() => onRegenerateMessage(message.id)} />
+          ) : null}
           {metaParts.length ? (
-            <Text numberOfLines={1} style={[type.note, { color: c.ink3, fontSize: 11.5, flex: 1, fontVariant: ["tabular-nums"] }]}>
+            <Text numberOfLines={1} style={[type.note, { color: c.ink3, fontSize: 11.5, flex: 1, marginLeft: copy ? space.xs : 0, fontVariant: ["tabular-nums"] }]}>
               {metaParts.join(" · ")}
             </Text>
           ) : null}
@@ -489,8 +631,34 @@ export type TranscriptHandle = { /** Back to the end, and along with it from the
  * follows only when they are at the end. It fills the screen; `top` and
  * `bottom` are what floats over it there.
  */
-export function Transcript({ ref, entries, footer, onOlder, onRetry, onDiscard, onReuse, top, bottom }: {
-  ref?: Ref<TranscriptHandle>; entries: readonly Entry[]; footer?: ReactElement | null; onOlder?: (() => void) | undefined; onRetry?(id: string): void; onDiscard?(id: string): void; onReuse?: ((text: string) => void) | undefined; top: number; bottom: number;
+export function Transcript({
+  ref,
+  entries,
+  footer,
+  busy,
+  onOlder,
+  onRetry,
+  onDiscard,
+  onEditMessage,
+  onDeleteMessage,
+  onRegenerateMessage,
+  onForkMessage,
+  top,
+  bottom,
+}: {
+  ref?: Ref<TranscriptHandle>;
+  entries: readonly Entry[];
+  footer?: ReactElement | null;
+  busy?: boolean;
+  onOlder?: (() => void) | undefined;
+  onRetry?(id: string): void;
+  onDiscard?(id: string): void;
+  onEditMessage?: ((messageId: string, text: string) => Promise<boolean> | boolean | void) | undefined;
+  onDeleteMessage?: ((messageId: string) => void) | undefined;
+  onRegenerateMessage?: ((messageId: string) => void) | undefined;
+  onForkMessage?: ((messageId: string) => void) | undefined;
+  top: number;
+  bottom: number;
 }) {
   const { c } = useTheme();
   const list = useRef<FlatList<Entry>>(null);
@@ -547,10 +715,21 @@ export function Transcript({ ref, entries, footer, onOlder, onRetry, onDiscard, 
 
   const draw = (entry: Entry, index: number) => {
     switch (entry.kind) {
-      case "user": return <Bubble text={entry.message.text} message={entry.message} onReuse={onReuse} />;
+      case "user": return (
+        <Bubble
+          text={entry.message.text}
+          message={entry.message}
+          busy={busy}
+          onEditMessage={onEditMessage}
+          onDeleteMessage={onDeleteMessage}
+        />
+      );
       case "text": return (
         <AssistantMessage
           message={entry.message}
+          busy={busy}
+          onForkMessage={onForkMessage}
+          onRegenerateMessage={onRegenerateMessage}
           {...(entry.note ? { note: entry.note } : {})}
           {...(entry.copy ? { copy: entry.copy } : {})}
           {...(entry.generatedImages ? { generatedImages: entry.generatedImages } : {})}
@@ -608,10 +787,22 @@ export function Transcript({ ref, entries, footer, onOlder, onRetry, onDiscard, 
     }
   };
 
+  const listExtra = useMemo(
+    () => ({
+      opened,
+      busy: Boolean(busy),
+      canEdit: Boolean(onEditMessage),
+      canDelete: Boolean(onDeleteMessage),
+      canFork: Boolean(onForkMessage),
+      canRegenerate: Boolean(onRegenerateMessage),
+    }),
+    [opened, busy, onEditMessage, onDeleteMessage, onForkMessage, onRegenerateMessage],
+  );
+
   return (
     <View style={{ flex: 1 }}>
       <FlatList<Entry>
-        ref={list} inverted data={newest} keyExtractor={(entry?: Entry) => entry?.id ?? "end"} extraData={opened} removeClippedSubviews={false}
+        ref={list} inverted data={newest} keyExtractor={(entry?: Entry) => entry?.id ?? "end"} extraData={listExtra} removeClippedSubviews={false}
         renderItem={({ item, index }) => {
           const above = entries[entries.length - index - 2];
           // Work and its answer belong together; a new request starts a new part.

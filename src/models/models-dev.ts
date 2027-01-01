@@ -2,7 +2,7 @@ import type { StreamFetch } from "./service";
 import type { Provider } from "./types";
 
 export const MODELS_DEV_API_URL = "https://models.dev/api.json";
-export const MODELS_DEV_TIMEOUT_MS = 12_000;
+export const MODELS_DEV_TIMEOUT_MS = 30_000;
 export const DEFAULT_CONTEXT_WINDOW = 128_000;
 export const DEFAULT_MAX_OUTPUT_TOKENS = 8_192;
 
@@ -26,7 +26,7 @@ export type ModelMetadata = {
   cost?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number };
 };
 
-/** Compact serialized form stored in SQLite so the full models.dev catalog stays tiny (~250 KB). */
+/** Compact serialized form stored in SQLite so the full models.dev catalog stays fast and small. */
 export type CompactCatalogRecord = {
   /** providerKey */
   p: string;
@@ -57,7 +57,70 @@ export type ModelsDevSnapshot = {
   fetchedAt: number;
   providerCount: number;
   records: CompactCatalogRecord[];
+  /** Normalized provider API endpoints (`providerKey -> apiUrl`) extracted from models.dev. */
+  providerApis?: Record<string, string>;
 };
+
+/** Compact tuple-encoded snapshot bundled into the app at build time (`scripts/sync-models-dev.mjs`). */
+export type BundledModelsDevPayload = {
+  fetchedAt: number;
+  providers: readonly string[];
+  providerApis?: Readonly<Record<string, string>>;
+  rows: ReadonlyArray<readonly (string | number)[]>;
+};
+
+const BUNDLED_MODALITIES = ["image", "audio", "video", "pdf"] as const;
+
+/** Decode a compact build-time models.dev snapshot into the runtime catalog snapshot. */
+export function decodeBundledSnapshot(payload: BundledModelsDevPayload): ModelsDevSnapshot {
+  const records: CompactCatalogRecord[] = [];
+  for (const row of payload.rows) {
+    const providerIdx = typeof row[0] === "number" ? row[0] : -1;
+    const providerKey = payload.providers[providerIdx];
+    const modelId = typeof row[1] === "string" ? row[1] : "";
+    const contextWindow = typeof row[2] === "number" ? row[2] : 0;
+    const maxOutputTokens = typeof row[3] === "number" ? row[3] : 0;
+    const flags = typeof row[4] === "number" ? row[4] : 0;
+    const inputLimit = typeof row[5] === "number" ? row[5] : 0;
+    const thinkingMask = typeof row[6] === "number" ? row[6] : 0;
+    if (!providerKey || !modelId || !contextWindow || !maxOutputTokens) continue;
+
+    const reasoning = (flags & 1) !== 0;
+    const toolCall = (flags & 2) !== 0;
+    const mi: string[] = ["text"];
+    for (let i = 0; i < BUNDLED_MODALITIES.length; i += 1) {
+      if ((flags & (1 << (i + 2))) !== 0) mi.push(BUNDLED_MODALITIES[i]!);
+    }
+
+    let tl: ThinkingLevel[] | undefined;
+    if (reasoning && thinkingMask > 0) {
+      const levels: ThinkingLevel[] = [];
+      for (let i = 0; i < THINKING_LEVELS.length; i += 1) {
+        if ((thinkingMask & (1 << i)) !== 0) levels.push(THINKING_LEVELS[i]!);
+      }
+      if (levels.length) tl = levels;
+    }
+
+    records.push({
+      p: providerKey,
+      i: modelId,
+      n: modelId,
+      c: contextWindow,
+      ...(inputLimit && inputLimit > 0 ? { in: inputLimit } : {}),
+      o: maxOutputTokens,
+      r: reasoning ? 1 : 0,
+      ...(tl ? { tl } : {}),
+      t: toolCall ? 1 : 0,
+      ...(mi.length > 1 ? { mi } : {}),
+    });
+  }
+  return {
+    fetchedAt: payload.fetchedAt,
+    providerCount: payload.providers.length,
+    records,
+    ...(payload.providerApis ? { providerApis: { ...payload.providerApis } } : {}),
+  };
+}
 
 export interface ModelsDevCacheStore {
   load(): ModelsDevSnapshot | null;
@@ -70,19 +133,103 @@ const HOST_TO_PROVIDER_KEYS: ReadonlyArray<[RegExp, readonly string[]]> = [
   [/api\.anthropic\.com/i, ["anthropic"]],
   [/generativelanguage\.googleapis\.com/i, ["google"]],
   [/api\.deepseek\.com/i, ["deepseek"]],
-  [/dashscope\.aliyuncs\.com/i, ["alibaba", "alibaba-cn"]],
-  [/api\.moonshot\.(cn|ai)/i, ["moonshotai", "moonshotai-cn"]],
+  [/dashscope-intl\.aliyuncs\.com/i, ["alibaba", "alibaba-cn"]],
+  [/dashscope\.aliyuncs\.com/i, ["alibaba-cn", "alibaba"]],
+  [/api\.moonshot\.cn/i, ["moonshotai-cn", "moonshotai"]],
+  [/api\.moonshot\.ai/i, ["moonshotai", "moonshotai-cn"]],
+  [/open\.bigmodel\.cn\/api\/coding/i, ["zhipuai-coding-plan", "zhipuai"]],
   [/open\.bigmodel\.cn/i, ["zhipuai", "zhipuai-coding-plan"]],
-  [/api\.siliconflow\.(cn|com)/i, ["siliconflow", "siliconflow-cn"]],
+  [/api\.siliconflow\.cn/i, ["siliconflow-cn", "siliconflow"]],
+  [/api\.siliconflow\.com/i, ["siliconflow", "siliconflow-cn"]],
   [/ark\.cn-beijing\.volces\.com/i, ["volcengine"]],
   [/openrouter\.ai/i, ["openrouter"]],
   [/api\.x\.ai/i, ["xai"]],
+  [/api\.minimax\.cn/i, ["minimax-cn", "minimax"]],
+  [/api\.minimax\.io/i, ["minimax", "minimax-cn"]],
+  [/api\.stepfun\.com/i, ["stepfun"]],
 ];
+
+const VENDOR_PREFIX_TO_PROVIDERS: Readonly<Record<string, readonly string[]>> = {
+  openai: ["openai"],
+  anthropic: ["anthropic"],
+  google: ["google"],
+  deepseek: ["deepseek"],
+  "deepseek-ai": ["deepseek"],
+  qwen: ["alibaba-cn", "alibaba"],
+  alibaba: ["alibaba-cn", "alibaba"],
+  moonshot: ["moonshotai-cn", "moonshotai"],
+  moonshotai: ["moonshotai-cn", "moonshotai"],
+  zhipu: ["zhipuai", "zhipuai-coding-plan"],
+  zhipuai: ["zhipuai", "zhipuai-coding-plan"],
+  "z-ai": ["zhipuai", "zhipuai-coding-plan"],
+  "x-ai": ["xai"],
+  xai: ["xai"],
+  minimax: ["minimax", "minimax-cn"],
+  minimaxai: ["minimax", "minimax-cn"],
+  stepfun: ["stepfun"],
+  mistralai: ["mistral"],
+  mistral: ["mistral"],
+  cohere: ["cohere"],
+  bytedance: ["volcengine"],
+  volcengine: ["volcengine"],
+};
+
+const MODEL_FAMILY_TO_PROVIDERS: ReadonlyArray<[RegExp, readonly string[]]> = [
+  [/^(?:claude|anthropic)/i, ["anthropic"]],
+  [/^(?:gpt-|chatgpt-|o1\b|o1-|o3\b|o3-|o4\b|o4-)/i, ["openai"]],
+  [/^(?:gemini-|gemma-|lyria-)/i, ["google"]],
+  [/^deepseek/i, ["deepseek"]],
+  [/^(?:qwen|qwq)/i, ["alibaba-cn", "alibaba"]],
+  [/^(?:kimi|moonshot)/i, ["moonshotai-cn", "moonshotai"]],
+  [/^glm-/i, ["zhipuai", "zhipuai-coding-plan"]],
+  [/^grok-/i, ["xai"]],
+  [/^minimax/i, ["minimax", "minimax-cn"]],
+  [/^doubao/i, ["volcengine"]],
+  [/^step-/i, ["stepfun"]],
+  [/^(?:mistral|ministral|codestral|pixtral|magistral)/i, ["mistral"]],
+];
+
+const FIRST_PARTY_PROVIDERS = new Set([
+  "openai",
+  "anthropic",
+  "google",
+  "deepseek",
+  "alibaba-cn",
+  "alibaba",
+  "moonshotai-cn",
+  "moonshotai",
+  "zhipuai",
+  "zhipuai-coding-plan",
+  "xai",
+  "minimax",
+  "minimax-cn",
+  "volcengine",
+  "stepfun",
+  "mistral",
+  "cohere",
+]);
+
+const TRUSTED_AGGREGATORS = new Set([
+  "openrouter",
+  "google-vertex",
+  "google-vertex-anthropic",
+  "amazon-bedrock",
+  "azure",
+  "github-models",
+  "siliconflow-cn",
+  "siliconflow",
+  "fireworks-ai",
+  "togetherai",
+  "groq",
+  "deepinfra",
+  "vercel",
+  "cloudflare-ai-gateway",
+]);
 
 /** Curated baseline snapshot (values aligned with models.dev) for immediate offline / first-launch metadata. */
 const BUILTIN_RECORDS: readonly CompactCatalogRecord[] = [
   // OpenAI
-  { p: "openai", i: "gpt-5.4", n: "GPT-5.4", c: 1_050_000, o: 128_000, r: 1, tl: ["off", "low", "medium", "high", "xhigh"], t: 1, mi: ["text", "image"] },
+  { p: "openai", i: "gpt-5.4", n: "GPT-5.4", c: 1_050_000, in: 922_000, o: 128_000, r: 1, tl: ["off", "low", "medium", "high", "xhigh"], t: 1, mi: ["text", "image"] },
   { p: "openai", i: "gpt-5.2", n: "GPT-5.2", c: 400_000, o: 128_000, r: 1, tl: ["off", "low", "medium", "high", "xhigh"], t: 1, mi: ["text", "image"] },
   { p: "openai", i: "gpt-5", n: "GPT-5", c: 400_000, o: 128_000, r: 1, tl: ["minimal", "low", "medium", "high"], t: 1, mi: ["text", "image"] },
   { p: "openai", i: "gpt-5-mini", n: "GPT-5 Mini", c: 400_000, o: 128_000, r: 1, tl: ["minimal", "low", "medium", "high"], t: 1, mi: ["text", "image"] },
@@ -94,7 +241,7 @@ const BUILTIN_RECORDS: readonly CompactCatalogRecord[] = [
   { p: "openai", i: "o4-mini", n: "o4-mini", c: 200_000, o: 100_000, r: 1, tl: ["low", "medium", "high"], t: 1, mi: ["text", "image"] },
   // Anthropic
   { p: "anthropic", i: "claude-opus-4-6", n: "Claude Opus 4.6", c: 1_000_000, o: 128_000, r: 1, tl: ["off", "low", "medium", "high", "max"], t: 1, mi: ["text", "image", "pdf"] },
-  { p: "anthropic", i: "claude-sonnet-4-6", n: "Claude Sonnet 4.6", c: 1_000_000, o: 64_000, r: 1, tl: ["off", "low", "medium", "high"], t: 1, mi: ["text", "image", "pdf"] },
+  { p: "anthropic", i: "claude-sonnet-4-6", n: "Claude Sonnet 4.6", c: 1_000_000, o: 128_000, r: 1, tl: ["off", "low", "medium", "high"], t: 1, mi: ["text", "image", "pdf"] },
   { p: "anthropic", i: "claude-opus-4-5", n: "Claude Opus 4.5", c: 200_000, o: 64_000, r: 1, tl: ["off", "low", "medium", "high"], t: 1, mi: ["text", "image", "pdf"] },
   { p: "anthropic", i: "claude-sonnet-4-5", n: "Claude Sonnet 4.5", c: 200_000, o: 64_000, r: 1, tl: ["off", "low", "medium", "high"], t: 1, mi: ["text", "image", "pdf"] },
   { p: "anthropic", i: "claude-sonnet-4-0", n: "Claude Sonnet 4", c: 200_000, o: 64_000, r: 1, tl: ["off", "low", "medium", "high"], t: 1, mi: ["text", "image", "pdf"] },
@@ -109,14 +256,14 @@ const BUILTIN_RECORDS: readonly CompactCatalogRecord[] = [
   { p: "deepseek", i: "deepseek-reasoner", n: "DeepSeek Reasoner", c: 128_000, o: 64_000, r: 1, tl: ["low", "medium", "high"], t: 1, mi: ["text"] },
   { p: "deepseek", i: "deepseek-v3.2", n: "DeepSeek V3.2", c: 128_000, o: 64_000, r: 1, tl: ["off", "high"], t: 1, mi: ["text"] },
   // Qwen / Alibaba
-  { p: "alibaba", i: "qwen3-coder-plus", n: "Qwen3 Coder Plus", c: 1_000_000, o: 65_536, r: 0, t: 1, mi: ["text"] },
-  { p: "alibaba", i: "qwen3-max", n: "Qwen3 Max", c: 262_144, o: 65_536, r: 1, tl: ["off", "low", "medium", "high"], t: 1, mi: ["text"] },
-  { p: "alibaba", i: "qwen-plus", n: "Qwen Plus", c: 131_072, o: 16_384, r: 1, tl: ["off", "medium"], t: 1, mi: ["text"] },
+  { p: "alibaba-cn", i: "qwen3-coder-plus", n: "Qwen3 Coder Plus", c: 1_000_000, o: 65_536, r: 0, t: 1, mi: ["text"] },
+  { p: "alibaba-cn", i: "qwen3-max", n: "Qwen3 Max", c: 262_144, o: 65_536, r: 1, tl: ["off", "low", "medium", "high"], t: 1, mi: ["text"] },
+  { p: "alibaba-cn", i: "qwen-plus", n: "Qwen Plus", c: 131_072, o: 16_384, r: 1, tl: ["off", "medium"], t: 1, mi: ["text"] },
   // Moonshot
-  { p: "moonshotai", i: "kimi-k2.5", n: "Kimi K2.5", c: 262_144, o: 32_768, r: 1, tl: ["off", "medium", "high"], t: 1, mi: ["text", "image"] },
-  { p: "moonshotai", i: "kimi-k2-0905-preview", n: "Kimi K2", c: 262_144, o: 32_768, r: 0, t: 1, mi: ["text"] },
+  { p: "moonshotai-cn", i: "kimi-k2.5", n: "Kimi K2.5", c: 262_144, o: 32_768, r: 1, tl: ["off", "medium", "high"], t: 1, mi: ["text", "image"] },
+  { p: "moonshotai-cn", i: "kimi-k2-0905-preview", n: "Kimi K2", c: 262_144, o: 32_768, r: 0, t: 1, mi: ["text"] },
   // Zhipu
-  { p: "zhipuai", i: "glm-4.7", n: "GLM-4.7", c: 200_000, o: 128_000, r: 1, tl: ["off", "high"], t: 1, mi: ["text"] },
+  { p: "zhipuai", i: "glm-4.7", n: "GLM-4.7", c: 202_752, o: 131_072, r: 1, tl: ["off", "high"], t: 1, mi: ["text"] },
   { p: "zhipuai", i: "glm-4.5", n: "GLM-4.5", c: 128_000, o: 96_000, r: 1, tl: ["off", "high"], t: 1, mi: ["text"] },
   // xAI
   { p: "xai", i: "grok-4", n: "Grok 4", c: 256_000, o: 64_000, r: 1, tl: ["low", "medium", "high"], t: 1, mi: ["text", "image"] },
@@ -171,6 +318,7 @@ export function parseModelsDevPayload(raw: unknown, now = Date.now()): ModelsDev
   if (!root) throw new Error("models.dev catalog must be a JSON object");
 
   const records: CompactCatalogRecord[] = [];
+  const providerApis: Record<string, string> = {};
   let providerCount = 0;
 
   for (const [providerKey, providerValue] of Object.entries(root)) {
@@ -178,6 +326,9 @@ export function parseModelsDevPayload(raw: unknown, now = Date.now()): ModelsDev
     const modelsRec = asRecord(providerRec?.models);
     if (!modelsRec) continue;
     providerCount += 1;
+    if (typeof providerRec?.api === "string" && providerRec.api.trim()) {
+      providerApis[providerKey] = providerRec.api.trim();
+    }
 
     for (const [rawId, modelValue] of Object.entries(modelsRec)) {
       const modelRec = asRecord(modelValue);
@@ -218,7 +369,12 @@ export function parseModelsDevPayload(raw: unknown, now = Date.now()): ModelsDev
   }
 
   if (!records.length) throw new Error("models.dev catalog contained no models");
-  return { fetchedAt: now, providerCount, records };
+  return {
+    fetchedAt: now,
+    providerCount,
+    records,
+    ...(Object.keys(providerApis).length ? { providerApis } : {}),
+  };
 }
 
 function stripPrefixes(id: string): string {
@@ -229,9 +385,45 @@ function stripPrefixes(id: string): string {
 
 function stripDateSuffix(id: string): string {
   return id
+    .replace(/:\w+$/, "")
     .replace(/[-_](?:20\d{6}|20\d{2}-\d{2}-\d{2})$/, "")
-    .replace(/[-_](?:latest|preview|exp)$/, "")
-    .replace(/:\w+$/, "");
+    .replace(/[-_](?:latest|preview|exp)$/, "");
+}
+
+/** Normalize dot/dash version separators between digits (`4.6` -> `4-6`) for cross-provider lookup. */
+function normalizeVersionKey(id: string): string {
+  return stripDateSuffix(stripPrefixes(id))
+    .replace(/(\d)\.(\d)/g, "$1-$2")
+    .replace(/(\d)\.(\d)/g, "$1-$2");
+}
+
+function extractVendorKeys(rawModelId: string): string[] {
+  const lower = rawModelId.trim().toLowerCase();
+  const slash = lower.indexOf("/");
+  const keys: string[] = [];
+  if (slash > 0) {
+    const prefix = lower.slice(0, slash);
+    const mapped = VENDOR_PREFIX_TO_PROVIDERS[prefix];
+    if (mapped) keys.push(...mapped);
+    else keys.push(prefix);
+  }
+  const stripped = stripPrefixes(lower);
+  for (const [pattern, mapped] of MODEL_FAMILY_TO_PROVIDERS) {
+    if (pattern.test(stripped)) {
+      keys.push(...mapped);
+      break;
+    }
+  }
+  return [...new Set(keys)];
+}
+
+function normalizeUrlForMatch(raw: string): string | null {
+  try {
+    const parsed = new URL(raw.trim());
+    return `${parsed.hostname.toLowerCase()}${parsed.pathname.replace(/\/+$/, "").toLowerCase()}`;
+  } catch {
+    return null;
+  }
 }
 
 function toModelMetadata(rec: CompactCatalogRecord, source: "models.dev" | "builtin"): ModelMetadata {
@@ -251,11 +443,29 @@ function toModelMetadata(rec: CompactCatalogRecord, source: "models.dev" | "buil
   };
 }
 
-function inferProviderKeys(provider?: Pick<Provider, "baseUrl" | "protocol" | "name"> | null): string[] {
+function inferProviderKeys(
+  provider?: Pick<Provider, "baseUrl" | "protocol" | "name"> | null,
+  providerApiIndex?: ReadonlyMap<string, readonly string[]>,
+): string[] {
   if (!provider) return [];
   const keys: string[] = [];
   for (const [pattern, mapped] of HOST_TO_PROVIDER_KEYS) {
-    if (pattern.test(provider.baseUrl)) keys.push(...mapped);
+    if (pattern.test(provider.baseUrl)) {
+      keys.push(...mapped);
+      break;
+    }
+  }
+  if (!keys.length && providerApiIndex?.size && provider.baseUrl) {
+    const norm = normalizeUrlForMatch(provider.baseUrl);
+    if (norm) {
+      const exact = providerApiIndex.get(norm);
+      if (exact) keys.push(...exact);
+      else {
+        const host = norm.split("/")[0]!;
+        const byHost = providerApiIndex.get(host);
+        if (byHost) keys.push(...byHost);
+      }
+    }
   }
   if (!keys.length && provider.protocol === "anthropic") keys.push("anthropic");
   return [...new Set(keys)];
@@ -263,16 +473,33 @@ function inferProviderKeys(provider?: Pick<Provider, "baseUrl" | "protocol" | "n
 
 export class ModelsDevCatalog {
   private snapshot: ModelsDevSnapshot | null = null;
+  private pendingBundled: BundledModelsDevPayload | null = null;
   private byExact = new Map<string, CompactCatalogRecord[]>();
   private byNorm = new Map<string, CompactCatalogRecord[]>();
+  private apiIndex = new Map<string, string[]>();
   private readonly builtinExact = new Map<string, CompactCatalogRecord[]>();
   private readonly builtinNorm = new Map<string, CompactCatalogRecord[]>();
 
-  constructor(private readonly cacheStore?: ModelsDevCacheStore | null) {
+  constructor(
+    private readonly cacheStore?: ModelsDevCacheStore | null,
+    bundled?: BundledModelsDevPayload | null,
+  ) {
     this.indexRecords(BUILTIN_RECORDS, this.builtinExact, this.builtinNorm);
     const cached = cacheStore?.load();
-    if (cached?.records.length) {
+    const hasBundled = Boolean(bundled?.rows.length);
+    if (cached?.records.length && (!hasBundled || cached.fetchedAt >= bundled!.fetchedAt)) {
       this.applySnapshot(cached);
+    } else if (hasBundled) {
+      // Decode lazily on first lookup so cold start stays O(1) while status() immediately reports models.dev.
+      this.pendingBundled = bundled!;
+    }
+  }
+
+  private ensureSnapshotLoaded(): void {
+    if (!this.snapshot && this.pendingBundled) {
+      const payload = this.pendingBundled;
+      this.pendingBundled = null;
+      this.applySnapshot(decodeBundledSnapshot(payload));
     }
   }
 
@@ -285,15 +512,37 @@ export class ModelsDevCatalog {
     norm.clear();
     for (const rec of records) {
       const k1 = rec.i.toLowerCase();
-      exact.set(k1, [...(exact.get(k1) ?? []), rec]);
-      const k2 = stripDateSuffix(stripPrefixes(rec.i));
-      norm.set(k2, [...(norm.get(k2) ?? []), rec]);
+      const exactList = exact.get(k1);
+      if (exactList) exactList.push(rec);
+      else exact.set(k1, [rec]);
+
+      const k2 = normalizeVersionKey(rec.i);
+      const normList = norm.get(k2);
+      if (normList) normList.push(rec);
+      else norm.set(k2, [rec]);
     }
   }
 
   private applySnapshot(snapshot: ModelsDevSnapshot): void {
+    this.pendingBundled = null;
     this.snapshot = snapshot;
     this.indexRecords(snapshot.records, this.byExact, this.byNorm);
+    this.apiIndex.clear();
+    if (snapshot.providerApis) {
+      for (const [providerKey, apiUrl] of Object.entries(snapshot.providerApis)) {
+        const norm = normalizeUrlForMatch(apiUrl);
+        if (!norm) continue;
+        const host = norm.split("/")[0]!;
+        for (const key of norm === host ? [norm] : [norm, host]) {
+          const existing = this.apiIndex.get(key);
+          if (existing) {
+            if (!existing.includes(providerKey)) existing.push(providerKey);
+          } else {
+            this.apiIndex.set(key, [providerKey]);
+          }
+        }
+      }
+    }
   }
 
   status(): { source: "models.dev" | "builtin"; fetchedAt: number | null; providerCount: number; modelCount: number } {
@@ -303,6 +552,14 @@ export class ModelsDevCatalog {
         fetchedAt: this.snapshot.fetchedAt,
         providerCount: this.snapshot.providerCount,
         modelCount: this.snapshot.records.length,
+      };
+    }
+    if (this.pendingBundled) {
+      return {
+        source: "models.dev",
+        fetchedAt: this.pendingBundled.fetchedAt,
+        providerCount: this.pendingBundled.providers.length,
+        modelCount: this.pendingBundled.rows.length,
       };
     }
     return {
@@ -336,36 +593,89 @@ export class ModelsDevCatalog {
     }
   }
 
-  /** Look up model metadata by provider context and model ID, falling back to curated builtin and safe defaults. */
-  lookup(modelId: string, provider?: Pick<Provider, "baseUrl" | "protocol" | "name"> | null): ModelMetadata {
-    const preferred = inferProviderKeys(provider);
-    const pick = (list: CompactCatalogRecord[] | undefined): CompactCatalogRecord | null => {
-      if (!list?.length) return null;
-      if (preferred.length) {
-        const matched = list.find((r) => preferred.includes(r.p));
-        if (matched) return matched;
+  private resolveFrom(
+    exact: Map<string, CompactCatalogRecord[]>,
+    norm: Map<string, CompactCatalogRecord[]>,
+    rawKey: string,
+    stripped: string,
+    normKey: string,
+    preferred: readonly string[],
+    vendorKeys: readonly string[],
+  ): CompactCatalogRecord | null {
+    const seen = new Map<CompactCatalogRecord, number>();
+    const addCandidates = (list: CompactCatalogRecord[] | undefined, matchBonus: number) => {
+      if (!list?.length) return;
+      for (const rec of list) {
+        const prev = seen.get(rec);
+        if (prev === undefined || matchBonus > prev) {
+          seen.set(rec, matchBonus);
+        }
       }
-      // Prefer canonical first-party providers over aggregators when provider is custom/unknown.
-      const canonical = list.find((r) => ["openai", "anthropic", "google", "deepseek", "xai", "alibaba", "moonshotai", "zhipuai"].includes(r.p));
-      return canonical ?? list[0]!;
     };
 
+    addCandidates(exact.get(rawKey), 30);
+    if (stripped !== rawKey) addCandidates(exact.get(stripped), 22);
+    addCandidates(norm.get(normKey), 12);
+
+    if (!seen.size) return null;
+
+    let best: CompactCatalogRecord | null = null;
+    let bestScore = -Infinity;
+
+    for (const [rec, matchBonus] of seen) {
+      let score = matchBonus;
+
+      const prefIdx = preferred.indexOf(rec.p);
+      if (prefIdx >= 0) {
+        score += 1000 - prefIdx * 20;
+      }
+
+      const vendorIdx = vendorKeys.indexOf(rec.p);
+      if (vendorIdx >= 0) {
+        score += 500 - vendorIdx * 10;
+      } else if (FIRST_PARTY_PROVIDERS.has(rec.p)) {
+        score += 260;
+      } else if (TRUSTED_AGGREGATORS.has(rec.p)) {
+        score += 160;
+      }
+
+      // Penalize reseller records with implausible limits (e.g. output == context or huge unverified ceilings).
+      if (rec.o >= rec.c && !FIRST_PARTY_PROVIDERS.has(rec.p)) {
+        score -= 220;
+      } else if (rec.o > 131_072 && !FIRST_PARTY_PROVIDERS.has(rec.p)) {
+        score -= 120;
+      }
+
+      if (score > bestScore) {
+        bestScore = score;
+        best = rec;
+      }
+    }
+
+    return best;
+  }
+
+  /** Look up model metadata by provider context and model ID, falling back to curated builtin and safe defaults. */
+  lookup(modelId: string, provider?: Pick<Provider, "baseUrl" | "protocol" | "name"> | null): ModelMetadata {
+    this.ensureSnapshotLoaded();
+    const preferred = inferProviderKeys(provider, this.apiIndex);
     const rawKey = modelId.trim().toLowerCase();
     const stripped = stripPrefixes(rawKey);
-    const normKey = stripDateSuffix(stripped);
+    const normKey = normalizeVersionKey(rawKey);
+    const vendorKeys = extractVendorKeys(rawKey);
 
     if (this.snapshot) {
-      const hit = pick(this.byExact.get(rawKey)) ?? pick(this.byExact.get(stripped)) ?? pick(this.byNorm.get(normKey));
+      const hit = this.resolveFrom(this.byExact, this.byNorm, rawKey, stripped, normKey, preferred, vendorKeys);
       if (hit) return toModelMetadata(hit, "models.dev");
     }
 
-    const fallback = pick(this.builtinExact.get(rawKey)) ?? pick(this.builtinExact.get(stripped)) ?? pick(this.builtinNorm.get(normKey));
+    const fallback = this.resolveFrom(this.builtinExact, this.builtinNorm, rawKey, stripped, normKey, preferred, vendorKeys);
     if (fallback) return toModelMetadata(fallback, "builtin");
 
     return {
       id: modelId,
       displayName: modelId,
-      providerKey: preferred[0] ?? "custom",
+      providerKey: preferred[0] ?? vendorKeys[0] ?? "custom",
       source: "default",
       contextWindow: DEFAULT_CONTEXT_WINDOW,
       maxOutputTokens: DEFAULT_MAX_OUTPUT_TOKENS,

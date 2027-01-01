@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, Platform, Pressable, StyleSheet, Switch, Text, TextInput, View, type StyleProp, type TextInputInstance, type TextInputProps, type ViewStyle } from "react-native";
 import Animated, { useAnimatedStyle, useReducedMotion, withSpring } from "react-native-reanimated";
 
-import { t } from "@/i18n";
+import { joinLabel, t } from "@/i18n";
 import { TAP, palettes, radius, space, type, useTheme } from "@/theme";
 
 import { GLASS, Glass } from "./Glass";
@@ -96,7 +96,7 @@ export function Row({ title, note, icon, mark, right, onPress, selected, last, d
   );
   if (!onPress) return body(false);
   return (
-    <Pressable accessibilityRole={role} accessibilityLabel={label ?? [title, note].filter(Boolean).join("，")} accessibilityState={selected === undefined ? {} : role === "button" ? { selected } : { checked: selected }} onPress={onPress}>
+    <Pressable accessibilityRole={role} accessibilityLabel={label ?? joinLabel(title, note)} accessibilityState={selected === undefined ? {} : role === "button" ? { selected } : { checked: selected }} onPress={onPress}>
       {({ pressed }) => body(pressed)}
     </Pressable>
   );

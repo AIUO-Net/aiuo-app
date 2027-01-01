@@ -99,6 +99,8 @@ export type Chat = {
   pinned?: boolean;
   archived?: boolean;
   approvalPolicy?: ApprovalPolicy;
+  /** Compact plain-text snippet of the most recent message, when available. */
+  preview?: string;
 };
 
 /** Remote MCP server configuration. Secret token / auth header value lives in `secrets`, never here. */
@@ -177,8 +179,10 @@ export interface ChatStore {
   messages(chatId: string): ChatMessage[];
   messagesPage?(chatId: string, options?: { beforeSeq?: number; limit?: number }): MessagePage;
   append(chatId: string, message: ChatMessage): void;
+  truncateFrom?(chatId: string, messageId: string): boolean;
+  deleteMessage?(chatId: string, messageId: string): boolean;
   archive?(id: string, archived: boolean): void;
-  fork?(sourceChatId: string, targetChatId: string, title?: string): Chat | null;
+  fork?(sourceChatId: string, targetChatId: string, title?: string, throughMessageId?: string): Chat | null;
   searchMessages?(query: string): Array<{ chatId: string; snippet: string }>;
   stats?(): StorageStats;
   pruneToolResults?(maxChars?: number): number;

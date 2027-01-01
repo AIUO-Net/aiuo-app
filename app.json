@@ -22,12 +22,12 @@
       },
       "infoPlist": {
         "CFBundleAllowMixedLocalizations": true,
+        "ITSAppUsesNonExemptEncryption": false,
         "UIFileSharingEnabled": true,
         "LSSupportsOpeningDocumentsInPlace": true,
-        "NSLocalNetworkUsageDescription": "Connects to the computers you paired on your network.",
+        "NSLocalNetworkUsageDescription": "Connects to the computers you paired on your local network.",
         "NSAppTransportSecurity": {
-          "NSAllowsLocalNetworking": true,
-          "NSExceptionDomains": { "100.64.0.0/10": { "NSExceptionAllowsInsecureHTTPLoads": true } }
+          "NSAllowsLocalNetworking": true
         }
       }
     },
@@ -42,7 +42,7 @@
     },
     "plugins": [
       "expo-router",
-      ["expo-camera", { "cameraPermission": "Scans the pairing code on your computer.", "microphonePermission": false, "recordAudioAndroid": false }],
+      ["expo-camera", { "cameraPermission": "Scans QR pairing codes shown on your computer. Images are not stored or uploaded.", "microphonePermission": false, "recordAudioAndroid": false }],
       ["expo-secure-store", { "faceIDPermission": false }],
       ["expo-splash-screen", {
         "backgroundColor": "#FFFFFF", "image": "./assets/splash-light.png", "imageWidth": 160,

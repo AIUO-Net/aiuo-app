@@ -1,17 +1,18 @@
 import { useLocalSearchParams } from "expo-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ActivityIndicator, Keyboard, Linking, Pressable, ScrollView, Text, View } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { errorText, t } from "@/i18n";
+import { PRIVACY_POLICY_URL } from "@/lib/app-info";
 import { newId } from "@/lib/id";
 import { useStore } from "@/lib/use-store";
 import { makerOf, serviceAt, type ServiceId } from "@/models/makers";
 import { formatTokenCount } from "@/models/models-dev";
 import { PRESETS, type Preset } from "@/models/presets";
 import { ServiceError, readBaseUrl } from "@/models/protocol";
-import { fetchModels, lookupModelMeta, modelsDevStatus, providers, removeProvider, saveProvider } from "@/models/registry";
+import { ensureModelsDevCatalog, fetchModels, lookupModelMeta, modelsDevStatus, providers, removeProvider, saveProvider } from "@/models/registry";
 import type { Protocol, Provider } from "@/models/types";
 import { space, type, useTheme } from "@/theme";
 import { Foot, LINE } from "@/ui/Composer";
@@ -20,7 +21,7 @@ import { Bar, OverForm, Screen, column, underBars, useBarInset, useLeave, useLow
 import { ServiceMark } from "@/ui/ServiceMark";
 import { Confirm } from "@/ui/Sheet";
 
-const CUSTOM: Preset = { id: "custom", name: "", protocol: "openai", baseUrl: "" };
+const CUSTOM: Preset = { id: "custom", nameKey: "customService", protocol: "openai", baseUrl: "" };
 const PROTOCOLS: readonly Protocol[] = ["openai", "anthropic"];
 /** Some services list hundreds of models; the rest is one search away. */
 const SHOWN = 60;
@@ -34,7 +35,7 @@ function Services({ onChoose }: { onChoose(preset: Preset): void }) {
   return (
     <Screen bar={<Bar title={t("addProvider")} />}>
       <ScrollView {...underBars(top, insets.bottom)} contentContainerStyle={[column, { paddingTop: top, paddingBottom: insets.bottom + space.xl }]}>
-        {PRESETS.map((preset) => <Row key={preset.id} more mark={<ServiceMark id={preset.id as ServiceId} color={c.ink} />} title={preset.name} onPress={() => onChoose(preset)} />)}
+        {PRESETS.map((preset) => <Row key={preset.id} more mark={<ServiceMark id={preset.id as ServiceId} color={c.ink} />} title={t(preset.nameKey)} onPress={() => onChoose(preset)} />)}
         <Row last more icon="plus" title={t("customService")} note={t("customNote")} onPress={() => onChoose(CUSTOM)} />
       </ScrollView>
     </Screen>
@@ -48,6 +49,7 @@ function Form({ initial, custom, saved }: { initial: Provider; custom: boolean; 
   const top = useBarInset();
   const low = useLow();
   useStore(modelsDevStatus);
+  useEffect(() => { ensureModelsDevCatalog(); }, []);
   const [foot, setFoot] = useState(LINE);
   const [name, setName] = useState(initial.name);
   const [protocol, setProtocol] = useState(initial.protocol);
@@ -77,6 +79,7 @@ function Form({ initial, custom, saved }: { initial: Provider; custom: boolean; 
   const load = async () => {
     if (!url) return;
     Keyboard.dismiss();
+    ensureModelsDevCatalog();
     setBusy(true);
     setProblem(null);
     try {
@@ -112,6 +115,17 @@ function Form({ initial, custom, saved }: { initial: Provider; custom: boolean; 
           <Field label={t("baseUrl")} value={address} onChangeText={(next) => { setAddress(next); setProblem(null); }} monospaced autoCapitalize="none" autoCorrect={false} keyboardType="url" placeholder="https://" error={addressProblem ?? wrong("address")} />
           {custom ? <Field label={t("apiKey")} value={key} onChangeText={writeKey} {...secret} /> : null}
           {problem?.network ? <Button label={t("openSystemSettings")} onPress={() => void Linking.openSettings()} /> : null}
+          <View style={{ gap: space.xs }}>
+            <Text style={[type.note, { color: c.ink2, lineHeight: 19 }]}>{t("providerPrivacyNote")}</Text>
+            <Pressable
+              accessibilityRole="link"
+              hitSlop={8}
+              onPress={() => void Linking.openURL(PRIVACY_POLICY_URL).catch(() => undefined)}
+              style={({ pressed }) => ({ alignSelf: "flex-start", opacity: pressed ? 0.6 : 1 })}
+            >
+              <Text style={[type.note, { color: c.ink, fontWeight: "500" }]}>{t("privacyPolicy")} ›</Text>
+            </Pressable>
+          </View>
         </View>
         {problem && !problem.at ? <Text accessibilityLiveRegion="polite" selectable style={[type.note, { color: c.danger, paddingHorizontal: space.xl, fontSize: 14, lineHeight: 20 }]}>{problem.text}</Text> : null}
         <Group {...(all.length ? { title: models.length ? t("chosenModels", { count: models.length }) : t("model") } : {})} {...(listed ? { action: <Again busy={busy} onPress={() => void load()} /> } : {})}>
@@ -155,6 +169,6 @@ export default function ProviderScreen() {
   const [first] = useState(existing);
   const provider = existing ?? first;
   if (provider) return <Form initial={provider} saved custom={!PRESETS.some(({ baseUrl }) => baseUrl === provider.baseUrl)} />;
-  if (!draft) return <Services onChoose={({ name, protocol, baseUrl, id: preset }) => setDraft({ custom: preset === CUSTOM.id, provider: { id: newId(), name, protocol, baseUrl, models: [] } })} />;
+  if (!draft) return <Services onChoose={(preset) => setDraft({ custom: preset.id === CUSTOM.id, provider: { id: newId(), name: preset.id === CUSTOM.id ? "" : t(preset.nameKey), protocol: preset.protocol, baseUrl: preset.baseUrl, models: [] } })} />;
   return <Form initial={draft.provider} saved={false} custom={draft.custom} />;
 }

@@ -1,4 +1,5 @@
 import { fetch } from "expo/fetch";
+import { Platform } from "react-native";
 
 import { newId } from "@/lib/id";
 import { createStore } from "@/lib/store";
@@ -14,6 +15,7 @@ import { exportAllBackupJson, exportChatJson, exportChatMarkdown } from "./expor
 import { LocalConversation, type LocalDeps } from "./local-conversation";
 import { discoverMcpTools } from "./mcp";
 import { ModelsDevCatalog, type ModelMetadata } from "./models-dev";
+import bundledModelsDev from "./models-dev-snapshot.json";
 import { nativeDeviceFiles } from "./native-device-files";
 import { listModels, type StreamFetch } from "./service";
 import type { RootStatus } from "./shell";
@@ -123,26 +125,45 @@ export const workspace = store.workspace;
 setRemoteCacheStore(store.remoteCache);
 
 const MODELS_DEV_TTL_MS = 24 * 60 * 60 * 1000;
-export const modelsDev = new ModelsDevCatalog(store.modelsDevCache);
+const MODELS_DEV_RETRY_COOLDOWN_MS = 30_000;
+export const modelsDev = new ModelsDevCatalog(store.modelsDevCache, bundledModelsDev);
 export const modelsDevStatus = createStore(modelsDev.status());
+let modelsDevInFlight: Promise<{ providerCount: number; modelCount: number; fetchedAt: number }> | null = null;
+let modelsDevLastFailAt = 0;
 
 export function lookupModelMeta(modelId: string, provider?: Pick<Provider, "baseUrl" | "protocol" | "name"> | null): ModelMetadata {
   return modelsDev.lookup(modelId, provider);
 }
 
 export async function refreshModelsDevCatalog(): Promise<{ providerCount: number; modelCount: number; fetchedAt: number }> {
-  const res = await modelsDev.refresh(request);
-  modelsDevStatus.set(modelsDev.status());
-  return res;
+  if (modelsDevInFlight) return modelsDevInFlight;
+  modelsDevInFlight = (async () => {
+    try {
+      const res = await modelsDev.refresh(request);
+      modelsDevLastFailAt = 0;
+      modelsDevStatus.set(modelsDev.status());
+      return res;
+    } catch (error) {
+      modelsDevLastFailAt = Date.now();
+      throw error;
+    } finally {
+      modelsDevInFlight = null;
+    }
+  })();
+  return modelsDevInFlight;
 }
 
-// Quietly refresh the models.dev catalog in the background if missing or older than 24h.
-{
+/** Ensure the live models.dev catalog is synced when missing or stale, with automatic retry after transient failures. */
+export function ensureModelsDevCatalog(): void {
   const current = modelsDev.status();
-  if (!current.fetchedAt || Date.now() - current.fetchedAt > MODELS_DEV_TTL_MS) {
-    void refreshModelsDevCatalog().catch(() => undefined);
-  }
+  const stale = !current.fetchedAt || current.source !== "models.dev" || Date.now() - current.fetchedAt > MODELS_DEV_TTL_MS;
+  if (!stale || modelsDevInFlight) return;
+  if (modelsDevLastFailAt && Date.now() - modelsDevLastFailAt < MODELS_DEV_RETRY_COOLDOWN_MS) return;
+  void refreshModelsDevCatalog().catch(() => undefined);
 }
+
+// Quietly sync the models.dev catalog in the background on startup if missing or stale.
+ensureModelsDevCatalog();
 
 export const workspaceFiles = createStore<readonly WorkspaceFile[]>(workspace.list());
 export function refreshWorkspaceFiles(): void {
@@ -181,6 +202,7 @@ const deps: LocalDeps = {
     accessibility: () => (androidA11yEnabled.get() && androidAccessibility.supported ? androidAccessibility : null),
     deviceFiles: () => (deviceFilesEnabled.get() && nativeDeviceFiles.supported ? nativeDeviceFiles : null),
     deviceFilesStatus: () => deviceFilesStatus.get(),
+    allowRunJs: Platform.OS !== "ios",
     onWorkspaceChanged: refreshWorkspaceFiles,
   },
 };
@@ -402,9 +424,9 @@ export function archiveChat(id: string, archived: boolean): void {
   }
 }
 
-export function forkChat(id: string): string | null {
+export function forkChat(id: string, options?: { title?: string; throughMessageId?: string }): string | null {
   const targetId = newId();
-  const forked = store.fork?.(id, targetId);
+  const forked = store.fork?.(id, targetId, options?.title, options?.throughMessageId);
   if (!forked) return null;
   changed();
   return forked.id;
@@ -433,6 +455,19 @@ export function searchLocalChats(query: string): Array<{ chat: Chat & { busy: bo
   return matched;
 }
 
-/** Every model this phone can call, for a picker. */
-export const phoneModels = (list: readonly Provider[]): Array<ModelRef & { label: string; providerLabel: string }> =>
-  list.flatMap(({ id, name, models }) => models.map((modelId) => ({ providerId: id, modelId, label: modelId, providerLabel: name })));
+/** Every model this phone can call, enriched with models.dev limits for the picker. */
+export const phoneModels = (
+  list: readonly Provider[],
+): Array<ModelRef & { label: string; providerLabel: string; contextWindow?: number; maxOutputTokens?: number }> =>
+  list.flatMap((provider) =>
+    provider.models.map((modelId) => {
+      const meta = modelsDev.lookup(modelId, provider);
+      return {
+        providerId: provider.id,
+        modelId,
+        label: modelId,
+        providerLabel: provider.name,
+        ...(meta.source !== "default" ? { contextWindow: meta.contextWindow, maxOutputTokens: meta.maxOutputTokens } : {}),
+      };
+    }),
+  );

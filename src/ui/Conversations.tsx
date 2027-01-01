@@ -1,11 +1,10 @@
 import * as Haptics from "expo-haptics";
 import { useFocusEffect, usePathname, useRouter } from "expo-router";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, BackHandler, FlatList, Linking, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
-import ReanimatedSwipeable, { type SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 
-import { errorText, t } from "@/i18n";
-import { when } from "@/lib/time";
+import { errorText, joinLabel, t } from "@/i18n";
+import { timeBucket, when, type TimeBucket } from "@/lib/time";
 import { useStore } from "@/lib/use-store";
 import { mergeRecent, type Row as RecentRow } from "@/machines/catalog";
 import { links, machines } from "@/machines/registry";
@@ -34,14 +33,29 @@ import { toolIcon } from "./tool-copy";
 import { PHONE, usePlaces } from "./use-places";
 
 /** A phone conversation in the shape the shared list understands. */
-const localSession = ({ id, title, updatedAt, busy, pinned }: { id: string; title: string; updatedAt: number; busy: boolean; pinned?: boolean }): LanSession => ({
-  id, title, projectId: null, pinned: Boolean(pinned), archived: false, revision: "", readOnly: false, status: busy ? "running" : "idle", updatedAt: new Date(updatedAt).toISOString(),
+const localSession = ({ id, title, updatedAt, busy, waiting, pinned }: { id: string; title: string; updatedAt: number; busy: boolean; waiting?: boolean; pinned?: boolean }): LanSession => ({
+  id, title, projectId: null, pinned: Boolean(pinned), archived: false, revision: "", readOnly: false, status: waiting ? "waiting" : busy ? "running" : "idle", updatedAt: new Date(updatedAt).toISOString(),
 });
 const pathOf = (machineId: string, sessionId: string) => (machineId === PHONE ? `/chat/${sessionId}` : `/s/${encodeURIComponent(machineId)}/${encodeURIComponent(sessionId)}`);
 const rowKey = (machineId: string, sessionId: string) => `${machineId}/${sessionId}`;
 const projectKeyOf = (session: LanSession) => session.projectId ?? LAN_TEMPORARY_PROJECT;
+const shortModelId = (modelId: string) => {
+  const slash = modelId.lastIndexOf("/");
+  return slash >= 0 && slash < modelId.length - 1 ? modelId.slice(slash + 1) : modelId;
+};
 
 type SearchRow = RecentRow & { snippet?: string };
+type ListEntry =
+  | { kind: "section"; id: string; title: string; count?: number; tone?: "default" | "live"; first: boolean }
+  | { kind: "session"; id: string; item: SearchRow; lastInSection: boolean };
+
+const MODE_COPY = { ptc: "mode_ptc", plan: "mode_plan", goal: "mode_goal", expert: "mode_expert" } as const;
+const BUCKET_COPY: Record<TimeBucket, "groupToday" | "groupYesterday" | "groupWeek" | "groupEarlier"> = {
+  today: "groupToday",
+  yesterday: "groupYesterday",
+  week: "groupWeek",
+  earlier: "groupEarlier",
+};
 
 /** Titles and message text on every reachable computer in view; `loading` is false when no online computer needs querying. */
 function useSearch(query: string, scope: string | null, states: ReturnType<typeof useLinkStates>): { rows: SearchRow[]; loading: boolean } {
@@ -77,17 +91,26 @@ function WaitingItem({ title, where, waiting, first, onPress }: { title: string;
   const label = t(WAIT_COPY[kind]);
   const body = kind === "tool" ? detail ?? subject : subject;
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={[label, title, body, where].filter(Boolean).join("，")} onPress={onPress} style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1, flexDirection: "row", gap: space.m, paddingLeft: space.l })}>
-      <View style={{ paddingTop: space.m + 3 }}><Needed size={20} /></View>
-      <View style={{ flex: 1, gap: space.xs, paddingVertical: space.m + 2, paddingRight: space.l, borderTopWidth: first ? 0 : HAIR, borderTopColor: `${c.signal}40` }}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space.m }}>
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={joinLabel(label, title, body, where)}
+      onPress={onPress}
+      style={({ pressed }) => ({
+        opacity: pressed ? 0.65 : 1,
+        paddingHorizontal: space.l,
+      })}
+    >
+      <View style={{ gap: space.xs + 1, paddingVertical: space.m, borderTopWidth: first ? 0 : HAIR, borderTopColor: `${c.signal}35` }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space.s }}>
           <Text numberOfLines={1} style={[type.row, { color: c.ink, fontWeight: "600", flex: 1 }]}>{title || label}</Text>
-          {title ? <Text style={[type.label, { color: c.signal }]}>{label}</Text> : null}
+          <View style={{ paddingHorizontal: 7, paddingVertical: 2, borderRadius: 6, backgroundColor: `${c.signal}1A` }}>
+            <Text style={{ fontSize: 11.5, lineHeight: 15, fontWeight: "600", color: c.signal }}>{label}</Text>
+          </View>
         </View>
         {body ? (
           <View style={{ flexDirection: "row", gap: 6 }}>
-            {kind === "tool" ? <View style={{ paddingTop: 2 }}><Icon name={toolIcon(subject)} size={15} color={c.ink} /></View> : null}
-            <Text numberOfLines={2} style={[kind === "tool" ? { fontFamily: mono, fontSize: 13, lineHeight: 19 } : { fontSize: 15, lineHeight: 21 }, { color: c.ink, flex: 1 }]}>{body}</Text>
+            {kind === "tool" ? <View style={{ paddingTop: 2 }}><Icon name={toolIcon(subject)} size={14} color={c.ink} /></View> : null}
+            <Text numberOfLines={2} style={[kind === "tool" ? { fontFamily: mono, fontSize: 13, lineHeight: 19 } : { fontSize: 14.5, lineHeight: 20 }, { color: c.ink, flex: 1 }]}>{body}</Text>
           </View>
         ) : null}
         {where ? <Text numberOfLines={1} style={[type.note, { color: c.ink2 }]}>{where}</Text> : null}
@@ -96,123 +119,191 @@ function WaitingItem({ title, where, waiting, first, onPress }: { title: string;
   );
 }
 
-function SwipeAction({
-  icon,
-  label,
-  bg,
-  fg,
-  onPress,
-}: {
-  icon: IconName;
-  label: string;
-  bg: string;
-  fg: string;
-  onPress(): void;
-}) {
+function SectionLabel({ title, count, tone = "default", first, aside }: { title: string; count?: number; tone?: "default" | "live"; first: boolean; aside: boolean }) {
+  const { c } = useTheme();
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      onPress={onPress}
-      style={({ pressed }) => ({
-        width: 72,
-        backgroundColor: bg,
+    <View
+      style={{
+        flexDirection: "row",
         alignItems: "center",
-        justifyContent: "center",
-        gap: 3,
-        opacity: pressed ? 0.78 : 1,
-      })}
+        gap: 6,
+        paddingHorizontal: aside ? space.m + space.s : space.xl,
+        paddingTop: first ? space.s : space.l,
+        paddingBottom: space.xs + 2,
+      }}
     >
-      <Icon name={icon} size={18} color={fg} />
-      <Text numberOfLines={1} style={{ fontSize: 11.5, lineHeight: 15, fontWeight: "600", color: fg }}>{label}</Text>
-    </Pressable>
+      <Text accessibilityRole="header" style={{ fontSize: 12.5, lineHeight: 17, fontWeight: "600", color: tone === "live" ? c.ink : c.ink3 }}>
+        {title}
+      </Text>
+      {count !== undefined ? (
+        <Text style={{ fontSize: 12, lineHeight: 17, fontWeight: "500", color: c.ink3, fontVariant: ["tabular-nums"] }}>
+          {count}
+        </Text>
+      ) : null}
+    </View>
   );
 }
 
 function SessionItem({
   session,
-  icon,
-  note,
+  leadIcon,
+  context,
+  preview,
   snippet,
   active,
   aside,
+  lastInSection,
   selecting,
   picked,
-  canPin,
-  secondaryAction,
   onPress,
   onLongPress,
-  onPin,
-  onSecondary,
-  onWillOpen,
 }: {
   session: LanSession;
-  icon: IconName | null;
-  note: string;
+  leadIcon: IconName;
+  context: string;
+  preview?: string | undefined;
   snippet?: string | undefined;
   active: boolean;
   aside: boolean;
+  lastInSection: boolean;
   selecting: boolean;
   picked: boolean;
-  canPin: boolean;
-  secondaryAction: { icon: IconName; label: string; danger?: boolean } | null;
   onPress(): void;
   onLongPress(): void;
-  onPin(): void;
-  onSecondary(): void;
-  onWillOpen(ref: SwipeableMethods | null): void;
 }) {
   const { c } = useTheme();
-  const swipeRef = useRef<SwipeableMethods>(null);
   const title = session.title || t("untitled");
   const running = session.status === "running";
-  const hasSwipe = !selecting && (canPin || secondaryAction !== null);
+  const isWaiting = session.status === "waiting";
+  const modeLabel = session.mode ? t(MODE_COPY[session.mode]) : null;
+  const timestamp = when(session.updatedAt);
+  const subtitle = snippet ?? preview;
+  const hasMeta = running || isWaiting || Boolean(modeLabel) || Boolean(context) || Boolean(session.isolated) || session.readOnly || Boolean(session.projectArchived);
+  const badgeSize = aside ? 30 : 34;
 
-  const rowContent = (
+  const row = (
     <Pressable
       accessibilityRole={selecting ? "checkbox" : "button"}
       accessibilityState={selecting ? { checked: picked } : { selected: active }}
-      accessibilityLabel={[title, running ? t("running") : "", session.pinned ? t("pinned") : "", note, when(session.updatedAt)].filter(Boolean).join("，")}
+      accessibilityLabel={joinLabel(title, isWaiting ? t("waiting") : running ? t("running") : "", session.pinned ? t("pinned") : "", modeLabel, context, subtitle, timestamp)}
       onPress={onPress}
       onLongPress={selecting ? undefined : onLongPress}
       delayLongPress={320}
       style={({ pressed }) => ({
         backgroundColor: picked ? c.fill : active ? c.pressed : pressed ? c.fill : aside ? c.rail : c.plate,
-        paddingHorizontal: aside ? space.m : space.xl,
+        paddingLeft: aside ? space.m : space.xl,
       })}
     >
-      <View style={{ flexDirection: "row", alignItems: "center", gap: space.m, paddingVertical: aside ? space.m - 2 : space.m + 1, borderBottomWidth: aside ? 0 : HAIR, borderBottomColor: c.line }}>
-        {selecting ? (
-          <SoftEnter duration={140}>
+      <View style={{ flexDirection: "row", alignItems: "stretch", gap: space.m }}>
+        <View style={{ width: selecting ? 22 : badgeSize, alignItems: "center", justifyContent: "flex-start", paddingTop: aside ? space.s + 3 : space.m + 2 }}>
+          {selecting ? (
+            <SoftEnter duration={140}>
+              <View
+                style={{
+                  width: 22,
+                  height: 22,
+                  borderRadius: 11,
+                  borderWidth: picked ? 0 : 1.5,
+                  borderColor: c.ink3,
+                  backgroundColor: picked ? c.ink : undefined,
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                {picked ? <Icon name="check" size={14} color={c.onInk} weight={3} /> : null}
+              </View>
+            </SoftEnter>
+          ) : (
             <View
               style={{
-                width: 22,
-                height: 22,
-                borderRadius: 11,
-                borderWidth: picked ? 0 : 1.5,
-                borderColor: c.ink3,
-                backgroundColor: picked ? c.ink : undefined,
+                width: badgeSize,
+                height: badgeSize,
+                borderRadius: aside ? 9 : 10,
+                borderCurve: "continuous",
+                backgroundColor: isWaiting ? c.signalWash : active ? c.surface : c.fill,
+                borderWidth: running ? HAIR : 0,
+                borderColor: c.line,
                 alignItems: "center",
                 justifyContent: "center",
               }}
             >
-              {picked ? <Icon name="check" size={14} color={c.onInk} weight={3} /> : null}
+              {isWaiting ? (
+                <Needed size={aside ? 14 : 15} />
+              ) : running ? (
+                <Running size={aside ? 12 : 13} color={c.ink} />
+              ) : (
+                <Icon name={leadIcon} size={aside ? 15 : 16} color={c.ink2} />
+              )}
             </View>
-          </SoftEnter>
-        ) : null}
-        <View style={{ flex: 1, gap: 3 }}>
+          )}
+        </View>
+        <View
+          style={{
+            flex: 1,
+            gap: 4,
+            paddingVertical: aside ? space.s + 2 : space.m,
+            paddingRight: aside ? space.m : space.xl,
+            borderBottomWidth: aside || lastInSection ? 0 : HAIR,
+            borderBottomColor: c.line,
+          }}
+        >
           <View style={{ flexDirection: "row", alignItems: "center", gap: space.s }}>
-            <Text numberOfLines={1} style={[type.row, { color: c.ink, flex: 1 }]}>{title}</Text>
-            {session.pinned ? <Icon name="pin" size={14} color={c.ink2} /> : null}
-            {running ? <Running size={14} /> : <Text style={[type.note, { color: c.ink2, fontVariant: ["tabular-nums"] }]}>{when(session.updatedAt)}</Text>}
+            <Text
+              numberOfLines={1}
+              style={[
+                type.row,
+                {
+                  color: c.ink,
+                  fontWeight: running || isWaiting || active ? "600" : "500",
+                  flex: 1,
+                },
+              ]}
+            >
+              {title}
+            </Text>
+            {session.pinned ? <Icon name="pin" size={12.5} color={c.ink3} /> : null}
+            {timestamp ? (
+              <Text style={{ fontSize: 12.5, lineHeight: 17, color: running ? c.ink : c.ink3, fontVariant: ["tabular-nums"] }}>
+                {timestamp}
+              </Text>
+            ) : null}
           </View>
-          {snippet ? (
-            <Text numberOfLines={1} style={[type.note, { color: c.ink, opacity: 0.78 }]}>{snippet}</Text>
+          {subtitle ? (
+            <Text numberOfLines={snippet ? 2 : 1} style={[type.note, { color: c.ink2 }]}>
+              {subtitle}
+            </Text>
           ) : null}
-          {note ? (
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
-              {icon ? <Icon name={icon} size={14} color={c.ink3} /> : null}
-              <Text numberOfLines={1} style={[type.note, { color: c.ink2, flex: 1 }]}>{note}</Text>
+          {hasMeta ? (
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              {isWaiting ? (
+                <View style={{ paddingHorizontal: 6, paddingVertical: 1, borderRadius: 5, backgroundColor: c.signalWash }}>
+                  <Text style={{ fontSize: 11, lineHeight: 15, fontWeight: "600", color: c.signal }}>{t("waiting")}</Text>
+                </View>
+              ) : running ? (
+                <View style={{ paddingHorizontal: 6, paddingVertical: 1, borderRadius: 5, backgroundColor: c.fill }}>
+                  <Text style={{ fontSize: 11, lineHeight: 15, fontWeight: "600", color: c.ink }}>{t("running")}</Text>
+                </View>
+              ) : null}
+              {modeLabel ? (
+                <View style={{ paddingHorizontal: 5.5, paddingVertical: 1, borderRadius: 5, backgroundColor: c.fill }}>
+                  <Text style={{ fontSize: 11, lineHeight: 15, fontWeight: "600", color: c.ink2 }}>{modeLabel}</Text>
+                </View>
+              ) : null}
+              {context ? (
+                <Text numberOfLines={1} style={{ fontSize: 12.5, lineHeight: 17, color: c.ink3, flex: 1 }}>
+                  {context}
+                </Text>
+              ) : <View style={{ flex: 1 }} />}
+              {session.isolated ? <Icon name="branch" size={12.5} color={c.ink3} /> : null}
+              {session.readOnly ? (
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 3 }}>
+                  <Icon name="lock" size={11.5} color={c.ink3} />
+                  <Text style={{ fontSize: 11.5, lineHeight: 16, color: c.ink3 }}>{t("readOnlyShort")}</Text>
+                </View>
+              ) : null}
+              {session.projectArchived ? (
+                <Text style={{ fontSize: 11.5, lineHeight: 16, color: c.ink3 }}>{t("archivedNotice")}</Text>
+              ) : null}
             </View>
           ) : null}
         </View>
@@ -220,44 +311,9 @@ function SessionItem({
     </Pressable>
   );
 
-  if (!hasSwipe) {
-    return aside ? <View style={{ marginHorizontal: space.s, borderRadius: radius.m, borderCurve: "continuous", overflow: "hidden" }}>{rowContent}</View> : rowContent;
-  }
-
-  return (
-    <ReanimatedSwipeable
-      ref={swipeRef}
-      friction={2}
-      rightThreshold={38}
-      overshootRight={false}
-      onSwipeableWillOpen={() => onWillOpen(swipeRef.current)}
-      containerStyle={aside ? { marginHorizontal: space.s, borderRadius: radius.m, borderCurve: "continuous", overflow: "hidden" } : undefined}
-      renderRightActions={() => (
-        <View style={{ flexDirection: "row" }}>
-          {canPin ? (
-            <SwipeAction
-              icon={session.pinned ? "unpin" : "pin"}
-              label={t(session.pinned ? "unpin" : "pin")}
-              bg={c.pressed}
-              fg={c.ink}
-              onPress={() => { swipeRef.current?.close(); onPin(); }}
-            />
-          ) : null}
-          {secondaryAction ? (
-            <SwipeAction
-              icon={secondaryAction.icon}
-              label={secondaryAction.label}
-              bg={secondaryAction.danger ? c.danger : c.ink}
-              fg={c.onInk}
-              onPress={() => { swipeRef.current?.close(); onSecondary(); }}
-            />
-          ) : null}
-        </View>
-      )}
-    >
-      {rowContent}
-    </ReanimatedSwipeable>
-  );
+  return aside
+    ? <View style={{ marginHorizontal: space.s, borderRadius: radius.m, borderCurve: "continuous", overflow: "hidden" }}>{row}</View>
+    : row;
 }
 
 type ProjectOption = { id: string; label: string; isTemp: boolean };
@@ -308,6 +364,7 @@ function ProjectStrip({
   return (
     <ScrollView
       horizontal
+      directionalLockEnabled
       showsHorizontalScrollIndicator={false}
       keyboardShouldPersistTaps="handled"
       contentContainerStyle={{ gap: space.s, paddingHorizontal: aside ? space.m : space.xl, paddingTop: space.xs, paddingBottom: space.s }}
@@ -346,11 +403,14 @@ function ProjectStrip({
 function Placeholder() {
   const { c } = useTheme();
   return (
-    <View accessible accessibilityLabel={t("loading")} accessibilityState={{ busy: true }} style={{ paddingHorizontal: space.xl }}>
-      {[0.62, 0.44, 0.7, 0.52].map((share) => (
-        <View key={share} style={{ height: 67, justifyContent: "center", gap: 9, borderBottomWidth: HAIR, borderBottomColor: c.line }}>
-          <View style={{ width: `${share * 100}%`, height: 14, borderRadius: 5, backgroundColor: c.fill }} />
-          <View style={{ width: "30%", height: 10, borderRadius: 4, backgroundColor: c.fill }} />
+    <View accessible accessibilityLabel={t("loading")} accessibilityState={{ busy: true }} style={{ paddingLeft: space.xl }}>
+      {[0.62, 0.44, 0.7, 0.52].map((share, index) => (
+        <View key={share} style={{ flexDirection: "row", alignItems: "center", gap: space.m }}>
+          <View style={{ width: 34, height: 34, borderRadius: 10, backgroundColor: c.fill }} />
+          <View style={{ flex: 1, height: 68, justifyContent: "center", gap: 8, paddingRight: space.xl, borderBottomWidth: index === 3 ? 0 : HAIR, borderBottomColor: c.line }}>
+            <View style={{ width: `${share * 100}%`, height: 14, borderRadius: 5, backgroundColor: c.fill }} />
+            <View style={{ width: "36%", height: 11, borderRadius: 4, backgroundColor: c.fill }} />
+          </View>
         </View>
       ))}
     </View>
@@ -388,12 +448,8 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
   const [batchBusy, setBatchBusy] = useState(false);
   const [sheet, setSheet] = useState<"manage" | "archived" | "action" | "rename" | "moveProject" | "removeOne" | "removeBatch" | null>(null);
   const [activeRow, setActiveRow] = useState<RecentRow | null>(null);
-  const openSwipeRef = useRef<SwipeableMethods | null>(null);
 
-  const closeSwipe = useCallback(() => {
-    openSwipeRef.current?.close();
-    openSwipeRef.current = null;
-  }, []);
+  const localById = useMemo(() => new Map(local.map((chat) => [chat.id, chat])), [local]);
 
   // A removed computer cannot stay selected.
   const scope = places.some(({ id }) => id === chosen) ? chosen : null;
@@ -450,7 +506,6 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
   const placeOf = (id: string) => places.find((place) => place.id === id);
   /** Beside it, the list replaces what is open; on a phone it stays underneath. */
   const show = (path: string) => {
-    closeSwipe();
     if (!aside) return router.push(path);
     if (router.canDismiss()) router.dismissAll();
     router.replace(path);
@@ -480,7 +535,83 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
 
   const loading = text ? search.loading && shown.length === 0 : [...states].some(([id, { status, loaded }]) => inScope(id) && !loaded && (status === "connecting" || status === "online"));
   const several = !scope && places.length > 1;
-  const noteOf = (machineId: string, session: LanSession | undefined) => [several ? placeOf(machineId)?.name : "", machineId === PHONE ? "" : session ? session.projectLabel ?? t("temporary") : ""].filter(Boolean).join(" · ");
+  const noteOf = (machineId: string, session: LanSession | undefined) => {
+    if (machineId === PHONE) {
+      const chat = session ? localById.get(session.id) : undefined;
+      const model = chat?.model.modelId ? shortModelId(chat.model.modelId) : "";
+      return [several ? placeOf(machineId)?.name : "", model].filter(Boolean).join(" · ");
+    }
+    const project = session ? session.projectLabel ?? t("temporary") : "";
+    const hideProject = Boolean(activeProject && !several);
+    return [several ? placeOf(machineId)?.name : "", hideProject ? "" : project].filter(Boolean).join(" · ");
+  };
+
+  const entries = useMemo((): ListEntry[] => {
+    if (!list.length) return [];
+    if (text) {
+      return [
+        { kind: "section", id: "sec:search", title: t("searchResults", { count: list.length }), first: true },
+        ...list.map((item, index): ListEntry => ({
+          kind: "session",
+          id: rowKey(item.machineId, item.session.id),
+          item,
+          lastInSection: index === list.length - 1,
+        })),
+      ];
+    }
+
+    const groups: Array<{ id: string; title: string; count?: number; tone?: "default" | "live"; items: SearchRow[] }> = [];
+    const live: SearchRow[] = [];
+    const pinned: SearchRow[] = [];
+    const timed = new Map<TimeBucket, SearchRow[]>();
+
+    for (const item of list) {
+      if (item.session.status === "running" || item.session.status === "waiting") {
+        live.push(item);
+      } else if (item.session.pinned) {
+        pinned.push(item);
+      } else {
+        const bucket = timeBucket(item.session.updatedAt);
+        const existing = timed.get(bucket);
+        if (existing) existing.push(item);
+        else timed.set(bucket, [item]);
+      }
+    }
+
+    if (live.length) {
+      const liveTitle = live.some(({ session }) => session.status === "running") ? t("running") : t("waiting");
+      groups.push({ id: "live", title: liveTitle, count: live.length, tone: "live", items: live });
+    }
+    if (pinned.length) groups.push({ id: "pinned", title: t("pinned"), count: pinned.length, items: pinned });
+    for (const bucket of ["today", "yesterday", "week", "earlier"] as const) {
+      const items = timed.get(bucket);
+      if (items?.length) groups.push({ id: bucket, title: t(BUCKET_COPY[bucket]), items });
+    }
+
+    const showHeaders = groups.length > 1 || live.length > 0 || pinned.length > 0;
+    const result: ListEntry[] = [];
+    groups.forEach((group, groupIndex) => {
+      if (showHeaders) {
+        result.push({
+          kind: "section",
+          id: `sec:${group.id}`,
+          title: group.title,
+          ...(group.count !== undefined ? { count: group.count } : {}),
+          ...(group.tone ? { tone: group.tone } : {}),
+          first: groupIndex === 0,
+        });
+      }
+      group.items.forEach((item, index) => {
+        result.push({
+          kind: "session",
+          id: rowKey(item.machineId, item.session.id),
+          item,
+          lastInSection: index === group.items.length - 1,
+        });
+      });
+    });
+    return result;
+  }, [list, text]);
   const target = scope ? placeOf(scope) : undefined;
   const trouble = target && target.status !== "online" && target.status !== "connecting" ? target : null;
 
@@ -639,7 +770,6 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
   };
 
   const enterSelect = (initial?: RecentRow) => {
-    closeSwipe();
     setSheet(null);
     setSelecting(true);
     setPickedKeys(initial ? new Set([rowKey(initial.machineId, initial.session.id)]) : new Set());
@@ -719,7 +849,6 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
   };
 
   const begin = () => {
-    closeSwipe();
     // Infer target machine if filtered to a single project from one machine.
     let targetScope = scope;
     if (!targetScope && activeProject) {
@@ -760,7 +889,7 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
 
   const hasManageMenu = computers.length > 0 || list.length > 0;
   const rightControls = hasManageMenu
-    ? [{ name: "more" as const, label: t("manageSessions"), onPress: () => { closeSwipe(); setSheet("manage"); } }, { name: "settings" as const, label: t("settings"), onPress: () => router.push("/settings") }]
+    ? [{ name: "more" as const, label: t("manageSessions"), onPress: () => setSheet("manage") }, { name: "settings" as const, label: t("settings"), onPress: () => router.push("/settings") }]
     : [{ name: "settings" as const, label: t("settings"), onPress: () => router.push("/settings") }];
 
   const actionNote = activeRow
@@ -800,8 +929,8 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
                 places={places}
                 selected={scope}
                 after={GUTTER + TAP * rightControls.length + space.l}
-                onAll={() => { closeSwipe(); setScope(null); }}
-                onSelect={(id) => { closeSwipe(); setScope(id === scope ? null : id); }}
+                onAll={() => setScope(null)}
+                onSelect={(id) => setScope(id === scope ? null : id)}
                 onOpen={(id) => { if (id !== PHONE) router.push(`/machine/${encodeURIComponent(id)}`); }}
                 onAdd={() => router.push("/pair")}
               />
@@ -813,13 +942,12 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
           )}
         </TopEdge>
         <Body>
-          <FlatList
-            data={list}
-            keyExtractor={({ machineId, session }) => rowKey(machineId, session.id)}
+          <FlatList<ListEntry>
+            data={entries}
+            keyExtractor={(entry) => entry.id}
             extraData={selecting ? pickedKeys : undefined}
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"
-            onScrollBeginDrag={closeSwipe}
             {...underBars(top, foot)}
             refreshControl={<RefreshControl refreshing={pulling} onRefresh={() => void refresh()} progressViewOffset={top} tintColor={c.ink3} colors={[c.ink]} progressBackgroundColor={c.surface} />}
             onEndReachedThreshold={0.5}
@@ -832,7 +960,7 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
                   <ProjectStrip
                     projects={projects}
                     selected={activeProject}
-                    onSelect={(id) => { closeSwipe(); setProjectFilter(id); }}
+                    onSelect={(id) => setProjectFilter(id)}
                     consoleTarget={target && target.id !== PHONE ? { id: target.id, name: target.name } : null}
                     onOpenConsole={(id) => router.push(`/machine/${encodeURIComponent(id)}`)}
                     aside={aside}
@@ -841,6 +969,11 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
                 {waiting.length && !selecting ? (
                   <SoftEnter duration={180}>
                     <View style={{ marginHorizontal: aside ? space.s : GUTTER, marginTop: space.xs, marginBottom: space.m, borderRadius: radius.l, borderCurve: "continuous", overflow: "hidden", backgroundColor: c.signalWash }}>
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: space.l, paddingVertical: space.s + 1, borderBottomWidth: HAIR, borderBottomColor: `${c.signal}30` }}>
+                        <Needed size={13} />
+                        <Text style={{ fontSize: 12.5, lineHeight: 17, fontWeight: "600", color: c.signal, flex: 1 }}>{t("waiting")}</Text>
+                        <Text style={{ fontSize: 12, lineHeight: 17, fontWeight: "700", color: c.signal, fontVariant: ["tabular-nums"] }}>{waiting.length}</Text>
+                      </View>
                       {waiting.map(({ machineId, sessionId, session, what }, index) => (
                         <WaitingItem key={sessionId} first={index === 0} title={session?.title ?? ""} where={noteOf(machineId, session)} waiting={what} onPress={() => show(pathOf(machineId, sessionId))} />
                       ))}
@@ -851,53 +984,52 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
             )}
             ListEmptyComponent={empty ?? undefined}
             ListFooterComponent={list.length && !text && behind.length ? <ActivityIndicator accessibilityLabel={t("loading")} color={c.ink3} style={{ padding: space.xl }} /> : undefined}
-            renderItem={({ item }) => {
+            renderItem={({ item: entry }) => {
+              if (entry.kind === "section") {
+                return (
+                  <SectionLabel
+                    title={entry.title}
+                    {...(entry.count !== undefined ? { count: entry.count } : {})}
+                    {...(entry.tone ? { tone: entry.tone } : {})}
+                    first={entry.first}
+                    aside={aside}
+                  />
+                );
+              }
+              const { item, lastInSection } = entry;
               const { machineId, session, snippet } = item;
               const key = rowKey(machineId, session.id);
               const isPhone = machineId === PHONE;
-              const allowOrg = canOrganize(machineId);
-              const allowDel = canDelete(machineId);
-              const secondaryAction = isPhone
-                ? { icon: "remove" as const, label: t("deleteIt"), danger: true }
-                : allowOrg
-                  ? { icon: "archive" as const, label: t("archive") }
-                  : allowDel
-                    ? { icon: "remove" as const, label: t("deleteIt"), danger: true }
-                    : null;
+              const localChat = isPhone ? localById.get(session.id) : undefined;
+              const leadIcon: IconName = several
+                ? placeOf(machineId)?.icon ?? (isPhone ? "phone" : "laptop")
+                : isPhone
+                  ? "agent"
+                  : session.isolated
+                    ? "branch"
+                    : session.projectId
+                      ? "folder"
+                      : "temporary";
               return (
                 <SessionItem
                   session={session}
                   aside={aside}
+                  lastInSection={lastInSection}
                   active={aside && !selecting && pathname === decodeURIComponent(pathOf(machineId, session.id))}
                   selecting={selecting}
                   picked={pickedKeys.has(key)}
-                  canPin={allowOrg}
-                  secondaryAction={secondaryAction}
-                  icon={several ? placeOf(machineId)?.icon ?? null : isPhone ? null : session.projectId ? "folder" : "temporary"}
-                  note={noteOf(machineId, session)}
+                  leadIcon={leadIcon}
+                  context={noteOf(machineId, session)}
+                  preview={localChat?.preview}
                   snippet={snippet}
-                  onWillOpen={(ref) => {
-                    if (openSwipeRef.current && openSwipeRef.current !== ref) openSwipeRef.current.close();
-                    openSwipeRef.current = ref;
-                  }}
                   onPress={() => {
                     if (selecting) return togglePick(key);
                     show(pathOf(machineId, session.id));
                   }}
                   onLongPress={() => {
-                    closeSwipe();
                     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
                     setActiveRow(item);
                     setSheet("action");
-                  }}
-                  onPin={() => void handlePin(item)}
-                  onSecondary={() => {
-                    if (isPhone || (!allowOrg && allowDel)) {
-                      setActiveRow(item);
-                      setSheet("removeOne");
-                    } else {
-                      void handleArchive(item);
-                    }
                   }}
                 />
               );
@@ -937,7 +1069,7 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
                   </Glass>
                 ) : aside ? (
                   <>
-                    <GlassButton size={LINE} name="search" label={t("search")} onPress={() => { closeSwipe(); setSearching(true); }} />
+                    <GlassButton size={LINE} name="search" label={t("search")} onPress={() => setSearching(true)} />
                     <Glass interactive style={{ flex: 1, borderRadius: LINE / 2 }}>
                       <Pressable accessibilityRole="button" accessibilityLabel={t("newTitle")} onPress={begin}
                         style={({ pressed }) => ({ minHeight: LINE, paddingLeft: space.xl, paddingRight: space.s, borderRadius: LINE / 2, flexDirection: "row", alignItems: "center", gap: space.m, backgroundColor: pressed && !GLASS ? c.fill : undefined })}>
@@ -949,7 +1081,7 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
                 ) : (
                   <>
                     {!quickCompose.active && quickCompose.sheet === null ? (
-                      <GlassButton size={LINE} name="search" label={t("search")} onPress={() => { closeSwipe(); setSearching(true); }} />
+                      <GlassButton size={LINE} name="search" label={t("search")} onPress={() => setSearching(true)} />
                     ) : null}
                     <QuickComposeBar state={quickCompose} />
                   </>

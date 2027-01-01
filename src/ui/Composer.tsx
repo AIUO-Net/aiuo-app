@@ -4,7 +4,7 @@ import { Keyboard, LayoutAnimation, Platform, Pressable, Text, TextInput, View, 
 import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import Animated, { interpolate, useAnimatedStyle } from "react-native-reanimated";
 
-import { t } from "@/i18n";
+import { joinLabel, t } from "@/i18n";
 import { radius, space, type, useTheme } from "@/theme";
 
 import { useFieldLook } from "./controls";
@@ -57,7 +57,7 @@ export function Choice({ mark, label, badge, name, onPress, disabled, readOnly, 
   const { animatedStyle, onPressIn, onPressOut } = usePressScale(0.96, inactive);
   return (
     <Animated.View style={[{ flexShrink: 1 }, animatedStyle]}>
-      <Pressable accessibilityRole={readOnly ? "text" : "button"} accessibilityLabel={[name, label, badge].filter(Boolean).join("，")} accessibilityState={{ disabled: inactive }} disabled={inactive} onPress={onPress} onPressIn={onPressIn} onPressOut={onPressOut} hitSlop={{ top: 6, bottom: 6 }}
+      <Pressable accessibilityRole={readOnly ? "text" : "button"} accessibilityLabel={joinLabel(name, label, badge)} accessibilityState={{ disabled: inactive }} disabled={inactive} onPress={onPress} onPressIn={onPressIn} onPressOut={onPressOut} hitSlop={{ top: 6, bottom: 6 }}
         style={({ pressed }) => ({
           flexDirection: "row", alignItems: "center", gap: 6, height: 34, paddingLeft: 10, paddingRight: readOnly ? 10 : 8,
           borderRadius: 17, flexShrink: 1, backgroundColor: c.fill, opacity: disabled && !readOnly ? 0.45 : pressed && !inactive ? 0.78 : 1,

@@ -3,7 +3,7 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { Pressable, ScrollView, Text, View, type ScrollViewInstance } from "react-native";
 import Animated from "react-native-reanimated";
 
-import { t, type CopyKey } from "@/i18n";
+import { joinLabel, t, type CopyKey } from "@/i18n";
 import type { LinkStatus } from "@/machines/types";
 import { space, type, useTheme } from "@/theme";
 
@@ -51,7 +51,7 @@ function PlaceChip({ place, selected, onPress, onLongPress }: { place: Place; se
   const lost = status !== "online" && status !== "connecting";
   const state = [status === "online" ? null : t(STATUS_COPY[status]), waiting ? `${t("waiting")} ${waiting}` : null, running ? `${t("running")} ${running}` : null];
   return (
-    <Chip label={[name, ...state].filter(Boolean).join("，")} selected={selected} onPress={onPress} onLongPress={onLongPress}>
+    <Chip label={joinLabel(name, ...state)} selected={selected} onPress={onPress} onLongPress={onLongPress}>
       {(ink) => (
         <>
           <Icon name={lost ? "unplug" : icon} size={18} color={selected || !lost ? ink : c.ink3} />

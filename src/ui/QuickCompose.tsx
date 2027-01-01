@@ -3,7 +3,7 @@ import { useRouter } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, FlatList, Text, View } from "react-native";
 
-import { errorText, t } from "@/i18n";
+import { errorText, joinLabel, t } from "@/i18n";
 import { handOver } from "@/lib/handoff";
 import { newId } from "@/lib/id";
 import { useStore } from "@/lib/use-store";
@@ -21,7 +21,7 @@ import {
 import { links } from "@/machines/registry";
 import { errorCode } from "@/machines/remote-conversation";
 import { makerOf } from "@/models/makers";
-import { defaultModel, phoneModels, providers, rememberModel, startChat } from "@/models/registry";
+import { defaultModel, ensureModelsDevCatalog, modelsDevStatus, phoneModels, providers, rememberModel, startChat } from "@/models/registry";
 import type { ModelRef } from "@/models/types";
 import { LAN_TEMPORARY_PROJECT, type LanModelOption, type LanProject } from "@/racp";
 import { radius, space, type, useTheme } from "@/theme";
@@ -52,6 +52,8 @@ export function useQuickCompose({
   const router = useRouter();
   const places = usePlaces();
   const services = useStore(providers);
+  useStore(modelsDevStatus);
+  useEffect(() => { ensureModelsDevCatalog(); }, []);
   const currentLinks = useStore(links);
 
   // User manual override inside QuickCompose sheets; resets when top-level scope/project changes.
@@ -231,7 +233,7 @@ export function QuickComposeBar({ state }: { state: QuickComposeState }) {
               scaleTo={0.96}
               containerStyle={{ flexShrink: 1 }}
               accessibilityRole="button"
-              accessibilityLabel={`${t("chooseTarget")}，${targetLabel}`}
+              accessibilityLabel={joinLabel(t("chooseTarget"), targetLabel)}
               onPress={() => { void Haptics.selectionAsync(); setSheet("target"); }}
               hitSlop={{ top: 6, bottom: 6 }}
               style={({ pressed }) => ({

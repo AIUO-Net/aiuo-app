@@ -370,6 +370,9 @@ pnpm sync:racp  # Re-sync vendor/racp from PI-Desktop
 ### Documentation
 
 [Release & Signing Guide](docs/RELEASE.md) ·
+[Privacy Policy](docs/PRIVACY.md) ·
+[Terms of Use](docs/TERMS.md) ·
+[Support](docs/SUPPORT.md) ·
 [PI-Desktop](https://github.com/vastsa/PI-Desktop) ·
 [PI-Desktop Documentation](https://pi-docs.aiuo.net/)
 
