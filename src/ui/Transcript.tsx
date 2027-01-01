@@ -358,7 +358,8 @@ function HostedSearchCard({ search }: { search: HostedSearch }) {
       <Pressable
         accessibilityRole="button"
         disabled={!hasDetails}
-        onPress={() => setOpen((v) => !v)}
+        accessibilityState={{ expanded: open, disabled: !hasDetails }}
+        onPress={() => { feel.select(); setOpen((v) => !v); }}
         hitSlop={6}
         style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space.s, minHeight: 28, opacity: pressed ? 0.6 : 1 })}
       >
@@ -366,13 +367,13 @@ function HostedSearchCard({ search }: { search: HostedSearch }) {
         <Text style={[type.label, { color: search.status === "failed" ? c.danger : c.ink2 }]}>{t("hostedSearch")}</Text>
         {summary ? <Text numberOfLines={1} style={[type.note, { color: c.ink3, flex: 1 }]}>{summary}</Text> : <View style={{ flex: 1 }} />}
         {hasDetails ? (
-          <View style={{ transform: [{ rotate: open ? "180deg" : "0deg" }] }}>
+          <RotatingChevron open={open}>
             <Icon name="down" size={14} color={c.ink3} />
-          </View>
+          </RotatingChevron>
         ) : null}
       </Pressable>
       {open && hasDetails ? (
-        <View style={{ borderLeftWidth: 1.5, borderLeftColor: c.line, marginLeft: 7, paddingLeft: space.m, gap: 4 }}>
+        <Animated.View entering={FadeIn.duration(DURATION.base)} style={{ borderLeftWidth: 1.5, borderLeftColor: c.line, marginLeft: 7, paddingLeft: space.m, gap: 4 }}>
           {results.slice(0, 12).map((res, index) => (
             <Pressable key={index} disabled={!res.url} onPress={() => { if (res.url) void Linking.openURL(res.url).catch(() => undefined); }}>
               <Text numberOfLines={1} style={[type.note, { color: c.ink2, textDecorationLine: res.url ? "underline" : "none" }]}>
@@ -380,7 +381,7 @@ function HostedSearchCard({ search }: { search: HostedSearch }) {
               </Text>
             </Pressable>
           ))}
-        </View>
+        </Animated.View>
       ) : null}
     </View>
   );
@@ -417,21 +418,21 @@ function TurnChangesCard({ files, onOpenReview }: { files: readonly TurnChangedF
       <Pressable
         accessibilityRole="button"
         accessibilityState={{ expanded: open }}
-        onPress={() => setOpen((v) => !v)}
-        style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space.s, paddingHorizontal: space.m, paddingVertical: space.s + 1, opacity: pressed ? 0.7 : 1 })}
+        onPress={() => { feel.select(); setOpen((v) => !v); }}
+        style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space.s, paddingHorizontal: space.m, paddingVertical: space.s + 1, backgroundColor: pressed ? c.line : "transparent" })}
       >
         <RotatingChevron open={open} closedDeg={-90} openDeg={0}>
           <Icon name="down" size={13} color={c.ink3} />
         </RotatingChevron>
-        <Text style={[type.label, { color: c.ink, fontSize: 12 }]}>{t("turnChangesTitle")}</Text>
-        <Text style={[type.note, { color: c.ink3, fontSize: 12, flex: 1 }]}>{t("chipFiles", { count: files.length })}</Text>
+        <Text style={[type.caption, { color: c.ink, fontWeight: "600" }]}>{t("turnChangesTitle")}</Text>
+        <Text style={[type.caption, { color: c.ink3, fontWeight: "400", flex: 1 }]}>{t("chipFiles", { count: files.length })}</Text>
         <View style={{ flexDirection: "row", gap: 4 }}>
           {totalAdd > 0 ? <Text style={{ fontFamily: mono, fontSize: 11, fontWeight: "600", color: "#1B7F3A" }}>{`+${totalAdd}`}</Text> : null}
           {totalDel > 0 ? <Text style={{ fontFamily: mono, fontSize: 11, fontWeight: "600", color: c.danger }}>{`−${totalDel}`}</Text> : null}
         </View>
       </Pressable>
       {open ? (
-        <View style={{ borderTopWidth: HAIR, borderTopColor: c.line, paddingVertical: 4 }}>
+        <Animated.View entering={FadeIn.duration(DURATION.base)} style={{ borderTopWidth: HAIR, borderTopColor: c.line, paddingVertical: 4 }}>
           {files.slice(0, 12).map((file) => (
             <Pressable
               key={file.path}
@@ -442,12 +443,13 @@ function TurnChangesCard({ files, onOpenReview }: { files: readonly TurnChangedF
               <Icon name="file" size={13} color={c.ink2} />
               <Text numberOfLines={1} ellipsizeMode="middle" style={{ fontFamily: mono, fontSize: 12, color: c.ink, flex: 1 }}>{file.path}</Text>
               <View style={{ flexDirection: "row", gap: 4 }}>
-                {file.additions > 0 ? <Text style={{ fontFamily: mono, fontSize: 11, color: "#1B7F3A" }}>{`+${file.additions}`}</Text> : null}
-                {file.deletions > 0 ? <Text style={{ fontFamily: mono, fontSize: 11, color: c.danger }}>{`−${file.deletions}`}</Text> : null}
+                {file.additions > 0 ? <Text style={{ fontFamily: mono, fontSize: 11, color: "#1B7F3A", fontVariant: ["tabular-nums"] }}>{`+${file.additions}`}</Text> : null}
+                {file.deletions > 0 ? <Text style={{ fontFamily: mono, fontSize: 11, color: c.danger, fontVariant: ["tabular-nums"] }}>{`−${file.deletions}`}</Text> : null}
               </View>
+              {onOpenReview ? <Icon name="next" size={12} color={c.ink3} /> : null}
             </Pressable>
           ))}
-        </View>
+        </Animated.View>
       ) : null}
     </View>
   );
@@ -487,7 +489,7 @@ function ToolStepCard({
         accessibilityState={hasDetails ? { expanded: open } : undefined}
         accessibilityLabel={joinLabel(toolWord(name), step.summary, failed ? t("stepFailed") : "")}
         disabled={!hasDetails}
-        onPress={() => setOpen((v) => !v)}
+        onPress={() => { feel.select(); setOpen((v) => !v); }}
         hitSlop={4}
         style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space.s, minHeight: 30, opacity: pressed && hasDetails ? 0.6 : 1 })}
       >
