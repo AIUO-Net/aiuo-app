@@ -1,4 +1,4 @@
-import { useImperativeHandle, useMemo, useRef, useState, type ReactElement, type Ref } from "react";
+import { useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactElement, type Ref } from "react";
 import { FlatList, Linking, Pressable, Text, TextInput, View, useWindowDimensions, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import Animated, { FadeIn, FadeInDown, FadeInUp, FadeOut, ZoomOut, useReducedMotion, withTiming } from "react-native-reanimated";
 
@@ -755,6 +755,10 @@ const grow = () => {
 };
 /** A message just sent rises out of the composer it left, settling as it arrives. */
 const SENT = FadeInUp.duration(DURATION.base + 60).easing(CRISP_EASE).withInitialValues({ opacity: 0, transform: [{ translateY: 18 }] });
+/** A reply beginning while the reader watches surfaces gently, a shorter distance than what they sent. */
+const REPLY = FadeInUp.duration(DURATION.base).easing(CRISP_EASE).withInitialValues({ opacity: 0, transform: [{ translateY: 8 }] });
+/** The parts of a reply that appear as it is being written; each keeps its id while it streams. */
+const ARRIVING: ReadonlySet<Entry["kind"]> = new Set(["liveThinking", "live", "working", "problem"]);
 export type TranscriptHandle = { /** Back to the end, and along with it from there. */ latest(): void };
 
 /**
@@ -803,6 +807,9 @@ export function Transcript({
   const from = useRef(0);
   const returning = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dragged = useRef(false);
+  /** What was already there when the conversation opened arrived with the screen, not after it. */
+  const settled = useRef(false);
+  useEffect(() => { settled.current = true; }, []);
   const { height } = useWindowDimensions();
   const [reading, setReading] = useState(false);
   const [away, setAway] = useState(false);
@@ -948,7 +955,9 @@ export function Transcript({
           const above = entries[entries.length - index - 2];
           // Work and its answer belong together; a new request starts a new part.
           const gap = !above ? 0 : item.kind === "user" || item.kind === "pending" ? space.xxl : above.kind === "user" || above.kind === "pending" ? space.xl : space.m;
-          return <View style={{ paddingTop: gap }}>{draw(item, index)}</View>;
+          // Always an Animated.View, so the row never remounts when `settled` flips; `entering` only acts on mount.
+          const entering = !still && settled.current && ARRIVING.has(item.kind) ? REPLY : undefined;
+          return <Animated.View entering={entering} style={{ paddingTop: gap }}>{draw(item, index)}</Animated.View>;
         }}
         // Upside down: the header is what the reader sees at the bottom. It also fills up what a short conversation leaves free.
         ListHeaderComponent={<View style={{ height: bottom + space.l }} />} ListHeaderComponentStyle={{ flexGrow: 1 }} ListFooterComponent={footer ?? undefined} onEndReached={onOlder} onEndReachedThreshold={0.6} {...underBars(bottom, top)}

@@ -1,14 +1,14 @@
 import { feel } from "./feel";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, Platform, Pressable, StyleSheet, Switch, Text, TextInput, View, type StyleProp, type TextInputInstance, type TextInputProps, type ViewStyle } from "react-native";
-import Animated, { useAnimatedStyle, useReducedMotion, withSpring } from "react-native-reanimated";
+import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
 
 import { joinLabel, t } from "@/i18n";
 import { TAP, palettes, radius, space, type, useTheme } from "@/theme";
 
 import { GLASS, Glass } from "./Glass";
 import { Icon, type IconName } from "./Icon";
-import { Breathe, Rise, SLIDE_SPRING, usePressScale } from "./motion";
+import { Breathe, CRISP_EASE, DURATION, Rise, SLIDE_SPRING, usePressScale } from "./motion";
 
 export const HAIR = StyleSheet.hairlineWidth;
 
@@ -79,9 +79,17 @@ export function Row({ title, note, icon, mark, right, onPress, selected, last, d
   /** It opens a page of its own. */ more?: boolean; role?: "button" | "radio" | "checkbox";
 }) {
   const { c } = useTheme();
+  const still = useReducedMotion();
+  const lit = useSharedValue(0);
+  const wash = useAnimatedStyle(() => ({ opacity: lit.value }));
+  // The wash arrives under the finger at once and lingers a beat on release, so a quick tap still registers.
+  const press = (down: boolean) => {
+    lit.value = still ? (down ? 1 : 0) : withTiming(down ? 1 : 0, { duration: down ? DURATION.instant : DURATION.base, easing: CRISP_EASE });
+  };
   const lead = mark ?? (icon ? <Icon name={icon} size={21} color={danger ? c.danger : c.ink} /> : null);
-  const body = (pressed: boolean) => (
-    <View style={{ flexDirection: "row", alignItems: "stretch", gap: space.l, paddingLeft: space.xl, backgroundColor: pressed ? c.fill : undefined }}>
+  const body = (
+    <View style={{ flexDirection: "row", alignItems: "stretch", gap: space.l, paddingLeft: space.xl }}>
+      {onPress ? <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: c.fill }, wash]} /> : null}
       {lead ? <View style={{ width: 24, alignItems: "center", justifyContent: "center" }}>{lead}</View> : null}
       <View style={{ flex: 1, minHeight: 54, flexDirection: "row", alignItems: "center", gap: space.m, paddingVertical: space.s + 2, paddingRight: space.xl, borderBottomWidth: last ? 0 : HAIR, borderBottomColor: c.line }}>
         <View style={{ flex: 1, gap: 2 }}>
@@ -94,10 +102,10 @@ export function Row({ title, note, icon, mark, right, onPress, selected, last, d
       </View>
     </View>
   );
-  if (!onPress) return body(false);
+  if (!onPress) return body;
   return (
-    <Pressable accessibilityRole={role} accessibilityLabel={label ?? joinLabel(title, note)} accessibilityState={selected === undefined ? {} : role === "button" ? { selected } : { checked: selected }} onPress={onPress}>
-      {({ pressed }) => body(pressed)}
+    <Pressable accessibilityRole={role} accessibilityLabel={label ?? joinLabel(title, note)} accessibilityState={selected === undefined ? {} : role === "button" ? { selected } : { checked: selected }} onPress={onPress} onPressIn={() => press(true)} onPressOut={() => press(false)}>
+      {body}
     </Pressable>
   );
 }
