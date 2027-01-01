@@ -2,7 +2,7 @@
 
 本仓库通过 [plugins/withReleaseSigning.js](../plugins/withReleaseSigning.js) 和 GitHub Actions 流水线 [.github/workflows/release.yml](../.github/workflows/release.yml) 实现原生签名与自动发版：
 
-- **Android**：在 `ubuntu-latest` 上编译正式签名的 `.aab` 与 `.apk`（发布到 GitHub Release / Workflow Artifacts；Google Play 自动上传当前为 TODO 默认关闭，待补齐配置后启用）。
+- **Android**：在 `ubuntu-latest` 上默认仅编译正式签名的 `.apk` 并发布到 GitHub Release（Google Play 的 `.aab` 编译与自动上传当前为 TODO 默认关闭，开启 `upload_google_play` 后自动启用）。
 - **iOS**：在 `macos-26` 上导入正式证书与描述文件，用 Xcode Archive 导出 `.ipa`，并自动上传至 App Store Connect / TestFlight。
 - **版本与构建号**：`APP_VERSION`（取自 Git Tag 如 `v0.1.0`，或手动输入）与 `APP_BUILD_NUMBER`（默认取自 `github.run_number`）会在 `expo prebuild` 阶段自动同步到 `ios.buildNumber`、`android.versionCode` 及 Xcode 工程。
 
@@ -107,9 +107,9 @@ git push origin v0.1.0
 
 流水线会自动：
 1. 执行 `pnpm typecheck` 与 `pnpm test`；
-2. 编译正式签名的 Android `.aab` + `.apk`（Google Play 自动上传当前为 TODO 默认关闭）；
+2. 编译正式签名的 Android `.apk`（Google Play `.aab` 构建与自动上传当前为 TODO 默认关闭）；
 3. 编译正式签名的 iOS `.ipa`，并自动上传到 App Store Connect / TestFlight；
-4. 自动创建 GitHub Release（附带已签名的 `.apk` 和 `.aab`）。
+4. 自动创建 GitHub Release（仅附带已签名的 `.apk`）。
 
 ### 方式 2：GitHub Actions 页面手动触发
 
