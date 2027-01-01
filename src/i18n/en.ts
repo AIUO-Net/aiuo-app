@@ -30,7 +30,7 @@ export const en: Copy = {
   waitTool: "Approve", waitQuestion: "Answer", waitPlan: "Approve plan", waitConfirm: "Confirm result",
   startTitle: "Connect your computer", startBody: "In PI-Desktop on your computer, press the three places in the picture, then scan the code.", scan: "Scan the code", phoneOnly: "Only use models on this phone",
   composeOn: "What should {name} do?", composeAny: "New conversation",
-  newTitle: "New conversation", model: "Model", noModels: "Add a model service first", addProvider: "Add a model service",
+  newTitle: "New conversation", emptyChat: "Start here", messageActionsHint: "Tap or hold for copy, edit and delete", emptyChatNote: "Messages go to {model}", model: "Model", noModels: "Add a model service first", addProvider: "Add a model service",
   taskHint: "Describe a task", taskIn: "What to do in {name}?", askHint: "Ask anything", searchProjects: "Search projects",
   message: "Message", followUp: "Add something", send: "Send", stop: "Stop", queued: "Queued", cancelQueued: "Remove from queue",
   notSent: "Not sent", working: "Working", thinkingLabel: "Thinking", steps: "{count} steps", stepsFailed: "{count} failed", stepFailed: "Failed", older: "Earlier messages", latest: "Jump to latest",

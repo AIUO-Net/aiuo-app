@@ -252,6 +252,19 @@ export function ThreadSkeleton({ bottom = 0 }: { bottom?: number }) {
   );
 }
 
+/** Earlier turns on their way, at the top of a thread: two quiet lines where they will land, in place of a spinner. */
+export function OlderSkeleton() {
+  const { c } = useTheme();
+  return (
+    <Breathe>
+      <View accessible accessibilityLabel={t("older")} accessibilityState={{ busy: true }} style={{ gap: 9, paddingHorizontal: space.l, paddingVertical: space.l }}>
+        <View style={{ width: "72%", height: 12, borderRadius: 5, backgroundColor: c.fill }} />
+        <View style={{ width: "48%", height: 12, borderRadius: 5, backgroundColor: c.fill }} />
+      </View>
+    </Breathe>
+  );
+}
+
 /** A state in place of content: what is so, and the one thing to do about it. */
 export function Empty({ icon, text, note, action }: { icon?: IconName; text: string; note?: string; action?: ReactNode }) {
   const { c } = useTheme();

@@ -1,6 +1,6 @@
 import { useImperativeHandle, useMemo, useRef, useState, type ReactElement, type Ref } from "react";
 import { FlatList, Linking, Pressable, Text, TextInput, View, useWindowDimensions, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
-import Animated, { FadeIn, FadeInUp, FadeOut, ZoomOut, useReducedMotion, withTiming } from "react-native-reanimated";
+import Animated, { FadeIn, FadeInDown, FadeInUp, FadeOut, ZoomOut, useReducedMotion, withTiming } from "react-native-reanimated";
 
 import { joinLabel, t } from "@/i18n";
 import type { HostedSearch, RichAttachment, RichMessage } from "@/machines/messages";
@@ -13,7 +13,7 @@ import { Icon } from "./Icon";
 import { ResolvedImage } from "./ImageViewer";
 import { CopyButton, Markdown } from "./Markdown";
 import { feel } from "./feel";
-import { CRISP_EASE, DURATION, RotatingChevron } from "./motion";
+import { CRISP_EASE, DURATION, RotatingChevron, usePressScale } from "./motion";
 import { GUTTER, column, underBars } from "./Screen";
 import { Running } from "./Signs";
 import { toolIcon, toolWord } from "./tool-copy";
@@ -137,6 +137,8 @@ function Bubble({
   const { c } = useTheme();
   const look = useFieldLook();
   const [showActions, setShowActions] = useState(false);
+  const still = useReducedMotion();
+  const sink = usePressScale(0.97);
   const editable = Boolean(message && !message.sessionMessage && !faint);
   const editSeed = (editable && message?.command) || text;
   const [editing, setEditing] = useState(false);
@@ -257,9 +259,15 @@ function Bubble({
         )
       ) : null}
       {display.trim() ? (
+        <Animated.View style={[{ maxWidth: "100%" }, sink.animatedStyle]}>
         <Pressable
+          accessibilityRole="button"
+          accessibilityHint={t("messageActionsHint")}
+          accessibilityState={{ expanded: showActions }}
           onPress={toggleActions}
-          onLongPress={() => { if (!showActions) { feel.hold(); setShowActions(true); } }}
+          onPressIn={sink.onPressIn}
+          onPressOut={sink.onPressOut}
+          onLongPress={() => { sink.onPressOut(); if (!showActions) { feel.hold(); setShowActions(true); } }}
           delayLongPress={320}
           style={({ pressed }) => ({
             backgroundColor: pressed || showActions ? c.pressed : c.fill,
@@ -274,9 +282,14 @@ function Bubble({
           {message ? <MentionChips message={message} /> : null}
           <Text selectable style={[type.body, { color: c.ink, lineHeight: 24 }]}>{display}</Text>
         </Pressable>
+        </Animated.View>
       ) : null}
       {showActions && hasVisibleContent ? (
-        <Animated.View entering={FadeIn.duration(DURATION.quick)} exiting={FadeOut.duration(DURATION.instant)} style={{ flexDirection: "row", alignItems: "center", marginRight: -space.xs, marginBottom: -space.xs }}>
+        <Animated.View
+          entering={still ? undefined : FadeInDown.duration(DURATION.base).easing(CRISP_EASE).withInitialValues({ opacity: 0, transform: [{ translateY: -6 }] })}
+          exiting={still ? undefined : FadeOut.duration(DURATION.instant)}
+          style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: space.xs, borderRadius: 999, borderCurve: "continuous", borderWidth: HAIR, borderColor: c.line, backgroundColor: c.surface }}
+        >
           {text.trim() ? <CopyButton text={text} size={15} /> : null}
           {editable && onEditMessage ? (
             <IconButton name="rename" label={t("editMessage")} size={15} color={c.ink2} disabled={busy} onPress={beginEdit} />

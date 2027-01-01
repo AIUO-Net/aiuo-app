@@ -30,7 +30,7 @@ export const zh = {
   startTitle: "连接你的电脑", startBody: "在电脑的 PI-Desktop 里依次点开图中三处，再用手机扫描二维码。", scan: "扫描二维码", phoneOnly: "只在手机上使用模型",
   composeOn: "交给 {name} 做什么？", composeAny: "开始新会话",
   // New conversation
-  newTitle: "新会话", model: "模型", noModels: "先添加一个模型服务", addProvider: "添加模型服务",
+  newTitle: "新会话", emptyChat: "从这里开始", messageActionsHint: "轻点或长按显示复制、编辑与删除", emptyChatNote: "消息将发给 {model}", model: "模型", noModels: "先添加一个模型服务", addProvider: "添加模型服务",
   taskHint: "描述一个任务", taskIn: "在 {name} 里做什么？", askHint: "问点什么", searchProjects: "搜索项目",
   // Conversation
   message: "发消息", followUp: "补充说明", send: "发送", stop: "停止", queued: "排队中", cancelQueued: "取消排队",

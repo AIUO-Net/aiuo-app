@@ -2,7 +2,7 @@ import * as Clipboard from "expo-clipboard";
 import { feel } from "@/ui/feel";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Linking, View } from "react-native";
+import { Linking, View } from "react-native";
 
 import { errorText, t } from "@/i18n";
 import { takeOver } from "@/lib/handoff";
@@ -18,7 +18,7 @@ import { makerOf } from "@/models/makers";
 import { LAN_TEMPORARY_PROJECT, type LanModelCatalog, type LanThinking } from "@/racp";
 import { space, useTheme } from "@/theme";
 import { Choice, Composer, Dock, LINE, type ComposerHandle, type ComposerSuggestion } from "@/ui/Composer";
-import { Button, Empty, GlassGroup, Row, ThreadSkeleton } from "@/ui/controls";
+import { Button, Empty, GlassGroup, OlderSkeleton, Row, ThreadSkeleton } from "@/ui/controls";
 import { Decision, canDecide } from "@/ui/Decision";
 import { Icon } from "@/ui/Icon";
 import { MediaProvider } from "@/ui/ImageViewer";
@@ -381,7 +381,7 @@ function Talk({ link, machine, sessionId }: { link: MachineLink; machine: Machin
               top={top}
               bottom={foot}
               onOlder={state.hasOlder ? () => void talk.loadOlder() : undefined}
-              footer={state.hasOlder ? <ActivityIndicator accessibilityLabel={t("older")} color={c.ink3} style={{ padding: space.l }} /> : null}
+              footer={state.hasOlder ? <OlderSkeleton /> : null}
               onRetry={(id) => void talk.retry(id)}
               onDiscard={(id) => talk.discard(id)}
               onEditMessage={!closed && canEditMessages && view ? requestEditMessage : undefined}
