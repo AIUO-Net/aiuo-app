@@ -1,7 +1,7 @@
-import * as Haptics from "expo-haptics";
+import { feel } from "./feel";
 import { useFocusEffect, usePathname, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, BackHandler, FlatList, Linking, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
+import { BackHandler, FlatList, Linking, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 
 import { errorText, joinLabel, t } from "@/i18n";
 import { timeBucket, when, type TimeBucket } from "@/lib/time";
@@ -17,10 +17,10 @@ import { TAP, mono, radius, space, type, useTheme } from "@/theme";
 
 import { ArchivedSheet } from "./ArchivedSheet";
 import { Foot, LINE } from "./Composer";
-import { Button, Empty, GlassButton, GlassGroup, HAIR, Row, Search } from "./controls";
+import { Button, Empty, GlassButton, GlassGroup, HAIR, Row, Search, Tag } from "./controls";
 import { Fade, GLASS, Glass, Ground } from "./Glass";
 import { Icon, type IconName } from "./Icon";
-import { ScalePressable, SoftEnter } from "./motion";
+import { Breathe, ScalePressable, SoftEnter } from "./motion";
 import { Places, troubleText } from "./Places";
 import { ProjectPickerSheet } from "./ProjectPickerSheet";
 import { QuickComposeBar, QuickComposeSheets, useQuickCompose } from "./QuickCompose";
@@ -103,17 +103,15 @@ function WaitingItem({ title, where, waiting, first, onPress }: { title: string;
       <View style={{ gap: space.xs + 1, paddingVertical: space.m, borderTopWidth: first ? 0 : HAIR, borderTopColor: `${c.signal}35` }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.s }}>
           <Text numberOfLines={1} style={[type.row, { color: c.ink, fontWeight: "600", flex: 1 }]}>{title || label}</Text>
-          <View style={{ paddingHorizontal: 7, paddingVertical: 2, borderRadius: 6, backgroundColor: `${c.signal}1A` }}>
-            <Text style={{ fontSize: 11.5, lineHeight: 15, fontWeight: "600", color: c.signal }}>{label}</Text>
-          </View>
+          <Tag label={label} tone="signal" />
         </View>
         {body ? (
           <View style={{ flexDirection: "row", gap: 6 }}>
-            {kind === "tool" ? <View style={{ paddingTop: 2 }}><Icon name={toolIcon(subject)} size={14} color={c.ink} /></View> : null}
-            <Text numberOfLines={2} style={[kind === "tool" ? { fontFamily: mono, fontSize: 13, lineHeight: 19 } : { fontSize: 14.5, lineHeight: 20 }, { color: c.ink, flex: 1 }]}>{body}</Text>
+            {kind === "tool" ? <View style={{ paddingTop: 3 }}><Icon name={toolIcon(subject)} size={14} color={c.ink} /></View> : null}
+            <Text numberOfLines={2} style={[kind === "tool" ? type.code : type.callout, { color: c.ink, flex: 1 }]}>{body}</Text>
           </View>
         ) : null}
-        {where ? <Text numberOfLines={1} style={[type.note, { color: c.ink2 }]}>{where}</Text> : null}
+        {where ? <Text numberOfLines={1} style={[type.caption, { color: c.ink2, fontWeight: "400" }]}>{where}</Text> : null}
       </View>
     </Pressable>
   );
@@ -132,11 +130,11 @@ function SectionLabel({ title, count, tone = "default", first, aside }: { title:
         paddingBottom: space.xs + 2,
       }}
     >
-      <Text accessibilityRole="header" style={{ fontSize: 12.5, lineHeight: 17, fontWeight: "600", color: tone === "live" ? c.ink : c.ink3 }}>
+      <Text accessibilityRole="header" style={[type.caption, { fontWeight: "600", color: tone === "live" ? c.ink : c.ink2 }]}>
         {title}
       </Text>
       {count !== undefined ? (
-        <Text style={{ fontSize: 12, lineHeight: 17, fontWeight: "500", color: c.ink3, fontVariant: ["tabular-nums"] }}>
+        <Text style={[type.caption, { color: c.ink3, fontVariant: ["tabular-nums"] }]}>
           {count}
         </Text>
       ) : null}
@@ -263,7 +261,7 @@ function SessionItem({
             </Text>
             {session.pinned ? <Icon name="pin" size={12.5} color={c.ink3} /> : null}
             {timestamp ? (
-              <Text style={{ fontSize: 12.5, lineHeight: 17, color: running ? c.ink : c.ink3, fontVariant: ["tabular-nums"] }}>
+              <Text style={[type.caption, { fontWeight: "400", color: running ? c.ink : c.ink3, fontVariant: ["tabular-nums"] }]}>
                 {timestamp}
               </Text>
             ) : null}
@@ -275,22 +273,10 @@ function SessionItem({
           ) : null}
           {hasMeta ? (
             <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-              {isWaiting ? (
-                <View style={{ paddingHorizontal: 6, paddingVertical: 1, borderRadius: 5, backgroundColor: c.signalWash }}>
-                  <Text style={{ fontSize: 11, lineHeight: 15, fontWeight: "600", color: c.signal }}>{t("waiting")}</Text>
-                </View>
-              ) : running ? (
-                <View style={{ paddingHorizontal: 6, paddingVertical: 1, borderRadius: 5, backgroundColor: c.fill }}>
-                  <Text style={{ fontSize: 11, lineHeight: 15, fontWeight: "600", color: c.ink }}>{t("running")}</Text>
-                </View>
-              ) : null}
-              {modeLabel ? (
-                <View style={{ paddingHorizontal: 5.5, paddingVertical: 1, borderRadius: 5, backgroundColor: c.fill }}>
-                  <Text style={{ fontSize: 11, lineHeight: 15, fontWeight: "600", color: c.ink2 }}>{modeLabel}</Text>
-                </View>
-              ) : null}
+              {isWaiting ? <Tag label={t("waiting")} tone="signal" /> : running ? <Tag label={t("running")} tone="ink" /> : null}
+              {modeLabel ? <Tag label={modeLabel} /> : null}
               {context ? (
-                <Text numberOfLines={1} style={{ fontSize: 12.5, lineHeight: 17, color: c.ink3, flex: 1 }}>
+                <Text numberOfLines={1} style={[type.caption, { color: c.ink3, fontWeight: "400", flex: 1 }]}>
                   {context}
                 </Text>
               ) : <View style={{ flex: 1 }} />}
@@ -298,11 +284,11 @@ function SessionItem({
               {session.readOnly ? (
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 3 }}>
                   <Icon name="lock" size={11.5} color={c.ink3} />
-                  <Text style={{ fontSize: 11.5, lineHeight: 16, color: c.ink3 }}>{t("readOnlyShort")}</Text>
+                  <Text style={[type.caption, { fontWeight: "400", color: c.ink3 }]}>{t("readOnlyShort")}</Text>
                 </View>
               ) : null}
               {session.projectArchived ? (
-                <Text style={{ fontSize: 11.5, lineHeight: 16, color: c.ink3 }}>{t("archivedNotice")}</Text>
+                <Text style={[type.caption, { fontWeight: "400", color: c.ink3 }]}>{t("archivedNotice")}</Text>
               ) : null}
             </View>
           ) : null}
@@ -343,7 +329,7 @@ function ProjectStrip({
         scaleTo={0.95}
         accessibilityRole="button"
         accessibilityState={{ selected: active }}
-        onPress={() => { void Haptics.selectionAsync(); onSelect(active && id !== null ? null : id); }}
+        onPress={() => { feel.select(); onSelect(active && id !== null ? null : id); }}
         style={({ pressed }) => ({
           flexDirection: "row",
           alignItems: "center",
@@ -374,7 +360,7 @@ function ProjectStrip({
           scaleTo={0.95}
           accessibilityRole="button"
           accessibilityLabel={t("manageComputer", { name: consoleTarget.name })}
-          onPress={() => { void Haptics.selectionAsync(); onOpenConsole(consoleTarget.id); }}
+          onPress={() => { feel.select(); onOpenConsole(consoleTarget.id); }}
           style={({ pressed }) => ({
             flexDirection: "row",
             alignItems: "center",
@@ -646,7 +632,7 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
 
   // --- Single session management actions ---
   const handlePin = async (row: RecentRow) => {
-    void Haptics.selectionAsync();
+    feel.select();
     const next = !row.session.pinned;
     if (row.machineId === PHONE) {
       pinChat(row.session.id, next);
@@ -683,7 +669,7 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
     if (row.machineId === PHONE) return;
     const link = current.get(row.machineId);
     if (!link) return;
-    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    feel.tap();
     try {
       await link.organizeSession(row.session.id, row.session.revision, { archived: true });
       toast(t("archivedToast"), {
@@ -703,7 +689,7 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
   };
 
   const handleDelete = async (row: RecentRow) => {
-    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    feel.hold();
     if (row.machineId === PHONE) {
       leaveIfActive(row.machineId, row.session.id);
       removeChat(row.session.id);
@@ -735,7 +721,7 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
   const handleFork = async (row: RecentRow) => {
     const link = current.get(row.machineId);
     if (!link) return;
-    void Haptics.selectionAsync();
+    feel.select();
     try {
       const nextId = await link.forkSession(row.session.id);
       toast(t("forkedToast"));
@@ -755,7 +741,7 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
   const allPicked = list.length > 0 && selectedRows.length === list.length;
 
   const togglePick = (key: string) => {
-    void Haptics.selectionAsync();
+    feel.select();
     setPickedKeys((prev) => {
       const next = new Set(prev);
       if (!next.delete(key)) next.add(key);
@@ -764,7 +750,7 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
   };
 
   const toggleAll = () => {
-    void Haptics.selectionAsync();
+    feel.select();
     if (allPicked) setPickedKeys(new Set());
     else setPickedKeys(new Set(list.map(({ machineId, session }) => rowKey(machineId, session.id))));
   };
@@ -778,7 +764,7 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
   const runBatchArchive = async () => {
     if (!archivableSelected.length || batchBusy) return;
     setBatchBusy(true);
-    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    feel.tap();
     const archived: Array<{ machineId: string; sessionId: string }> = [];
     let failed = 0;
     await Promise.all(archivableSelected.map(async ({ machineId, session }) => {
@@ -815,7 +801,7 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
   const runBatchDelete = async () => {
     if (!deletableSelected.length || batchBusy) return;
     setBatchBusy(true);
-    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    feel.hold();
     let deleted = 0;
     let failed = 0;
     await Promise.all(deletableSelected.map(async ({ machineId, session }) => {
@@ -878,14 +864,14 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
             ? <Button label={t("pairAgain")} onPress={() => router.push("/pair")} />
             : trouble.status === "offline" ? (
               <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: space.s }}>
-                <Button kind="primary" icon="retry" label={t("reconnect")} onPress={() => { void Haptics.selectionAsync(); current.get(trouble.id)?.wake(); toast(t("reconnectingToast")); }} />
+                <Button kind="primary" icon="retry" label={t("reconnect")} onPress={() => { feel.select(); current.get(trouble.id)?.wake(); toast(t("reconnectingToast")); }} />
                 <Button label={t("changeAddress")} onPress={() => router.push(`/machine/${encodeURIComponent(trouble.id)}?address=1`)} />
                 <Button label={t("openSystemSettings")} onPress={() => void Linking.openSettings()} />
               </View>
             ) : null} />
         )
           : scope === PHONE && !services.length ? <Empty icon="agent" text={t("noModels")} action={<Button label={t("addProvider")} icon="plus" onPress={() => router.push("/provider/new")} />} />
-            : <Empty text={t("noSessions")} />;
+            : <Empty icon="sparkles" text={t("noSessions")} note={t("noSessionsNote")} />;
 
   const hasManageMenu = computers.length > 0 || list.length > 0;
   const rightControls = hasManageMenu
@@ -971,8 +957,8 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
                     <View style={{ marginHorizontal: aside ? space.s : GUTTER, marginTop: space.xs, marginBottom: space.m, borderRadius: radius.l, borderCurve: "continuous", overflow: "hidden", backgroundColor: c.signalWash }}>
                       <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: space.l, paddingVertical: space.s + 1, borderBottomWidth: HAIR, borderBottomColor: `${c.signal}30` }}>
                         <Needed size={13} />
-                        <Text style={{ fontSize: 12.5, lineHeight: 17, fontWeight: "600", color: c.signal, flex: 1 }}>{t("waiting")}</Text>
-                        <Text style={{ fontSize: 12, lineHeight: 17, fontWeight: "700", color: c.signal, fontVariant: ["tabular-nums"] }}>{waiting.length}</Text>
+                  <Text accessibilityRole="header" style={[type.caption, { fontWeight: "600", color: c.signal, flex: 1 }]}>{t("waiting")}</Text>
+                  <Text style={[type.caption, { fontWeight: "700", color: c.signal, fontVariant: ["tabular-nums"] }]}>{waiting.length}</Text>
                       </View>
                       {waiting.map(({ machineId, sessionId, session, what }, index) => (
                         <WaitingItem key={sessionId} first={index === 0} title={session?.title ?? ""} where={noteOf(machineId, session)} waiting={what} onPress={() => show(pathOf(machineId, sessionId))} />
@@ -983,7 +969,12 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
               </>
             )}
             ListEmptyComponent={empty ?? undefined}
-            ListFooterComponent={list.length && !text && behind.length ? <ActivityIndicator accessibilityLabel={t("loading")} color={c.ink3} style={{ padding: space.xl }} /> : undefined}
+            ListFooterComponent={list.length && !text && behind.length ? (
+              <Breathe style={{ paddingHorizontal: aside ? space.m : space.xl, paddingVertical: space.l, gap: space.s }}>
+                <View accessibilityLabel={t("loading")} accessible style={{ height: 12, width: "58%", borderRadius: 6, backgroundColor: c.fill }} />
+                <View style={{ height: 10, width: "36%", borderRadius: 5, backgroundColor: c.fill }} />
+              </Breathe>
+            ) : undefined}
             renderItem={({ item: entry }) => {
               if (entry.kind === "section") {
                 return (
@@ -1027,7 +1018,7 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
                     show(pathOf(machineId, session.id));
                   }}
                   onLongPress={() => {
-                    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                    feel.hold();
                     setActiveRow(item);
                     setSheet("action");
                   }}

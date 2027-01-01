@@ -1,4 +1,4 @@
-import * as Haptics from "expo-haptics";
+import { feel } from "./feel";
 import { useEffect, useState } from "react";
 import { ActivityIndicator, FlatList, Pressable, Text, View } from "react-native";
 
@@ -99,7 +99,7 @@ export function ArchivedSheet({
   const restore = async (row: CatalogRow) => {
     const key = `${row.machineId}/${row.session.id}`;
     if (row.machineId === PHONE) {
-      void Haptics.selectionAsync();
+      feel.select();
       archiveChat(row.session.id, false);
       setRows((prev) => (prev ? prev.filter((item) => !(item.machineId === PHONE && item.session.id === row.session.id)) : prev));
       toast(t("restoredToast"));
@@ -108,7 +108,7 @@ export function ArchivedSheet({
     const link = current.get(row.machineId);
     if (!link) return;
     setBusyId(key);
-    void Haptics.selectionAsync();
+    feel.select();
     try {
       await link.organizeSession(row.session.id, row.session.revision, { archived: false });
       setRows((prev) => (prev ? prev.filter((item) => !(item.machineId === row.machineId && item.session.id === row.session.id)) : prev));

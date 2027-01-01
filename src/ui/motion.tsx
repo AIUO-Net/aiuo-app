@@ -3,9 +3,13 @@ import { Pressable, type PressableProps, type StyleProp, type ViewStyle } from "
 import Animated, {
   Easing,
   FadeIn,
+  FadeInUp,
+  LinearTransition,
+  cancelAnimation,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
+  withRepeat,
   withSpring,
   withTiming,
 } from "react-native-reanimated";
@@ -98,6 +102,45 @@ export function SoftEnter({
       {children}
     </Animated.View>
   );
+}
+
+/**
+ * The time things take, in four steps. Feedback under the finger is `instant`;
+ * a control changing state is `quick`; a piece of the screen arriving is `base`;
+ * a whole screen composing itself is `slow`. Nothing in the app waits longer.
+ */
+export const DURATION = { instant: 90, quick: 150, base: 220, slow: 380 } as const;
+
+/** How far apart the parts of one entrance start, so the eye reads them in order. */
+const STAGGER = 60;
+
+/**
+ * One part of a screen that composes itself on arrival: it rises a few points
+ * while it appears, a beat after the part above it. Use once per screen.
+ */
+export function Rise({ children, order = 0, style }: { children: ReactNode; order?: number; style?: StyleProp<ViewStyle> }) {
+  const still = useReducedMotion();
+  const entering = still ? undefined : FadeInUp.duration(DURATION.slow).delay(order * STAGGER).easing(CRISP_EASE).withInitialValues({ opacity: 0, transform: [{ translateY: 10 }] });
+  return <Animated.View entering={entering} style={style}>{children}</Animated.View>;
+}
+
+/** Shapes that stand for content still on its way breathe slowly, so waiting never looks frozen. */
+export function Breathe({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
+  const still = useReducedMotion();
+  const level = useSharedValue(1);
+  useEffect(() => {
+    if (still) return;
+    level.value = withRepeat(withTiming(0.45, { duration: 900, easing: Easing.inOut(Easing.quad) }), -1, true);
+    return () => cancelAnimation(level);
+  }, [level, still]);
+  const animated = useAnimatedStyle(() => ({ opacity: level.value }));
+  return <Animated.View style={[style, animated]}>{children}</Animated.View>;
+}
+
+/** Rows that move to a new place in a list slide there instead of jumping. */
+export function useRowMotion() {
+  const still = useReducedMotion();
+  return still ? undefined : LinearTransition.duration(DURATION.base + 40).easing(CRISP_EASE);
 }
 
 /** Smoothly rotating wrapper for expand/collapse chevrons. */

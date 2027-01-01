@@ -1,5 +1,5 @@
 import * as Clipboard from "expo-clipboard";
-import * as Haptics from "expo-haptics";
+import { feel } from "@/ui/feel";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Linking, View } from "react-native";
@@ -180,7 +180,7 @@ function Talk({ link, machine, sessionId }: { link: MachineLink; machine: Machin
 
   const forkCurrent = (throughMessageId?: string) => {
     close();
-    void Haptics.selectionAsync();
+    feel.select();
     const title = throughMessageId ? t("branchTitle", { title: session?.title || t("untitled") }) : undefined;
     void talk.fork(throughMessageId ? { ...(title ? { title } : {}), throughMessageId } : undefined).then((nextId) => {
       toast(t("forkedToast"));
@@ -216,7 +216,7 @@ function Talk({ link, machine, sessionId }: { link: MachineLink; machine: Machin
     const current = pendingResendRef.current;
     pendingResendRef.current = null;
     if (!current) return;
-    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    feel.tap();
     list.current?.latest();
     if (current.kind === "edit") {
       void talk.editMessage(current.messageId, current.text).then(
@@ -229,7 +229,7 @@ function Talk({ link, machine, sessionId }: { link: MachineLink; machine: Machin
   };
 
   const handleDeleteMessage = (messageId: string) => {
-    void Haptics.selectionAsync();
+    feel.select();
     void talk.deleteMessage(messageId).then((deleted) => {
       if (deleted) toast(t("deletedToast"));
     }, report);
@@ -257,7 +257,7 @@ function Talk({ link, machine, sessionId }: { link: MachineLink; machine: Machin
 
   const deriveTitle = () => {
     close();
-    void Haptics.selectionAsync();
+    feel.select();
     void talk.deriveTitle().then(() => {
       toast(t("derivedTitleToast"));
       void talk.refresh();
@@ -323,14 +323,14 @@ function Talk({ link, machine, sessionId }: { link: MachineLink; machine: Machin
 
   const compactCurrent = () => {
     close();
-    void Haptics.selectionAsync();
+    feel.select();
     void talk.compact().then((accepted) => {
       if (accepted) toast(t("compactStartedToast"));
     }, report);
   };
 
   const reconnectNow = () => {
-    void Haptics.selectionAsync();
+    feel.select();
     link.wake();
     toast(t("reconnectingToast"));
   };
@@ -432,7 +432,7 @@ function Talk({ link, machine, sessionId }: { link: MachineLink; machine: Machin
                     scaleTo={0.9}
                     accessibilityRole="button"
                     accessibilityLabel={t("workspaceTitle")}
-                    onPress={() => { void Haptics.selectionAsync(); setSheet("workspace"); }}
+                    onPress={() => { feel.select(); setSheet("workspace"); }}
                     hitSlop={{ top: 6, bottom: 6 }}
                     style={({ pressed }) => ({
                       width: 34,

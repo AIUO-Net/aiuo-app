@@ -1,5 +1,5 @@
 import * as Clipboard from "expo-clipboard";
-import * as Haptics from "expo-haptics";
+import { feel } from "./feel";
 import { memo, useMemo, useState } from "react";
 import { Linking, Pressable, ScrollView, Text, View, useWindowDimensions, type TextStyle } from "react-native";
 
@@ -47,14 +47,14 @@ function Spans({ items }: { items: readonly Inline[] }) {
     if (item.kind === "text") return item.text;
     if (item.kind === "code") {
       return (
-        <Text key={index} style={{ fontFamily: mono, fontSize: 13.5, fontWeight: "500", backgroundColor: c.fill, color: c.ink }}>
+        <Text key={index} style={{ fontFamily: mono, fontSize: 13, fontWeight: "500", backgroundColor: c.fill, color: c.ink }}>
           {` ${item.text} `}
         </Text>
       );
     }
     if (item.kind === "kbd") {
       return (
-        <Text key={index} style={{ fontFamily: mono, fontSize: 12.5, fontWeight: "600", backgroundColor: c.pressed, color: c.ink }}>
+        <Text key={index} style={{ fontFamily: mono, fontSize: 12, fontWeight: "600", backgroundColor: c.pressed, color: c.ink }}>
           {` ${item.text} `}
         </Text>
       );
@@ -64,7 +64,7 @@ function Spans({ items }: { items: readonly Inline[] }) {
     }
     if (item.kind === "footnote") {
       return (
-        <Text key={index} style={{ fontSize: 11.5, fontWeight: "600", color: c.ink2 }}>
+        <Text key={index} style={{ fontSize: 11, fontWeight: "600", color: c.ink2 }}>
           {`[${item.id}]`}
         </Text>
       );
@@ -99,7 +99,7 @@ export function CopyButton({ text, size = 17 }: { text: string; size?: number })
   const [copied, setCopied] = useState(false);
   return (
     <IconButton name={copied ? "check" : "copy"} label={t(copied ? "copied" : "copy")} size={size} color={copied ? c.ink : c.ink2} onPress={() => {
-      void Haptics.selectionAsync();
+      feel.select();
       void Clipboard.setStringAsync(text).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1_500); });
     }} />
   );

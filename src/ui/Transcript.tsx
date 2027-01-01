@@ -1,6 +1,6 @@
 import { useImperativeHandle, useMemo, useRef, useState, type ReactElement, type Ref } from "react";
 import { FlatList, Linking, Pressable, Text, TextInput, View, useWindowDimensions, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
-import Animated, { FadeIn, FadeOut, ZoomOut, withTiming } from "react-native-reanimated";
+import Animated, { FadeIn, FadeInUp, FadeOut, ZoomOut, useReducedMotion, withTiming } from "react-native-reanimated";
 
 import { joinLabel, t } from "@/i18n";
 import type { HostedSearch, RichAttachment, RichMessage } from "@/machines/messages";
@@ -12,7 +12,8 @@ import { GlassButton, HAIR, IconButton, useFieldLook } from "./controls";
 import { Icon } from "./Icon";
 import { ResolvedImage } from "./ImageViewer";
 import { CopyButton, Markdown } from "./Markdown";
-import { RotatingChevron } from "./motion";
+import { feel } from "./feel";
+import { CRISP_EASE, DURATION, RotatingChevron } from "./motion";
 import { GUTTER, column, underBars } from "./Screen";
 import { Running } from "./Signs";
 import { toolIcon, toolWord } from "./tool-copy";
@@ -160,6 +161,7 @@ function Bubble({
   const submitEdit = async () => {
     if (!message || !onEditMessage || !canSubmit) return;
     const next = editValue.trim();
+    feel.tap();
     setRetrying(true);
     try {
       const saved = await onEditMessage(message.id, next);
@@ -241,6 +243,7 @@ function Bubble({
   }
 
   const hasVisibleContent = Boolean(display.trim() || attachments?.length);
+  const toggleActions = () => { feel.select(); setShowActions((v) => !v); };
 
   return (
     <View style={{ alignSelf: "flex-end", alignItems: "flex-end", maxWidth: "88%", gap: space.xs, opacity: faint ? 0.6 : 1 }}>
@@ -248,19 +251,32 @@ function Bubble({
         display.trim() ? (
           <AttachmentsRow attachments={attachments} align="flex-end" />
         ) : (
-          <Pressable onPress={() => setShowActions((v) => !v)} style={{ maxWidth: "100%" }}>
+          <Pressable onPress={toggleActions} style={{ maxWidth: "100%" }}>
             <AttachmentsRow attachments={attachments} align="flex-end" />
           </Pressable>
         )
       ) : null}
       {display.trim() ? (
-        <Pressable onPress={() => setShowActions((v) => !v)} style={{ backgroundColor: c.fill, borderRadius: radius.l, borderCurve: "continuous", paddingHorizontal: space.l, paddingVertical: space.s + 2 }}>
+        <Pressable
+          onPress={toggleActions}
+          onLongPress={() => { if (!showActions) { feel.hold(); setShowActions(true); } }}
+          delayLongPress={320}
+          style={({ pressed }) => ({
+            backgroundColor: pressed || showActions ? c.pressed : c.fill,
+            borderRadius: radius.l,
+            // The corner nearest the composer stays tight: the words point back to who sent them.
+            borderBottomRightRadius: radius.s,
+            borderCurve: "continuous",
+            paddingHorizontal: space.l,
+            paddingVertical: space.s + 2,
+          })}
+        >
           {message ? <MentionChips message={message} /> : null}
           <Text selectable style={[type.body, { color: c.ink, lineHeight: 24 }]}>{display}</Text>
         </Pressable>
       ) : null}
       {showActions && hasVisibleContent ? (
-        <Animated.View entering={FadeIn.duration(140)} exiting={FadeOut.duration(100)} style={{ flexDirection: "row", alignItems: "center", marginRight: -space.xs, marginBottom: -space.xs }}>
+        <Animated.View entering={FadeIn.duration(DURATION.quick)} exiting={FadeOut.duration(DURATION.instant)} style={{ flexDirection: "row", alignItems: "center", marginRight: -space.xs, marginBottom: -space.xs }}>
           {text.trim() ? <CopyButton text={text} size={15} /> : null}
           {editable && onEditMessage ? (
             <IconButton name="rename" label={t("editMessage")} size={15} color={c.ink2} disabled={busy} onPress={beginEdit} />
@@ -295,7 +311,7 @@ function ThinkingCard({ text, live = false }: { text: string; live?: boolean }) 
       <Pressable
         accessibilityRole="button"
         accessibilityState={{ expanded: open }}
-        onPress={() => setOpen((v) => !v)}
+        onPress={() => { feel.select(); setOpen((v) => !v); }}
         hitSlop={6}
         style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space.s, minHeight: 30, opacity: pressed ? 0.6 : 1 })}
       >
@@ -309,9 +325,9 @@ function ThinkingCard({ text, live = false }: { text: string; live?: boolean }) 
         </RotatingChevron>
       </Pressable>
       {open ? (
-        <View style={{ borderLeftWidth: 1.5, borderLeftColor: c.line, marginLeft: 7, paddingLeft: space.m, paddingVertical: space.xs }}>
+        <Animated.View entering={FadeIn.duration(DURATION.base)} style={{ borderLeftWidth: 1.5, borderLeftColor: c.line, marginLeft: 7, paddingLeft: space.m, paddingVertical: space.xs }}>
           <Markdown text={text} compact />
-        </View>
+        </Animated.View>
       ) : null}
     </View>
   );
@@ -394,11 +410,11 @@ function TurnChangesCard({ files, onOpenReview }: { files: readonly TurnChangedF
         <RotatingChevron open={open} closedDeg={-90} openDeg={0}>
           <Icon name="down" size={13} color={c.ink3} />
         </RotatingChevron>
-        <Text style={[type.label, { color: c.ink, fontSize: 12.5 }]}>{t("turnChangesTitle")}</Text>
+        <Text style={[type.label, { color: c.ink, fontSize: 12 }]}>{t("turnChangesTitle")}</Text>
         <Text style={[type.note, { color: c.ink3, fontSize: 12, flex: 1 }]}>{t("chipFiles", { count: files.length })}</Text>
         <View style={{ flexDirection: "row", gap: 4 }}>
-          {totalAdd > 0 ? <Text style={{ fontFamily: mono, fontSize: 11.5, fontWeight: "600", color: "#1B7F3A" }}>{`+${totalAdd}`}</Text> : null}
-          {totalDel > 0 ? <Text style={{ fontFamily: mono, fontSize: 11.5, fontWeight: "600", color: c.danger }}>{`−${totalDel}`}</Text> : null}
+          {totalAdd > 0 ? <Text style={{ fontFamily: mono, fontSize: 11, fontWeight: "600", color: "#1B7F3A" }}>{`+${totalAdd}`}</Text> : null}
+          {totalDel > 0 ? <Text style={{ fontFamily: mono, fontSize: 11, fontWeight: "600", color: c.danger }}>{`−${totalDel}`}</Text> : null}
         </View>
       </Pressable>
       {open ? (
@@ -646,9 +662,9 @@ function AssistantMessage({
       {generatedImages?.length ? <GeneratedGallery images={generatedImages} /> : null}
       {complete && turnChanges?.length ? <TurnChangesCard files={turnChanges} onOpenReview={onOpenReview} /> : null}
       {message.errorMessage ? (
-        <View style={{ flexDirection: "row", alignItems: "flex-start", gap: space.s, padding: space.m, borderRadius: radius.m, backgroundColor: c.dangerWash }}>
+        <View style={{ flexDirection: "row", alignItems: "flex-start", gap: space.s, padding: space.m, borderRadius: radius.m, borderCurve: "continuous", backgroundColor: c.dangerWash }}>
           <Icon name="warning" size={16} color={c.danger} />
-          <Text selectable style={[type.note, { color: c.danger, flex: 1 }]}>{message.errorMessage}</Text>
+          <Text selectable style={[type.callout, { color: c.danger, flex: 1 }]}>{message.errorMessage}</Text>
         </View>
       ) : null}
       {statusNote ? <Text style={[type.note, { color: c.ink2 }]}>{statusNote}</Text> : null}
@@ -669,7 +685,7 @@ function AssistantMessage({
               hitSlop={6}
               style={({ pressed }) => ({ flex: 1, marginLeft: copy ? space.xs : 0, opacity: pressed && onInspectUsage ? 0.6 : 1 })}
             >
-              <Text numberOfLines={1} style={[type.note, { color: c.ink3, fontSize: 11.5, fontVariant: ["tabular-nums"] }]}>
+              <Text numberOfLines={1} style={[type.caption, { color: c.ink3, fontWeight: "400", fontVariant: ["tabular-nums"] }]}>
                 {metaParts.join(" · ")}
               </Text>
             </Pressable>
@@ -686,16 +702,21 @@ function CompactionDivider({ summary }: { summary?: string }) {
   return (
     <View style={{ gap: space.s, paddingVertical: space.xs }}>
       <Pressable
+        accessibilityRole={summary ? "button" : "text"}
+        accessibilityState={summary ? { expanded: open } : undefined}
         disabled={!summary}
-        onPress={() => setOpen((v) => !v)}
+        onPress={() => { feel.select(); setOpen((v) => !v); }}
+        hitSlop={8}
         style={{ flexDirection: "row", alignItems: "center", gap: space.m }}
       >
         <View style={{ flex: 1, height: HAIR, backgroundColor: c.line }} />
-        <Text style={[type.note, { color: c.ink3, fontSize: 12 }]}>{t("compacted")}</Text>
+        <Icon name="compact" size={12} color={c.ink3} />
+        <Text style={[type.caption, { color: c.ink3 }]}>{t("compacted")}</Text>
+        {summary ? <RotatingChevron open={open}><Icon name="down" size={12} color={c.ink3} /></RotatingChevron> : null}
         <View style={{ flex: 1, height: HAIR, backgroundColor: c.line }} />
       </Pressable>
       {open && summary ? (
-        <View style={{ padding: space.m, borderRadius: radius.m, backgroundColor: c.fill }}>
+        <View style={{ padding: space.m, borderRadius: radius.m, borderCurve: "continuous", backgroundColor: c.fill }}>
           <Text selectable style={[type.note, { color: c.ink2 }]}>{summary}</Text>
         </View>
       ) : null}
@@ -717,6 +738,8 @@ const grow = () => {
   "worklet";
   return { initialValues: { transform: [{ scale: 0.6 }] }, animations: { transform: [{ scale: withTiming(1, { duration: 160 }) }] } };
 };
+/** A message just sent rises out of the composer it left, settling as it arrives. */
+const SENT = FadeInUp.duration(DURATION.base + 60).easing(CRISP_EASE).withInitialValues({ opacity: 0, transform: [{ translateY: 18 }] });
 export type TranscriptHandle = { /** Back to the end, and along with it from there. */ latest(): void };
 
 /**
@@ -760,6 +783,7 @@ export function Transcript({
   bottom: number;
 }) {
   const { c } = useTheme();
+  const still = useReducedMotion();
   const list = useRef<FlatList<Entry>>(null);
   const from = useRef(0);
   const returning = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -859,28 +883,28 @@ export function Transcript({
           <View accessibilityLiveRegion="polite" style={{ flexDirection: "row", alignItems: "center", gap: space.m, minHeight: 32 }}>
             <Running size={15} />
             <Text numberOfLines={1} ellipsizeMode="middle" style={[type.label, { flex: 1, color: c.ink }]}>
-              {toolWord(entry.name)}{entry.detail ? <Text style={{ fontFamily: mono, fontSize: 12, fontWeight: "400", color: c.ink2 }}>{`  ${entry.detail}`}</Text> : null}
+              {toolWord(entry.name)}{entry.detail ? <Text style={[type.caption, { fontFamily: mono, fontWeight: "400", color: c.ink2 }]}>{`  ${entry.detail}`}</Text> : null}
             </Text>
           </View>
         );
       }
       case "pending": return (
-        <View style={{ gap: space.s }}>
+        <Animated.View entering={still ? undefined : SENT} style={{ gap: space.s }}>
           <Bubble text={entry.text} faint={entry.state !== "sent"} />
           {entry.state === "failed" ? (
-            <View style={{ flexDirection: "row", justifyContent: "flex-end", alignItems: "center", gap: space.l }}>
+            <Animated.View entering={FadeIn.duration(DURATION.quick)} style={{ flexDirection: "row", justifyContent: "flex-end", alignItems: "center", gap: space.l }}>
               <Text accessibilityLiveRegion="polite" style={[type.note, { color: c.danger, flexShrink: 1 }]}>{[t("notSent"), entry.reason].filter(Boolean).join(" · ")}</Text>
               <Link label={t("retry")} onPress={() => onRetry?.(entry.id)} />
               <Link faint label={t("remove")} onPress={() => onDiscard?.(entry.id)} />
-            </View>
+            </Animated.View>
           ) : null}
-        </View>
+        </Animated.View>
       );
       case "problem": return (
         <View accessibilityLiveRegion="polite" style={{ flexDirection: "row", gap: space.m, alignItems: "flex-start" }}>
           <Icon name="warning" size={19} color={c.danger} />
           <View style={{ flex: 1, gap: 2 }}>
-            <Text style={[type.label, { color: c.danger, fontSize: 14, lineHeight: 20 }]}>{entry.title}</Text>
+            <Text style={[type.callout, { color: c.danger, fontWeight: "600" }]}>{entry.title}</Text>
             {entry.detail ? <Text selectable style={[type.note, { color: c.ink2 }]}>{entry.detail}</Text> : null}
           </View>
           {entry.retry ? <Link label={t("retry")} onPress={() => onRetry?.(entry.id)} /> : null}
@@ -919,7 +943,7 @@ export function Transcript({
       />
       {away ? (
         <Animated.View entering={grow} exiting={ZoomOut.duration(120)} style={{ position: "absolute", right: GUTTER, bottom: bottom + space.m }}>
-          <GlassButton name="latest" label={t("latest")} onPress={latest} />
+          <GlassButton name="latest" label={t("latest")} onPress={() => { feel.select(); latest(); }} />
         </Animated.View>
       ) : null}
     </View>

@@ -1,4 +1,4 @@
-import * as Haptics from "expo-haptics";
+import { feel } from "@/ui/feel";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useState } from "react";
 import { Linking, Platform, Pressable, ScrollView, Text, View } from "react-native";
@@ -39,7 +39,8 @@ import {
 } from "@/models/registry";
 import type { ApprovalPolicy } from "@/models/types";
 import { palettes, space, type, useTheme, type Palette } from "@/theme";
-import { Group, HAIR, IconButton, Row, Segmented, Toggle } from "@/ui/controls";
+import { Group, HAIR, IconButton, LinkState, Row, RowAction, Segmented, Toggle } from "@/ui/controls";
+import { Mark } from "@/ui/Mark";
 import { ScalePressable } from "@/ui/motion";
 import { STATUS_COPY } from "@/ui/Places";
 import { Bar, Screen, column, underBars, useBarInset } from "@/ui/Screen";
@@ -74,7 +75,7 @@ function LookOption({ value, selected }: { value: Look; selected: boolean }) {
   const { c } = useTheme();
   const half = { width: WIDTH / 2, height: HEIGHT, overflow: "hidden" } as const;
   return (
-    <ScalePressable scaleTo={0.96} accessibilityRole="radio" accessibilityState={{ checked: selected }} accessibilityLabel={t(`look_${value}`)} onPress={() => { void Haptics.selectionAsync(); chooseLook(value); }} style={({ pressed }) => ({ alignItems: "center", gap: space.s, opacity: pressed ? 0.85 : 1 })}>
+    <ScalePressable scaleTo={0.96} accessibilityRole="radio" accessibilityState={{ checked: selected }} accessibilityLabel={t(`look_${value}`)} onPress={() => { feel.select(); chooseLook(value); }} style={({ pressed }) => ({ alignItems: "center", gap: space.s, opacity: pressed ? 0.85 : 1 })}>
       <View style={{ borderRadius: 19, borderCurve: "continuous", padding: 3, borderWidth: 2, borderColor: selected ? c.ink : "transparent" }}>
         <View style={{ borderRadius: 14, borderCurve: "continuous", overflow: "hidden", borderWidth: 1, borderColor: c.line, flexDirection: "row" }}>
           {value === "system" ? <><View style={half}><Miniature p={palettes.light} /></View><View style={half}><Miniature p={palettes.dark} right /></View></> : <Miniature p={palettes[value]} />}
@@ -166,7 +167,8 @@ export default function Settings() {
         <Group title={t("machines")}>
           {computers.map(({ id, name, kind, endpoints }) => {
             const status = states.get(id)?.status ?? "connecting";
-            return <Row key={id} more icon={kind} title={name} note={showEndpoint(endpoints[0] ?? "")} right={status === "online" ? null : <Text style={[type.note, { color: needsUser(status) ? c.danger : c.ink2 }]}>{t(STATUS_COPY[status])}</Text>} label={joinLabel(name, t(STATUS_COPY[status]))} onPress={() => router.push(`/machine/${encodeURIComponent(id)}`)} />;
+            const tone = status === "online" ? "online" : needsUser(status) ? "needs" : "waiting";
+            return <Row key={id} more icon={kind} title={name} note={showEndpoint(endpoints[0] ?? "")} right={<LinkState tone={tone} label={t(STATUS_COPY[status])} />} label={joinLabel(name, t(STATUS_COPY[status]))} onPress={() => router.push(`/machine/${encodeURIComponent(id)}`)} />;
           })}
           <Row last icon="plus" title={t("addMachine")} onPress={() => router.push("/pair")} />
         </Group>
@@ -224,7 +226,7 @@ export default function Settings() {
               icon="hardDrive"
               title={t("deviceFilesAllAccess")}
               note={realFilesStatus?.allFilesGranted ? t("deviceFilesAllGranted") : t("deviceFilesAllNotGranted")}
-              right={<Text style={[type.label, { color: c.ink }]}>{realFilesStatus?.allFilesGranted ? t("androidA11yRefreshBtn") : t("deviceFilesGrantBtn")}</Text>}
+              right={<RowAction label={realFilesStatus?.allFilesGranted ? t("androidA11yRefreshBtn") : t("deviceFilesGrantBtn")} />}
               onPress={() => {
                 if (realFilesStatus?.allFilesGranted) void refreshDeviceFilesStatus();
                 else void requestAndroidAllFilesAccess();
@@ -238,7 +240,7 @@ export default function Settings() {
                   icon="folder"
                   title={folder.name}
                   note={folder.path}
-                  right={<IconButton name="remove" label={t("remove")} size={17} color={c.danger} onPress={() => { void removeIosAuthorizedFolder(folder.id); toast(t("deletedToast")); }} />}
+                  right={<IconButton name="remove" label={t("remove")} size={17} color={c.danger} onPress={() => { feel.warn(); void removeIosAuthorizedFolder(folder.id); toast(t("deletedToast")); }} />}
                 />
               ))}
               <Row
@@ -259,7 +261,7 @@ export default function Settings() {
               note={a11yStatus?.connected
                 ? (a11yStatus.canTakeScreenshot ? t("androidA11yConnectedShot") : t("androidA11yConnected"))
                 : t("androidA11yNotConnected")}
-              right={<Text style={[type.label, { color: c.ink }]}>{a11yStatus?.connected ? t("androidA11yRefreshBtn") : t("androidA11yOpenBtn")}</Text>}
+              right={<RowAction label={a11yStatus?.connected ? t("androidA11yRefreshBtn") : t("androidA11yOpenBtn")} />}
               onPress={() => {
                 if (a11yStatus?.connected) void refreshAndroidA11yStatus();
                 else void openAndroidA11ySettings();
@@ -280,7 +282,7 @@ export default function Settings() {
               icon="shield"
               title={t("androidRootCheck")}
               note={rootStatus ? (rootStatus.granted ? `${t("androidRootGranted")} · ${rootStatus.detail}` : t("androidRootUnavailable")) : t("androidRootUnchecked")}
-              right={<Text style={[type.label, { color: c.ink }]}>{checkingRoot ? t("testing") : t("androidRootTestBtn")}</Text>}
+              right={<RowAction busy={checkingRoot} label={checkingRoot ? t("testing") : t("androidRootTestBtn")} />}
               onPress={checkingRoot ? undefined : () => void probeRoot(false)}
             />
             <Row
@@ -348,7 +350,10 @@ export default function Settings() {
             onPress={() => void Linking.openURL(SUPPORT_URL).catch(() => undefined)}
           />
         </Group>
-        <Text style={[type.note, { color: c.ink2, paddingHorizontal: space.xl }]}>AIUO {APP_VERSION}</Text>
+        <View accessible accessibilityLabel={`AIUO ${APP_VERSION}`} style={{ alignItems: "center", gap: space.s, paddingTop: space.s }}>
+          <Mark size={22} color={c.ink3} />
+          <Text style={[type.caption, { color: c.ink3, fontVariant: ["tabular-nums"] }]}>AIUO {APP_VERSION}</Text>
+        </View>
       </ScrollView>
     </Screen>
   );

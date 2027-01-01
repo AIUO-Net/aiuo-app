@@ -1,4 +1,4 @@
-import * as Haptics from "expo-haptics";
+import { feel } from "@/ui/feel";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Linking, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
@@ -16,7 +16,7 @@ import { errorCode } from "@/machines/remote-conversation";
 import { needsUser, type LinkStatus, type Machine } from "@/machines/types";
 import { deviceAccessLevel, type LanModelOption } from "@/racp";
 import { mono, space, type, useTheme } from "@/theme";
-import { Button, Empty, Field, Group, HAIR, IconButton, Row, Segmented, Toggle } from "@/ui/controls";
+import { Button, Empty, Field, Group, HAIR, IconButton, Row, RowAction, Segmented, Tag, Toggle } from "@/ui/controls";
 import { CapabilitiesTab } from "@/ui/desktop/CapabilitiesTab";
 import { ProjectsTab } from "@/ui/desktop/ProjectsTab";
 import { SystemTab } from "@/ui/desktop/SystemTab";
@@ -78,7 +78,7 @@ function Access({ level }: { level: (typeof LEVELS)[number] }) {
   const at = LEVELS.indexOf(level);
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: space.m }}>
-      <Text style={{ fontSize: 15, lineHeight: 21, color: c.ink2 }}>{t(`access_${level}`)}</Text>
+      <Text style={[type.callout, { color: c.ink2 }]}>{t(`access_${level}`)}</Text>
       <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 3 }}>
         {LEVELS.map((entry, index) => <View key={entry} style={{ width: 5, height: 7 + index * 3, borderRadius: 1.5, backgroundColor: index <= at ? c.ink : c.pressed }} />)}
       </View>
@@ -198,7 +198,7 @@ function Details({ machine, link, first, initialTab }: { machine: Machine; link:
 
   const close = () => setSheet(null);
   const address = showEndpoint(machine.endpoints[0] ?? "");
-  const value = (text: string, plain?: boolean): ReactNode => <Text numberOfLines={1} ellipsizeMode="middle" style={[{ color: c.ink2, flexShrink: 1, maxWidth: "66%" }, plain ? { fontSize: 15, lineHeight: 21 } : { fontFamily: mono, fontSize: 14, lineHeight: 20 }]}>{text}</Text>;
+  const value = (text: string, plain?: boolean): ReactNode => <Text numberOfLines={1} ellipsizeMode="middle" style={[{ color: c.ink2, flexShrink: 1, maxWidth: "66%" }, plain ? type.callout : { ...type.code, fontFamily: mono }]}>{text}</Text>;
 
   const showTabs = availableTabs.length > 1;
   const contentTop = top + (showTabs ? TAB_BAR_H : 0);
@@ -242,7 +242,7 @@ function Details({ machine, link, first, initialTab }: { machine: Machine; link:
                     scaleTo={0.95}
                     accessibilityRole="tab"
                     accessibilityState={{ selected: active }}
-                    onPress={() => { void Haptics.selectionAsync(); setTab(id); }}
+                    onPress={() => { feel.select(); setTab(id); }}
                     style={{
                       height: 30,
                       paddingHorizontal: 13,
@@ -271,14 +271,14 @@ function Details({ machine, link, first, initialTab }: { machine: Machine; link:
 
             {needsUser(status) ? (
               <View style={{ paddingHorizontal: space.xl, gap: space.l }}>
-                <Text style={[type.body, { color: c.ink2, lineHeight: 24, textAlign: "center" }]}>{troubleText(status, machine.name)}</Text>
+                <Text style={[type.body, { color: c.ink2, textAlign: "center", alignSelf: "center", maxWidth: 340 }]}>{troubleText(status, machine.name)}</Text>
                 {status === "outdated" ? null : <Button kind="primary" label={t("pairAgain")} onPress={() => router.push("/pair")} />}
               </View>
             ) : status === "offline" ? (
               <View style={{ paddingHorizontal: space.xl, gap: space.m }}>
-                <Text style={[type.note, { color: c.ink2, fontSize: 14, lineHeight: 20, textAlign: "center" }]}>{t("offlineHint")}</Text>
+                <Text style={[type.callout, { color: c.ink2, textAlign: "center", alignSelf: "center", maxWidth: 320 }]}>{t("offlineHint")}</Text>
                 <View style={{ flexDirection: "row", gap: space.s }}>
-                  <Button kind="primary" icon="retry" label={t("reconnect")} onPress={() => { void Haptics.selectionAsync(); link.wake(); toast(t("reconnectingToast")); }} style={{ flex: 1 }} />
+                  <Button kind="primary" icon="retry" label={t("reconnect")} onPress={() => { feel.select(); link.wake(); toast(t("reconnectingToast")); }} style={{ flex: 1 }} />
                   <Button label={t("openSystemSettings")} onPress={() => void Linking.openSettings()} style={{ flex: 1 }} />
                 </View>
               </View>
@@ -316,16 +316,17 @@ function Details({ machine, link, first, initialTab }: { machine: Machine; link:
 
             {canNotifs && notifs && notifs.items.length > 0 ? (
               <Group
-                title={notifs.unread ? `${t("notifications")} (${notifs.unread})` : t("notifications")}
+                title={t("notifications")}
                 action={
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs }}>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: space.s }}>
+                    {notifs.unread > 0 ? <Tag tone="signal" label={String(notifs.unread)} /> : null}
                     {notifs.unread > 0 && link.supports("notification/markAllRead") ? (
-                      <Pressable onPress={() => void markAllRead()} hitSlop={8} style={{ paddingHorizontal: space.s }}>
-                        <Text style={[type.label, { color: c.ink }]}>{t("markAllRead")}</Text>
+                      <Pressable accessibilityRole="button" accessibilityLabel={t("markAllRead")} onPress={() => { feel.select(); void markAllRead(); }} hitSlop={8} style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}>
+                        <RowAction label={t("markAllRead")} />
                       </Pressable>
                     ) : null}
                     {link.supports("notification/clear") ? (
-                      <IconButton name="remove" label={t("clearAll")} size={16} box={34} color={c.ink2} onPress={() => void clearNotifs()} />
+                      <IconButton name="remove" label={t("clearAll")} size={16} box={34} color={c.ink2} onPress={() => { feel.warn(); void clearNotifs(); }} />
                     ) : null}
                   </View>
                 }

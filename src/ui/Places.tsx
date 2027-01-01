@@ -1,4 +1,4 @@
-import * as Haptics from "expo-haptics";
+import { feel } from "./feel";
 import { useEffect, useRef, type ReactNode } from "react";
 import { Pressable, ScrollView, Text, View, type ScrollViewInstance } from "react-native";
 import Animated from "react-native-reanimated";
@@ -34,8 +34,8 @@ function Chip({ label, selected, onPress, onLongPress, round, children }: { labe
         <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected }} hitSlop={{ top: 4, bottom: 4 }}
           onPressIn={onPressIn}
           onPressOut={onPressOut}
-          onLongPress={onLongPress ? () => { void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium); onLongPress(); } : undefined}
-          onPress={() => { void Haptics.selectionAsync(); onPress(); }}
+          onLongPress={onLongPress ? () => { feel.hold(); onLongPress(); } : undefined}
+          onPress={() => { feel.select(); onPress(); }}
           style={({ pressed }) => ({ flex: 1, minHeight: SIZE, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, paddingHorizontal: round ? 0 : 14, borderRadius: SIZE / 2, backgroundColor: pressed && !GLASS && !selected ? c.fill : undefined })}>
           {children(selected ? c.onInk : c.ink)}
         </Pressable>

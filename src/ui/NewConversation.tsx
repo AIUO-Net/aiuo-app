@@ -1,4 +1,4 @@
-import * as Haptics from "expo-haptics";
+import { feel } from "./feel";
 import { useRouter } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, FlatList, View } from "react-native";
@@ -107,7 +107,7 @@ export function NewConversation({ on, initialProject, pane = false, focus = true
   const project = own?.find(({ id }) => id === projectId)?.label;
 
   const pick = (id: string) => {
-    void Haptics.selectionAsync();
+    feel.select();
     if (!phone) return setProjectId(id);
     const [providerId, modelId] = id.split("\n") as [string, string];
     setModel({ providerId, modelId });

@@ -1,6 +1,6 @@
 import { CameraView, useCameraPermissions } from "expo-camera";
 import * as Clipboard from "expo-clipboard";
-import * as Haptics from "expo-haptics";
+import { feel } from "@/ui/feel";
 import { useLocalSearchParams } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useRef, useState } from "react";
@@ -69,7 +69,7 @@ function Naming({ id, onDone }: { id: string; onDone(): void }) {
           {MACHINE_KINDS.map((value) => {
             const picked = value === kind;
             return (
-              <Pressable key={value} accessibilityRole="radio" accessibilityState={{ checked: picked }} accessibilityLabel={t(`kind_${value}`)} onPress={() => { setKind(value); void Haptics.selectionAsync(); }}
+              <Pressable key={value} accessibilityRole="radio" accessibilityState={{ checked: picked }} accessibilityLabel={t(`kind_${value}`)} onPress={() => { setKind(value); feel.select(); }}
                 style={({ pressed }) => ({ flex: 1, minHeight: 104, borderRadius: radius.l, borderCurve: "continuous", alignItems: "center", justifyContent: "center", gap: space.s + 2, backgroundColor: picked ? c.ink : pressed ? c.pressed : c.fill })}>
                 <Icon name={value} size={34} color={picked ? c.onInk : c.ink} weight={1.4} />
                 <Text numberOfLines={1} adjustsFontSizeToFit style={[type.note, { color: picked ? c.onInk : c.ink2, fontWeight: "600" }]}>{t(`kind_${value}`)}</Text>
@@ -132,7 +132,7 @@ function Pair({ link }: { link: string | undefined }) {
       const { machine, token } = await pairMachine(pairing, { label: DEVICE_LABEL, client: CLIENT });
       const known = machines.get().find(({ id }) => id === machine.id);
       await addMachine({ ...machine, name: known?.name ?? t("kind_laptop"), kind: known?.kind ?? "laptop" }, token);
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      feel.success();
       if (!known) return setPhase({ kind: "name", id: machine.id });
       toast(`${known.name} · ${t("online")}`);
       leave();
