@@ -871,7 +871,7 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
             ) : null} />
         )
           : scope === PHONE && !services.length ? <Empty icon="agent" text={t("noModels")} action={<Button label={t("addProvider")} icon="plus" onPress={() => router.push("/provider/new")} />} />
-            : <Empty text={t("noSessions")} />;
+            : <Empty icon="sparkles" text={t("noSessions")} note={t("noSessionsNote")} />;
 
   const hasManageMenu = computers.length > 0 || list.length > 0;
   const rightControls = hasManageMenu

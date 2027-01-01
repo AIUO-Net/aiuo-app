@@ -4,7 +4,7 @@ export const en: Copy = {
   labelSep: ", ", listSep: ", ",
   back: "Back", next: "Next", cancel: "Cancel", save: "Save", done: "Done", close: "Close", retry: "Try again", remove: "Remove", copy: "Copy", copied: "Copied", more: "More", clear: "Clear", undo: "Undo",
   settings: "Settings", loading: "Loading",
-  phone: "This phone", everything: "All conversations", addMachine: "Add a computer", waiting: "Waiting for you", search: "Search conversations", searchIn: "Search {name}", noMatches: "No matches", noSessions: "No conversations yet",
+  phone: "This phone", everything: "All conversations", addMachine: "Add a computer", waiting: "Waiting for you", search: "Search conversations", searchIn: "Search {name}", noMatches: "No matches", noSessions: "No conversations yet", noSessionsNote: "Write a first task below. When an agent needs your call, it lights up here.",
   untitled: "Untitled", temporary: "Temporary", temporaryNote: "Outside any project", running: "Running", pinned: "Pinned",
   groupToday: "Today", groupYesterday: "Yesterday", groupWeek: "Past 7 days", groupEarlier: "Earlier", searchResults: "{count} results",
   readOnlyShort: "Read-only", isolatedShort: "Branch", mode_ptc: "PTC", mode_plan: "Plan", mode_goal: "Goal", mode_expert: "Expert",

@@ -8,7 +8,7 @@ import { TAP, palettes, radius, space, type, useTheme } from "@/theme";
 
 import { GLASS, Glass } from "./Glass";
 import { Icon, type IconName } from "./Icon";
-import { SLIDE_SPRING, usePressScale } from "./motion";
+import { Rise, SLIDE_SPRING, usePressScale } from "./motion";
 
 export const HAIR = StyleSheet.hairlineWidth;
 
@@ -203,15 +203,19 @@ export function Empty({ icon, text, note, action }: { icon?: IconName; text: str
   return (
     <View accessibilityLiveRegion="polite" style={{ alignItems: "center", gap: space.l, paddingHorizontal: space.xxl, paddingVertical: space.xxl * 1.5 }}>
       {icon ? (
-        <View style={{ width: 56, height: 56, borderRadius: 18, borderCurve: "continuous", backgroundColor: c.fill, alignItems: "center", justifyContent: "center" }}>
-          <Icon name={icon} size={26} color={c.ink2} weight={1.6} />
-        </View>
+        <Rise order={0}>
+          <View style={{ width: 64, height: 64, borderRadius: 20, borderCurve: "continuous", borderWidth: HAIR, borderColor: c.ink3, alignItems: "center", justifyContent: "center" }}>
+            <View style={{ width: 48, height: 48, borderRadius: 15, borderCurve: "continuous", backgroundColor: c.fill, alignItems: "center", justifyContent: "center" }}>
+              <Icon name={icon} size={24} color={c.ink2} weight={1.6} />
+            </View>
+          </View>
+        </Rise>
       ) : null}
-      <View style={{ alignItems: "center", gap: space.xs + 2, maxWidth: 300 }}>
+      <Rise order={1} style={{ alignItems: "center", gap: space.xs + 2, maxWidth: 300 }}>
         <Text accessibilityRole="header" style={[type.lead, { color: c.ink, textAlign: "center" }]}>{text}</Text>
         {note ? <Text style={[type.callout, { color: c.ink2, textAlign: "center" }]}>{note}</Text> : null}
-      </View>
-      {action ? <View style={{ paddingTop: space.xs }}>{action}</View> : null}
+      </Rise>
+      {action ? <Rise order={2} style={{ paddingTop: space.xs }}>{action}</Rise> : null}
     </View>
   );
 }
@@ -220,13 +224,39 @@ export function Empty({ icon, text, note, action }: { icon?: IconName; text: str
  * A word of state next to a title. Three tones and no more: `signal` only where
  * the user is needed, `ink` for work in motion, `quiet` for everything else.
  */
-export function Tag({ label, tone = "quiet" }: { label: string; tone?: "signal" | "ink" | "quiet" }) {
+export function Tag({ label, tone = "quiet" }: { label: string; tone?: "signal" | "danger" | "ink" | "quiet" }) {
   const { c } = useTheme();
-  const backgroundColor = tone === "signal" ? c.signalWash : c.fill;
-  const color = tone === "signal" ? c.signal : tone === "ink" ? c.ink : c.ink2;
+  const backgroundColor = tone === "signal" ? c.signalWash : tone === "danger" ? c.dangerWash : c.fill;
+  const color = tone === "signal" ? c.signal : tone === "danger" ? c.danger : tone === "ink" ? c.ink : c.ink2;
   return (
     <View style={{ height: 18, paddingHorizontal: 6, borderRadius: 5, borderCurve: "continuous", justifyContent: "center", backgroundColor }}>
       <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={[type.micro, { color }]}>{label}</Text>
+    </View>
+  );
+}
+
+/**
+ * The verb a row will carry out when pressed, drawn as a capsule so it reads as
+ * something to do rather than a value. The row itself takes the press.
+ */
+export function RowAction({ label, busy }: { label: string; busy?: boolean }) {
+  const { c } = useTheme();
+  return (
+    <View style={{ height: 30, minWidth: 56, paddingHorizontal: space.m, borderRadius: 15, borderCurve: "continuous", flexDirection: "row", gap: 6, alignItems: "center", justifyContent: "center", backgroundColor: c.fill }}>
+      {busy ? <ActivityIndicator size="small" color={c.ink2} /> : null}
+      <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={[type.label, { color: busy ? c.ink2 : c.ink }]}>{label}</Text>
+    </View>
+  );
+}
+
+/** Whether a computer answers, as a word and a dot: quiet when all is well, the signal only when the user must step in. */
+export function LinkState({ label, tone }: { label: string; tone: "online" | "waiting" | "needs" }) {
+  const { c } = useTheme();
+  const color = tone === "needs" ? c.signal : tone === "online" ? c.ink : c.ink3;
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+      <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: color, opacity: tone === "waiting" ? 0.6 : 1 }} />
+      <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={[type.caption, { color: tone === "needs" ? c.signal : c.ink2 }]}>{label}</Text>
     </View>
   );
 }
