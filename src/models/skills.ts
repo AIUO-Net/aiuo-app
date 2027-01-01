@@ -1,3 +1,4 @@
+import type { DeviceFilesStatus } from "./device-files";
 import { readBaseUrl } from "./protocol";
 import type { StreamFetch } from "./service";
 import type { McpServerConfig, SkillRecord } from "./types";
@@ -136,10 +137,25 @@ export function buildLocalSystemPrompt(options: {
   skills: readonly SkillRecord[];
   mcpServers: readonly McpServerConfig[];
   activeSkill?: SkillRecord | null;
+  hasRootShell?: boolean;
+  hasAccessibility?: boolean;
+  deviceFilesStatus?: DeviceFilesStatus | null;
 }): string {
+  const realFolders = options.deviceFilesStatus?.authorizedFolders ?? [];
   const lines: string[] = [
     "You are AIUO, a helpful AI agent running locally on the user's phone.",
     "You have access to sandboxed workspace file tools (Read, Write, Edit, Glob, Grep), WebFetch for web pages/APIs, and RunJS for sandboxed JavaScript calculation and scripting.",
+    ...(realFolders.length
+      ? [
+        `Real device file access is enabled (${options.deviceFilesStatus?.platform ?? "mobile"}). Use ListDir to inspect directories and Read/Write/Edit/DeleteFile with absolute paths or device:// URIs. Accessible roots: ${realFolders.map((f) => f.id === "documents" ? `device://Documents (${f.name})` : f.id === "sdcard" ? `device://sdcard (${f.name})` : `device://folder/${f.id} (${f.name})`).join(", ")}.`,
+      ]
+      : []),
+    ...(options.hasRootShell
+      ? ["Android root shell (Bash via `su -c`) is enabled on this device. Inspect state safely before making system-level changes, and avoid destructive commands unless explicitly requested."]
+      : []),
+    ...(options.hasAccessibility
+      ? ["Android Accessibility UI automation is enabled: use AndroidScreen (tree/screenshot/apps) to inspect the screen first, then AndroidControl (tap/swipe/input_text/global/launch_app) to operate apps step-by-step."]
+      : []),
     "Use tools when they help accomplish the user's task accurately. Keep responses clear, concise, and faithful to tool outputs.",
   ];
 

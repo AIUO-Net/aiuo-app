@@ -9,7 +9,7 @@ import {
   type ChatRequestOptions,
   type Turn,
 } from "./protocol";
-import type { Provider, ToolCall } from "./types";
+import type { Provider, TokenUsage, ToolCall } from "./types";
 
 /** The part of `fetch` used here; the platform's must stream response bodies. */
 export type StreamFetch = (url: string, init: { method: string; headers: Record<string, string>; body?: string; signal?: AbortSignal }) => Promise<{
@@ -52,9 +52,10 @@ export type StreamTurnResult = {
   text: string;
   thinking: string;
   toolCalls: ToolCall[];
+  usage?: TokenUsage;
 };
 
-/** Stream one model turn, including text, optional thinking, and any tool calls. */
+/** Stream one model turn, including text, optional thinking, usage, and any tool calls. */
 export async function streamTurn(
   fetch: StreamFetch,
   provider: Provider,
@@ -65,6 +66,7 @@ export async function streamTurn(
     signal: AbortSignal;
     system?: string;
     tools?: ChatRequestOptions["tools"];
+    maxOutputTokens?: number;
     onText?(text: string): void;
     onThinking?(thinking: string): void;
   },
@@ -72,6 +74,7 @@ export async function streamTurn(
   const { url, headers, body } = chatRequest(provider, key, model, turns, {
     ...(options.system ? { system: options.system } : {}),
     ...(options.tools?.length ? { tools: options.tools } : {}),
+    ...(options.maxOutputTokens ? { maxOutputTokens: options.maxOutputTokens } : {}),
   });
   const acc = new StreamAccumulator();
   let text = "";
@@ -98,7 +101,8 @@ export async function streamTurn(
     }
     const toolCalls = acc.toolCalls();
     if (toolCalls.length && end === "stop") end = "tool_calls";
-    return { end, text, thinking, toolCalls };
+    const usage = acc.usage();
+    return { end, text, thinking, toolCalls, ...(usage ? { usage } : {}) };
   } catch (error) {
     throw unreachable(error);
   }

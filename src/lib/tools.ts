@@ -2,8 +2,8 @@
 export type ToolKind = "run" | "read" | "edit" | "write" | "search" | "find" | "web" | "agent" | "ask" | "plan";
 
 const KINDS = new Map<string, ToolKind>(Object.entries({
-  bash: "run", shell: "run", powershell: "run", runjs: "run", read: "read", readskill: "read", edit: "edit", multiedit: "edit", write: "write", grep: "search", websearch: "search",
-  glob: "find", ls: "find", webfetch: "web", fetch: "web", task: "agent", asktool: "ask", todowrite: "plan", submitplan: "plan", submitgoal: "plan",
+  bash: "run", shell: "run", powershell: "run", runjs: "run", androidcontrol: "run", read: "read", readskill: "read", androidscreen: "read", edit: "edit", multiedit: "edit", write: "write", deletefile: "write", grep: "search", websearch: "search",
+  glob: "find", ls: "find", listdir: "find", webfetch: "web", fetch: "web", task: "agent", asktool: "ask", todowrite: "plan", submitplan: "plan", submitgoal: "plan",
 } as const));
 export const toolKind = (name: string): ToolKind | null => KINDS.get(name.toLowerCase()) ?? null;
 

@@ -11,12 +11,15 @@ import type { RichMessage } from "@/machines/messages";
 import { layoutTranscript } from "@/machines/transcript";
 import type { LocalConversation, LocalState } from "@/models/local-conversation";
 import { makerOf } from "@/models/makers";
+import { formatTokenCount } from "@/models/models-dev";
 import {
   archiveChat,
   defaultApprovalPolicy,
   exportLocalChatJson,
   exportLocalChatMarkdown,
   forkChat,
+  lookupModelMeta,
+  modelsDevStatus,
   openChat,
   phoneModels,
   pinChat,
@@ -26,7 +29,7 @@ import {
   renameChat,
 } from "@/models/registry";
 import type { ApprovalPolicy, ChatMessage } from "@/models/types";
-import { space, type, useTheme } from "@/theme";
+import { radius, space, type, useTheme } from "@/theme";
 import { Choice, Composer, Dock, LINE, type ComposerHandle } from "@/ui/Composer";
 import { Empty, GlassGroup, Row, Segmented } from "@/ui/controls";
 import { MediaProvider } from "@/ui/ImageViewer";
@@ -90,6 +93,7 @@ function Talk({ talk }: { talk: LocalConversation }) {
   const leave = useLeave();
   const state = useStoreInSteps(talk.state);
   const services = useStore(providers);
+  const catalog = useStore(modelsDevStatus);
   const fallbackPolicy = useStore(defaultApprovalPolicy);
   const top = useBarInset();
   const wide = useWide();
@@ -99,6 +103,20 @@ function Talk({ talk }: { talk: LocalConversation }) {
   const [sheet, setSheet] = useState<"more" | "rename" | "model" | "switch" | "remove" | null>(null);
   const entries = useMemo(() => localEntries(state), [state]);
   const { chat, live, liveThinking, step, approval, hasOlder } = state;
+  const provider = services.find((p) => p.id === chat.model.providerId) ?? null;
+  const meta = useMemo(() => lookupModelMeta(chat.model.modelId, provider), [chat.model.modelId, provider, catalog.fetchedAt]);
+  const ctxUsage = useMemo(() => talk.contextUsage(), [state.messages, chat.model.modelId, catalog.fetchedAt, talk]);
+  const pct = Math.min(100, Math.round(ctxUsage.ratio * 100));
+  const specLine = [
+    `${formatTokenCount(meta.contextWindow)} ${t("modelCtxShort")}`,
+    `${formatTokenCount(meta.maxOutputTokens)} ${t("modelOutShort")}`,
+    meta.reasoning ? t("modelCapReasoning") : "",
+    meta.toolCall ? t("modelCapTools") : "",
+    meta.modalities.input.includes("image") ? t("modelCapVision") : "",
+  ].filter(Boolean).join(" · ");
+  const barNote = ctxUsage.tokens > 0
+    ? `${t("phone")} · ${formatTokenCount(ctxUsage.tokens)} / ${formatTokenCount(ctxUsage.contextWindow)}`
+    : t("phone");
   const otherWaiting = useOtherWaitingCount(PHONE, chat.id);
   const busy = live !== null || liveThinking !== null || step !== null || approval !== null;
   const policy = chat.approvalPolicy ?? fallbackPolicy;
@@ -160,7 +178,7 @@ function Talk({ talk }: { talk: LocalConversation }) {
       <Screen bar={(
         <Bar
           title={chat.title || t("untitled")}
-          note={t("phone")}
+          note={barNote}
           titleChevron={!wide}
           titleAlert={!wide && otherWaiting > 0}
           onTitlePress={() => setSheet(wide ? "more" : "switch")}
@@ -205,6 +223,18 @@ function Talk({ talk }: { talk: LocalConversation }) {
       ) : null}
       <ModelSheet open={sheet === "model"} onClose={close} options={phoneModels(services)} selected={chat.model} empty={t("noModels")} onChoose={({ providerId, modelId }) => { close(); talk.choose({ providerId, modelId }); rememberModel({ providerId, modelId }); }} />
       <Sheet open={sheet === "more"} title={chat.title || t("untitled")} note={chat.model.modelId} onClose={close}>
+        <View style={{ marginHorizontal: space.xl, marginBottom: space.s, padding: space.m, borderRadius: radius.m, backgroundColor: c.fill, gap: space.xs }}>
+          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+            <Text style={[type.label, { color: c.ink }]}>{t("contextUsageTitle")}</Text>
+            <Text style={[type.note, { color: ctxUsage.tokens >= ctxUsage.autoThreshold ? c.signal : c.ink2 }]}>
+              {`${formatTokenCount(ctxUsage.tokens)} / ${formatTokenCount(ctxUsage.contextWindow)} (${pct}%)`}
+            </Text>
+          </View>
+          <View style={{ height: 5, borderRadius: 3, backgroundColor: c.pressed, overflow: "hidden" }}>
+            <View style={{ width: `${Math.max(pct, ctxUsage.tokens > 0 ? 2 : 0)}%`, height: "100%", borderRadius: 3, backgroundColor: ctxUsage.tokens >= ctxUsage.autoThreshold ? c.signal : c.ink }} />
+          </View>
+          <Text style={[type.note, { color: c.ink2 }]}>{specLine}</Text>
+        </View>
         <View style={{ paddingHorizontal: space.xl, paddingVertical: space.m, gap: space.s }}>
           <Text style={[type.label, { color: c.ink2 }]}>{t("localApproval")}</Text>
           <Segmented

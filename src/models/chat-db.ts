@@ -4,13 +4,16 @@ import { newId } from "@/lib/id";
 import { compactRemoteSnapshot, type CachedRemoteSession, type RemoteCacheStore } from "@/machines/offline-cache";
 
 import { capToolPayload } from "./compaction";
+import type { ModelsDevCacheStore, ModelsDevSnapshot } from "./models-dev";
 import type {
   ApprovalPolicy,
   Chat,
   ChatMessage,
   ChatStore,
+  CompactionMeta,
   MessagePage,
   StorageStats,
+  TokenUsage,
   ToolCall,
   WorkspaceFile,
   WorkspaceStore,
@@ -49,6 +52,7 @@ type RemoteCacheRow = {
 
 type MessageMeta = {
   thinking?: string;
+  usage?: TokenUsage;
   toolCalls?: ToolCall[];
   toolCallId?: string;
   toolName?: string;
@@ -59,6 +63,7 @@ type MessageMeta = {
   failed?: boolean;
   isCompaction?: boolean;
   compactionSummary?: string;
+  compactionMeta?: CompactionMeta;
 };
 
 const isApprovalPolicy = (value: unknown): value is ApprovalPolicy =>
@@ -87,6 +92,7 @@ function parseMeta(raw: string | null | undefined): MessageMeta {
 function packMeta(message: ChatMessage): string | null {
   const meta: MessageMeta = {};
   if (message.thinking) meta.thinking = message.thinking;
+  if (message.usage) meta.usage = message.usage;
   if (message.toolCalls?.length) meta.toolCalls = message.toolCalls;
   if (message.toolCallId) meta.toolCallId = message.toolCallId;
   if (message.toolName) meta.toolName = message.toolName;
@@ -97,6 +103,7 @@ function packMeta(message: ChatMessage): string | null {
   if (message.failed) meta.failed = true;
   if (message.isCompaction) meta.isCompaction = true;
   if (message.compactionSummary) meta.compactionSummary = message.compactionSummary;
+  if (message.compactionMeta) meta.compactionMeta = message.compactionMeta;
   return Object.keys(meta).length ? JSON.stringify(meta) : null;
 }
 
@@ -139,6 +146,13 @@ const MIGRATIONS = [`
     PRIMARY KEY (machine_id, session_id)
   );
   CREATE INDEX IF NOT EXISTS remote_cache_updated ON remote_cache(updated_at DESC);
+`, `
+  CREATE TABLE IF NOT EXISTS models_dev_cache (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    fetched_at INTEGER NOT NULL,
+    provider_count INTEGER NOT NULL,
+    records_json TEXT NOT NULL
+  );
 `];
 
 function initFts(db: ReturnType<typeof openDatabaseSync>): boolean {
@@ -192,8 +206,34 @@ function toFtsQuery(raw: string): string | null {
   return tokens.map((tok) => `"${tok}"*`).join(" AND ");
 }
 
-export function openChatStore(name = "chats.db"): ChatStore & { workspace: WorkspaceStore; remoteCache: RemoteCacheStore } {
+export function openChatStore(name = "chats.db"): ChatStore & { workspace: WorkspaceStore; remoteCache: RemoteCacheStore; modelsDevCache: ModelsDevCacheStore } {
   const { db, ftsReady } = openDb(name);
+
+  const modelsDevCache: ModelsDevCacheStore = {
+    load(): ModelsDevSnapshot | null {
+      const row = db.getFirstSync<{ fetched_at: number; provider_count: number; records_json: string }>(
+        "SELECT fetched_at, provider_count, records_json FROM models_dev_cache WHERE id = 1",
+      );
+      if (!row) return null;
+      try {
+        const records = JSON.parse(row.records_json);
+        if (!Array.isArray(records)) return null;
+        return { fetchedAt: row.fetched_at, providerCount: row.provider_count, records };
+      } catch {
+        return null;
+      }
+    },
+    save(snapshot) {
+      db.runSync(
+        `INSERT INTO models_dev_cache (id, fetched_at, provider_count, records_json) VALUES (1, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET fetched_at = excluded.fetched_at, provider_count = excluded.provider_count, records_json = excluded.records_json`,
+        snapshot.fetchedAt, snapshot.providerCount, JSON.stringify(snapshot.records),
+      );
+    },
+    clear() {
+      db.runSync("DELETE FROM models_dev_cache");
+    },
+  };
 
   const workspace: WorkspaceStore = {
     read(path) {
@@ -272,6 +312,7 @@ export function openChatStore(name = "chats.db"): ChatStore & { workspace: Works
   return {
     workspace,
     remoteCache,
+    modelsDevCache,
     chats(options) {
       const archived = options?.archived ? 1 : 0;
       return db.getAllSync<ChatRow>(

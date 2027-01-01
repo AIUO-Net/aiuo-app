@@ -5,13 +5,16 @@ import { ScrollView, Share, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { t } from "@/i18n";
+import { useStore } from "@/lib/use-store";
 import { formatBytes } from "@/machines/tool-presentation";
 import {
   clearLocalWorkspace,
   clearOfflineRemoteCache,
   exportAllLocalBackup,
   localStorageStats,
+  modelsDevStatus,
   pruneLocalToolResults,
+  refreshModelsDevCatalog,
 } from "@/models/registry";
 import type { StorageStats } from "@/models/types";
 import { radius, space, type, useTheme } from "@/theme";
@@ -28,7 +31,21 @@ export default function StorageScreen() {
   const top = useBarInset();
   const insets = useSafeAreaInsets();
   const [stats, setStats] = useState<StorageStats>(() => localStorageStats());
+  const catalog = useStore(modelsDevStatus);
+  const [syncingCatalog, setSyncingCatalog] = useState(false);
   const [confirm, setConfirm] = useState<"prune" | "workspace" | "cache" | null>(null);
+
+  const syncModelsDev = async () => {
+    setSyncingCatalog(true);
+    try {
+      const res = await refreshModelsDevCatalog();
+      toast(t("modelsDevSyncedToast", { count: res.modelCount }));
+    } catch {
+      toast(t("err_NETWORK"));
+    } finally {
+      setSyncingCatalog(false);
+    }
+  };
 
   const refresh = useCallback(() => {
     setStats(localStorageStats());
@@ -90,10 +107,17 @@ export default function StorageScreen() {
           />
           <Row
             icon="clock"
-            last
             title={t("storageRemoteCache")}
             note={t("storageRemoteCacheNote", { count: stats.remoteCacheSessions })}
             right={<Text style={[type.note, { color: c.ink2 }]}>{showSize(stats.remoteCacheBytes)}</Text>}
+          />
+          <Row
+            icon="sparkles"
+            last
+            title={t("modelsDevCatalog")}
+            note={t("modelsDevStatus", { source: catalog.source === "models.dev" ? "models.dev" : t("builtinLabel"), count: catalog.modelCount })}
+            right={<Text style={[type.label, { color: c.ink }]}>{syncingCatalog ? t("testing") : t("modelsDevRefresh")}</Text>}
+            onPress={syncingCatalog ? undefined : () => void syncModelsDev()}
           />
         </Group>
 

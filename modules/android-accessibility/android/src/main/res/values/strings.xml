@@ -1,0 +1,4 @@
+<resources>
+  <string name="aiuo_a11y_service_label">AIUO UI Automation</string>
+  <string name="aiuo_a11y_service_description">Allows your on-device AIUO agent to inspect screen elements, take screenshots, and perform taps, swipes, or text input when you approve them.</string>
+</resources>

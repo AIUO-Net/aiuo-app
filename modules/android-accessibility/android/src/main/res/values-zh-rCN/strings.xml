@@ -1,0 +1,4 @@
+<resources>
+  <string name="aiuo_a11y_service_label">AIUO 无障碍自动化</string>
+  <string name="aiuo_a11y_service_description">允许本机 AIUO Agent 在你开启并批准后读取屏幕控件、截屏并执行点击、滑动或文本输入。</string>
+</resources>

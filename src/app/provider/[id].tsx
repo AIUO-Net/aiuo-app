@@ -8,9 +8,10 @@ import { errorText, t } from "@/i18n";
 import { newId } from "@/lib/id";
 import { useStore } from "@/lib/use-store";
 import { makerOf, serviceAt, type ServiceId } from "@/models/makers";
+import { formatTokenCount } from "@/models/models-dev";
 import { PRESETS, type Preset } from "@/models/presets";
 import { ServiceError, readBaseUrl } from "@/models/protocol";
-import { fetchModels, providers, removeProvider, saveProvider } from "@/models/registry";
+import { fetchModels, lookupModelMeta, modelsDevStatus, providers, removeProvider, saveProvider } from "@/models/registry";
 import type { Protocol, Provider } from "@/models/types";
 import { space, type, useTheme } from "@/theme";
 import { Foot, LINE } from "@/ui/Composer";
@@ -46,6 +47,7 @@ function Form({ initial, custom, saved }: { initial: Provider; custom: boolean; 
   const leave = useLeave();
   const top = useBarInset();
   const low = useLow();
+  useStore(modelsDevStatus);
   const [foot, setFoot] = useState(LINE);
   const [name, setName] = useState(initial.name);
   const [protocol, setProtocol] = useState(initial.protocol);
@@ -114,7 +116,18 @@ function Form({ initial, custom, saved }: { initial: Provider; custom: boolean; 
         {problem && !problem.at ? <Text accessibilityLiveRegion="polite" selectable style={[type.note, { color: c.danger, paddingHorizontal: space.xl, fontSize: 14, lineHeight: 20 }]}>{problem.text}</Text> : null}
         <Group {...(all.length ? { title: models.length ? t("chosenModels", { count: models.length }) : t("model") } : {})} {...(listed ? { action: <Again busy={busy} onPress={() => void load()} /> } : {})}>
           {all.length > 8 ? <View style={{ flexDirection: "row", paddingHorizontal: space.xl, paddingBottom: space.xs }}><Search value={query} onChange={setQuery} placeholder={t("searchModels")} /></View> : null}
-          {matching.slice(0, SHOWN).map((id) => <Row key={id} role="checkbox" mark={makers > 1 ? <ServiceMark id={makerOf(id)} size={20} color={c.ink} fallback="agent" /> : undefined} title={id} selected={models.includes(id)} onPress={() => toggle(id)} />)}
+          {matching.slice(0, SHOWN).map((id) => {
+            const meta = lookupModelMeta(id, { baseUrl: url ?? initial.baseUrl, protocol, name: title });
+            const spec = meta.source !== "default"
+              ? [
+                `${formatTokenCount(meta.contextWindow)} ${t("modelCtxShort")}`,
+                `${formatTokenCount(meta.maxOutputTokens)} ${t("modelOutShort")}`,
+                meta.reasoning ? t("modelCapReasoning") : "",
+                meta.modalities.input.includes("image") ? t("modelCapVision") : "",
+              ].filter(Boolean).join(" · ")
+              : undefined;
+            return <Row key={id} role="checkbox" mark={makers > 1 ? <ServiceMark id={makerOf(id)} size={20} color={c.ink} fallback="agent" /> : undefined} title={id} note={spec} selected={models.includes(id)} onPress={() => toggle(id)} />;
+          })}
           <View style={{ paddingHorizontal: space.xl, paddingTop: all.length ? space.xl : 0 }}>
             <Field label={t("addModelId")} value={manual} onChangeText={setManual} monospaced autoCapitalize="none" autoCorrect={false} returnKeyType="done" submitBehavior="submit" onSubmitEditing={add} right={<IconButton name="plus" label={t("addModelId")} disabled={!manual.trim()} onPress={add} />} />
           </View>

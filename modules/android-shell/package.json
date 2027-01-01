@@ -1,0 +1,6 @@
+{
+  "name": "aiuo-android-shell",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local Android-only Expo module for optional root (su) shell execution"
+}

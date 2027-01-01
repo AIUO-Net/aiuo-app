@@ -1,6 +1,6 @@
 import { typedAddress } from "@/lib/address";
 
-import type { ChatRole, Protocol, Provider, ToolCall, ToolDef } from "./types";
+import type { ChatRole, Protocol, Provider, TokenUsage, ToolCall, ToolDef } from "./types";
 
 const ANTHROPIC_VERSION = "2023-06-01";
 const MAX_OUTPUT_TOKENS = 8_192;
@@ -28,6 +28,8 @@ export type Turn = {
 export type ChatRequestOptions = {
   system?: string;
   tools?: readonly ToolDef[];
+  /** Model output ceiling (from models.dev or summary budget). */
+  maxOutputTokens?: number;
 };
 
 /** Whether an address stays on the user's own network, where plain HTTP is common. */
@@ -139,12 +141,15 @@ function serializeAnthropicMessages(turns: readonly Turn[]): Array<Record<string
 export function chatRequest(service: Service, key: string, model: string, turns: readonly Turn[], options?: ChatRequestOptions): Request {
   const anthropic = service.protocol === "anthropic";
   const tools = options?.tools?.length ? options.tools : undefined;
+  const maxOut = options?.maxOutputTokens && options.maxOutputTokens > 0
+    ? Math.min(options.maxOutputTokens, 64_000)
+    : undefined;
   const payload: Record<string, unknown> = anthropic
     ? {
       model,
       messages: serializeAnthropicMessages(turns),
       stream: true,
-      max_tokens: MAX_OUTPUT_TOKENS,
+      max_tokens: maxOut ?? MAX_OUTPUT_TOKENS,
       ...(options?.system?.trim() ? { system: options.system } : {}),
       ...(tools ? { tools: tools.map(({ name, description, parameters }) => ({ name, description, input_schema: parameters })) } : {}),
     }
@@ -152,6 +157,7 @@ export function chatRequest(service: Service, key: string, model: string, turns:
       model,
       messages: serializeOpenAiMessages(turns, options?.system),
       stream: true,
+      ...(maxOut ? { max_tokens: maxOut } : {}),
       ...(tools ? { tools: tools.map(({ name, description, parameters }) => ({ type: "function", function: { name, description, parameters } })) } : {}),
     };
   return {
@@ -159,6 +165,12 @@ export function chatRequest(service: Service, key: string, model: string, turns:
     headers: { ...headers(service.protocol, key), "Content-Type": "application/json", Accept: "text/event-stream" },
     body: JSON.stringify(payload),
   };
+}
+
+/** Whether a provider error indicates the request exceeded the model's context window. */
+export function isContextOverflowError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error ?? "");
+  return /context[_ ]length|maximum context|prompt is too long|too many tokens|exceeds.*context|context window|input is too long/i.test(message);
 }
 
 /** What a failed answer means. Bodies differ by vendor; most carry `error.message`. */
@@ -225,6 +237,7 @@ function parseToolArgs(raw: string, fallback?: Record<string, unknown>): Record<
 export class StreamAccumulator {
   private readonly pending = new Map<number, PendingToolCall>();
   private finish: "stop" | "length" | "tool_calls" | null = null;
+  private recordedUsage: TokenUsage | undefined;
 
   push(protocol: Protocol, data: string): StreamDelta {
     if (data === "[DONE]") return { end: this.finish ?? (this.pending.size ? "tool_calls" : "stop") };
@@ -237,6 +250,23 @@ export class StreamAccumulator {
     if (event.error) throw serviceError(500, data);
 
     if (protocol === "anthropic") {
+      if (event.type === "message_start") {
+        const u = (event.message as { usage?: Record<string, unknown> } | undefined)?.usage;
+        if (u) {
+          const input = typeof u.input_tokens === "number" ? u.input_tokens : 0;
+          const output = typeof u.output_tokens === "number" ? u.output_tokens : 0;
+          const cacheRead = typeof u.cache_read_input_tokens === "number" ? u.cache_read_input_tokens : 0;
+          const cacheWrite = typeof u.cache_creation_input_tokens === "number" ? u.cache_creation_input_tokens : 0;
+          this.recordedUsage = {
+            input,
+            output,
+            ...(cacheRead ? { cacheRead } : {}),
+            ...(cacheWrite ? { cacheWrite } : {}),
+            total: input + output + cacheRead + cacheWrite,
+          };
+        }
+        return {};
+      }
       if (event.type === "content_block_start") {
         const idx = typeof event.index === "number" ? event.index : this.pending.size;
         const block = event.content_block as { type?: string; id?: string; name?: string; input?: unknown } | undefined;
@@ -265,6 +295,13 @@ export class StreamAccumulator {
         return {};
       }
       if (event.type === "message_delta") {
+        const u = event.usage as Record<string, unknown> | undefined;
+        if (u && typeof u.output_tokens === "number") {
+          const prev = this.recordedUsage ?? { input: 0, output: 0, total: 0 };
+          const output = u.output_tokens;
+          const total = prev.input + output + (prev.cacheRead ?? 0) + (prev.cacheWrite ?? 0);
+          this.recordedUsage = { ...prev, output, total };
+        }
         const stopReason = (event.delta as { stop_reason?: string } | undefined)?.stop_reason;
         if (stopReason === "max_tokens") this.finish = "length";
         else if (stopReason === "tool_use") this.finish = "tool_calls";
@@ -274,6 +311,16 @@ export class StreamAccumulator {
         return { end: this.finish ?? (this.pending.size ? "tool_calls" : "stop") };
       }
       return {};
+    }
+
+    const oaUsage = event.usage as Record<string, unknown> | undefined;
+    if (oaUsage && (typeof oaUsage.prompt_tokens === "number" || typeof oaUsage.total_tokens === "number")) {
+      const input = typeof oaUsage.prompt_tokens === "number" ? oaUsage.prompt_tokens : 0;
+      const output = typeof oaUsage.completion_tokens === "number" ? oaUsage.completion_tokens : 0;
+      const details = oaUsage.prompt_tokens_details as Record<string, unknown> | undefined;
+      const cacheRead = typeof details?.cached_tokens === "number" ? details.cached_tokens : 0;
+      const total = typeof oaUsage.total_tokens === "number" ? oaUsage.total_tokens : input + output;
+      this.recordedUsage = { input, output, ...(cacheRead ? { cacheRead } : {}), total };
     }
 
     const [choice] = (event.choices ?? []) as Array<{
@@ -312,6 +359,10 @@ export class StreamAccumulator {
       this.finish = "tool_calls";
     }
     return out;
+  }
+
+  usage(): TokenUsage | undefined {
+    return this.recordedUsage;
   }
 
   toolCalls(): ToolCall[] {

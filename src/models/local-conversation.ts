@@ -2,15 +2,28 @@ import { newId } from "@/lib/id";
 import { createStore } from "@/lib/store";
 
 import {
+  CompactionCircuitBreaker,
+  admitCheckpoint,
+  appendFileAppendix,
   buildCompactionPrompt,
   buildTurnsForModel,
   capToolPayload,
+  estimateContextUsage,
+  estimateMessageTokens,
+  estimateTextTokens,
   fallbackCompactionSummary,
+  planCompaction,
   shouldAutoCompact,
+  type CompactionReason,
+  type ContextUsageEstimate,
 } from "./compaction";
+import type { AccessibilityExecutor } from "./accessibility";
+import type { DeviceFilesExecutor, DeviceFilesStatus } from "./device-files";
 import { buildMcpToolBindings, callMcpTool } from "./mcp";
-import { ServiceError, type ServiceErrorCode } from "./protocol";
+import type { ModelMetadata } from "./models-dev";
+import { ServiceError, isContextOverflowError, type ServiceErrorCode } from "./protocol";
 import { streamTurn, type StreamFetch } from "./service";
+import { isDestructiveShellCommand, type ShellExecutor } from "./shell";
 import { buildLocalSystemPrompt, resolveSlashSkill } from "./skills";
 import { activeBuiltinTools } from "./tools";
 import type {
@@ -50,6 +63,11 @@ export type LocalAgentDeps = {
   mcpSecret(serverId: string): Promise<string>;
   skills(): readonly SkillRecord[];
   defaultApprovalPolicy?(): ApprovalPolicy;
+  modelMeta?(provider: Provider, modelId: string): ModelMetadata;
+  rootShell?(): ShellExecutor | null;
+  accessibility?(): AccessibilityExecutor | null;
+  deviceFiles?(): DeviceFilesExecutor | null;
+  deviceFilesStatus?(): DeviceFilesStatus | null;
   onWorkspaceChanged?(): void;
 };
 
@@ -59,7 +77,7 @@ export type LocalDeps = {
   provider(id: string): Provider | null;
   key(providerId: string): Promise<string>;
   changed(): void;
-  /** When present, enables phone-local tools, MCP servers, SKILL.md, compaction, and tiered approvals. */
+  /** When present, enables phone-local tools, MCP servers, SKILL.md, models.dev budgets, compaction, and tiered approvals. */
   agent?: LocalAgentDeps;
 };
 
@@ -80,12 +98,13 @@ function stepDetail(name: string, args: Record<string, unknown>): string {
   return name;
 }
 
-/** A conversation this phone holds with a model itself. Supports multi-step tools, MCP, Skills, compaction, pagination, and tiered approvals. */
+/** A conversation this phone holds with a model itself. Supports multi-step tools, MCP, Skills, models.dev budgets, compaction, pagination, and tiered approvals. */
 export class LocalConversation {
   readonly state;
   private running: AbortController | null = null;
   private pendingDecision: { requestId: string; resolve(decision: LocalToolDecision): void } | null = null;
   private oldestSeq: number | null = null;
+  private readonly breaker = new CompactionCircuitBreaker();
   private removed = false;
 
   constructor(chat: Chat, private readonly deps: LocalDeps) {
@@ -113,6 +132,19 @@ export class LocalConversation {
     return this.state.get().approval !== null;
   }
 
+  /** Current model's `models.dev` metadata, if available. */
+  modelMeta(): ModelMetadata | null {
+    const { chat } = this.state.get();
+    const provider = this.deps.provider(chat.model.providerId);
+    if (!provider || !this.deps.agent?.modelMeta) return null;
+    return this.deps.agent.modelMeta(provider, chat.model.modelId);
+  }
+
+  /** Current active context usage anchored on real provider usage and `models.dev` window. */
+  contextUsage(): ContextUsageEstimate {
+    return estimateContextUsage(this.allMessages(), this.modelMeta());
+  }
+
   /** Load an older page of persisted messages from SQLite. */
   loadOlder(): void {
     const { chat, hasOlder } = this.state.get();
@@ -128,6 +160,7 @@ export class LocalConversation {
 
   async send(text: string): Promise<void> {
     if (this.running) return;
+    this.breaker.noteUserPrompt();
     const message: ChatMessage = { id: newId(), role: "user", text, createdAt: Date.now() };
     this.deps.store.append(this.state.get().chat.id, message);
     this.state.set((state) => ({ ...state, messages: [...state.messages, message] }));
@@ -145,7 +178,7 @@ export class LocalConversation {
     }
   }
 
-  /** Manually compact the current conversation into a concise summary boundary. */
+  /** Manually compact the current conversation into a concise summary checkpoint. */
   async compact(): Promise<boolean> {
     if (this.running) return false;
     const all = this.allMessages();
@@ -155,8 +188,7 @@ export class LocalConversation {
     this.state.set((state) => ({ ...state, step: { name: "Compact", detail: "" }, error: null }));
     this.deps.changed();
     try {
-      await this.performCompaction(all, controller.signal);
-      return true;
+      return await this.performCompaction(all, controller.signal, "manual");
     } finally {
       this.running = null;
       if (!this.removed) {
@@ -242,27 +274,89 @@ export class LocalConversation {
     });
   }
 
-  private async performCompaction(messages: readonly ChatMessage[], signal: AbortSignal): Promise<void> {
-    const provider = this.deps.provider(this.state.get().chat.model.providerId);
+  private async performCompaction(messages: readonly ChatMessage[], signal: AbortSignal, reason: CompactionReason): Promise<boolean> {
+    const { chat } = this.state.get();
+    const provider = this.deps.provider(chat.model.providerId);
+    const bindingKey = `${chat.model.providerId}/${chat.model.modelId}`;
+    const meta = this.modelMeta();
+    const plan = planCompaction(messages, meta, reason);
+    if (!plan.toSummarize.length) return false;
+
     let summary = "";
+    let usedFallback = false;
     if (provider && !signal.aborted) {
       try {
         const key = await this.deps.key(provider.id);
+        const prompt = buildCompactionPrompt(plan.toSummarize, {
+          ...(plan.previousSummary ? { previousSummary: plan.previousSummary } : {}),
+          targetTokens: plan.budget.summaryTargetTokens,
+        });
         const res = await streamTurn(
           this.deps.fetch,
           provider,
           key,
-          this.state.get().chat.model.modelId,
-          [{ role: "user", text: buildCompactionPrompt(messages) }],
-          { signal },
+          chat.model.modelId,
+          [{ role: "user", text: prompt }],
+          { signal, maxOutputTokens: plan.budget.summaryCapTokens },
         );
-        summary = res.text.trim();
+        // Reject truncated or empty summaries per PI-Desktop ADR 0282.
+        if (res.end !== "length" && res.text.trim()) {
+          summary = res.text.trim();
+        }
       } catch {
-        // Fall back to deterministic local summary if the model call fails.
+        // Fall through to deterministic retained-tail fallback.
       }
     }
-    if (this.removed || signal.aborted) return;
-    const finalSummary = summary || fallbackCompactionSummary(messages);
+    if (this.removed || signal.aborted) return false;
+
+    if (!summary) {
+      usedFallback = true;
+      summary = fallbackCompactionSummary(plan.toSummarize);
+    }
+    const finalSummary = appendFileAppendix(summary, plan.readFiles, plan.modifiedFiles);
+    const summaryTokens = estimateTextTokens(finalSummary) + 16;
+
+    // Admission gate + retained-tail ladder (1:1 with PI-Desktop `admitWithRetainedTailLadder`).
+    let retainedTail = plan.retainedTail;
+    let tokensAfter = summaryTokens + retainedTail.reduce((sum, m) => sum + estimateMessageTokens(m), 0);
+    if (reason !== "manual") {
+      let verdict = admitCheckpoint({
+        reason,
+        before: plan.tokensBefore,
+        after: tokensAfter,
+        hardLimit: plan.budget.hardLimit,
+        autoThreshold: plan.budget.autoThreshold,
+      });
+      if (!verdict.ok && retainedTail.length > 0) {
+        // Shrink tail progressively down to keeping only the newest user request, then empty.
+        const lastUserIdx = [...retainedTail].map((m) => m.role).lastIndexOf("user");
+        const candidates: ChatMessage[][] = [
+          ...(lastUserIdx > 0 ? [retainedTail.slice(lastUserIdx)] : []),
+          [],
+        ];
+        for (const nextTail of candidates) {
+          const nextAfter = summaryTokens + nextTail.reduce((sum, m) => sum + estimateMessageTokens(m), 0);
+          const nextVerdict = admitCheckpoint({
+            reason,
+            before: plan.tokensBefore,
+            after: nextAfter,
+            hardLimit: plan.budget.hardLimit,
+            autoThreshold: plan.budget.autoThreshold,
+          });
+          if (nextVerdict.ok) {
+            retainedTail = nextTail;
+            tokensAfter = nextAfter;
+            verdict = nextVerdict;
+            break;
+          }
+        }
+      }
+      if (!verdict.ok) {
+        this.breaker.recordFailure(reason, bindingKey);
+        return false;
+      }
+    }
+
     this.appendMessage({
       id: newId(),
       role: "assistant",
@@ -270,7 +364,23 @@ export class LocalConversation {
       createdAt: Date.now(),
       isCompaction: true,
       compactionSummary: finalSummary,
+      compactionMeta: {
+        generation: plan.generation,
+        tokensBefore: plan.tokensBefore,
+        tokensAfter,
+        modelId: chat.model.modelId,
+        reason,
+        ...(usedFallback ? { fallback: "retained_tail" as const } : {}),
+        ...(plan.readFiles.length ? { readFiles: plan.readFiles } : {}),
+        ...(plan.modifiedFiles.length ? { modifiedFiles: plan.modifiedFiles } : {}),
+      },
     });
+    // Replay retained tail messages after the checkpoint boundary so the next model turn preserves immediate context.
+    for (const tailMsg of retainedTail) {
+      this.appendMessage({ ...tailMsg, id: newId(), createdAt: Date.now() });
+    }
+    this.breaker.recordSuccess(reason);
+    return true;
   }
 
   private async runLoop(latestUserText: string): Promise<void> {
@@ -286,39 +396,53 @@ export class LocalConversation {
     const skills = agent ? agent.skills() : [];
     const slashMatch = agent && latestUserText ? resolveSlashSkill(latestUserText, skills) : null;
     const key = await this.deps.key(provider.id);
+    let overflowRecovered = false;
 
     let error: LocalError | null = null;
     try {
       for (let stepIndex = 0; stepIndex < MAX_AGENT_STEPS; stepIndex += 1) {
         if (controller.signal.aborted || this.removed) break;
 
-        // Auto-compact before an agent turn if active context exceeds threshold.
+        const modelId = this.state.get().chat.model.modelId;
+        const bindingKey = `${provider.id}/${modelId}`;
+        const meta = agent?.modelMeta?.(provider, modelId) ?? null;
+
+        // Auto-compact before an agent turn when usage exceeds the model's models.dev autoThreshold.
         const history = this.allMessages();
-        if (agent && shouldAutoCompact(history)) {
+        if (agent && shouldAutoCompact(history, meta) && this.breaker.canAutoCompact("threshold", bindingKey)) {
           this.state.set((state) => ({ ...state, live: null, step: { name: "Compact", detail: "" } }));
-          await this.performCompaction(history, controller.signal);
+          await this.performCompaction(history, controller.signal, "threshold");
           if (controller.signal.aborted || this.removed) break;
         }
 
         const currentSkills = agent ? agent.skills() : [];
         const currentMcp = agent ? agent.mcpServers() : [];
-        const builtins = agent ? activeBuiltinTools(currentSkills) : [];
+        const rootShell = agent?.rootShell?.() ?? null;
+        const accessibility = agent?.accessibility?.() ?? null;
+        const deviceFiles = agent?.deviceFiles?.() ?? null;
+        const builtins = agent ? activeBuiltinTools(currentSkills, { rootShell, accessibility, deviceFiles }) : [];
         const builtinByName = new Map(builtins.map((spec) => [spec.def.name, spec]));
         const mcpBindings = agent ? buildMcpToolBindings(currentMcp) : [];
         const mcpByName = new Map(mcpBindings.map((binding) => [binding.callName, binding]));
-        const toolDefs = agent ? [...builtins.map((b) => b.def), ...mcpBindings.map((b) => b.def)] : undefined;
+        const allowTools = meta ? meta.toolCall !== false : true;
+        const toolDefs = agent && allowTools ? [...builtins.map((b) => b.def), ...mcpBindings.map((b) => b.def)] : undefined;
         const system = agent
           ? buildLocalSystemPrompt({
             skills: currentSkills,
             mcpServers: currentMcp,
             activeSkill: stepIndex === 0 ? (slashMatch?.skill ?? null) : null,
+            hasRootShell: Boolean(rootShell?.supported),
+            hasAccessibility: Boolean(accessibility?.supported),
+            deviceFilesStatus: deviceFiles?.supported ? (agent.deviceFilesStatus?.() ?? null) : null,
           })
           : undefined;
 
         let text = "";
         let thinking = "";
         let end: ChatMessage["end"];
+        let usage: ChatMessage["usage"];
         let toolCalls: ChatMessage["toolCalls"] = [];
+        let overflowFailure: unknown = null;
 
         this.state.set((state) => ({ ...state, live: "", liveThinking: null, step: null, approval: null }));
         try {
@@ -326,12 +450,13 @@ export class LocalConversation {
             this.deps.fetch,
             provider,
             key,
-            this.state.get().chat.model.modelId,
+            modelId,
             buildTurnsForModel(this.allMessages()),
             {
               signal: controller.signal,
               ...(system ? { system } : {}),
               ...(toolDefs?.length ? { tools: toolDefs } : {}),
+              ...(meta?.maxOutputTokens ? { maxOutputTokens: meta.maxOutputTokens } : {}),
               onText: (piece) => {
                 text += piece;
                 if (!controller.signal.aborted) this.state.set((state) => ({ ...state, live: text }));
@@ -343,10 +468,14 @@ export class LocalConversation {
             },
           );
           toolCalls = res.toolCalls;
+          usage = res.usage;
           if (res.end === "length") end = "length";
+          this.breaker.noteModelRound();
         } catch (failure) {
           if (controller.signal.aborted) {
             end = "stopped";
+          } else if (agent && !overflowRecovered && isContextOverflowError(failure) && this.breaker.canAutoCompact("overflow", bindingKey)) {
+            overflowFailure = failure;
           } else {
             error = failure instanceof ServiceError
               ? { code: failure.code, message: failure.message }
@@ -356,6 +485,20 @@ export class LocalConversation {
 
         if (this.removed) return;
 
+        // Automatic overflow recovery: compact and retry once transparently.
+        if (overflowFailure) {
+          overflowRecovered = true;
+          this.state.set((state) => ({ ...state, live: null, step: { name: "Compact", detail: "" } }));
+          const compacted = await this.performCompaction(this.allMessages(), controller.signal, "overflow");
+          if (compacted && !controller.signal.aborted && !this.removed) {
+            continue;
+          }
+          error = overflowFailure instanceof ServiceError
+            ? { code: overflowFailure.code, message: overflowFailure.message }
+            : { code: "REQUEST_REJECTED", message: overflowFailure instanceof Error ? overflowFailure.message : "" };
+          break;
+        }
+
         if (!error && (text || thinking || toolCalls.length)) {
           this.appendMessage({
             id: newId(),
@@ -364,6 +507,7 @@ export class LocalConversation {
             createdAt: Date.now(),
             ...(end ? { end } : {}),
             ...(thinking ? { thinking } : {}),
+            ...(usage ? { usage } : {}),
             ...(toolCalls.length ? { toolCalls } : {}),
           });
         }
@@ -376,11 +520,14 @@ export class LocalConversation {
           const mcp = mcpByName.get(call.name);
           const displayName = mcp ? mcp.displayName : call.name;
           const policy = this.approvalPolicy();
-          const needsApproval = builtin
-            ? policy === "ask" || (policy === "tiered" && !builtin.readOnly)
-            : mcp
-              ? policy !== "auto"
-              : false;
+          const destructiveBash = call.name === "Bash" && isDestructiveShellCommand(String(call.arguments.command ?? call.arguments.cmd ?? ""));
+          const needsApproval = destructiveBash
+            ? true
+            : builtin
+              ? policy === "ask" || (policy === "tiered" && !builtin.readOnly)
+              : mcp
+                ? policy !== "auto"
+                : false;
 
           if (needsApproval) {
             const preview = builtin?.preview?.(call.arguments, { workspace: agent.workspace });
@@ -431,8 +578,9 @@ export class LocalConversation {
               fetch: this.deps.fetch,
               skills: currentSkills,
               signal: controller.signal,
+              deviceFiles,
             });
-            if (call.name === "Write" || call.name === "Edit") agent.onWorkspaceChanged?.();
+            if (call.name === "Write" || call.name === "Edit" || call.name === "DeleteFile") agent.onWorkspaceChanged?.();
           } else if (mcp) {
             const secret = await agent.mcpSecret(mcp.server.id);
             outcome = await callMcpTool(

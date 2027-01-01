@@ -5,11 +5,18 @@ import { createStore } from "@/lib/store";
 import { readJson, secrets, writeJson } from "@/lib/storage";
 import { setRemoteCacheStore } from "@/machines/offline-cache";
 
+import type { AccessibilityStatus } from "./accessibility";
+import { androidAccessibility } from "./android-accessibility";
+import { androidShell } from "./android-shell";
 import { openChatStore } from "./chat-db";
+import type { DeviceFilesStatus, DevicePickFolderResult } from "./device-files";
 import { exportAllBackupJson, exportChatJson, exportChatMarkdown } from "./export";
 import { LocalConversation, type LocalDeps } from "./local-conversation";
 import { discoverMcpTools } from "./mcp";
+import { ModelsDevCatalog, type ModelMetadata } from "./models-dev";
+import { nativeDeviceFiles } from "./native-device-files";
 import { listModels, type StreamFetch } from "./service";
+import type { RootStatus } from "./shell";
 import { fetchSkillFromUrl, parseSkillMarkdown } from "./skills";
 import { normalizeWorkspacePath } from "./tools";
 import type {
@@ -29,6 +36,9 @@ const LAST_MODEL = "last-model";
 const MCP_SERVERS = "mcp-servers";
 const SKILLS = "skills";
 const APPROVAL_POLICY = "local-approval-policy";
+const ANDROID_ROOT_ENABLED = "android-root-enabled";
+const ANDROID_A11Y_ENABLED = "android-a11y-enabled";
+const DEVICE_FILES_ENABLED = "device-files-enabled";
 
 const keyOf = (id: string) => `provider.${id}`;
 const mcpKeyOf = (id: string) => `mcp.${id}`;
@@ -38,10 +48,101 @@ export const providers = createStore<readonly Provider[]>(readJson<Provider[]>(P
 export const mcpServers = createStore<readonly McpServerConfig[]>(readJson<McpServerConfig[]>(MCP_SERVERS, []));
 export const skills = createStore<readonly SkillRecord[]>(readJson<SkillRecord[]>(SKILLS, []));
 export const defaultApprovalPolicy = createStore<ApprovalPolicy>(readJson<ApprovalPolicy>(APPROVAL_POLICY, "tiered"));
+export const androidRootEnabled = createStore<boolean>(readJson<boolean>(ANDROID_ROOT_ENABLED, false));
+export const androidRootStatus = createStore<RootStatus | null>(null);
+export const androidShellSupported = (): boolean => androidShell.supported;
+export const androidA11yEnabled = createStore<boolean>(readJson<boolean>(ANDROID_A11Y_ENABLED, false));
+export const androidA11yStatus = createStore<AccessibilityStatus | null>(null);
+export const deviceFilesEnabled = createStore<boolean>(readJson<boolean>(DEVICE_FILES_ENABLED, true));
+export const deviceFilesStatus = createStore<DeviceFilesStatus | null>(null);
+export const deviceFilesExecutor = nativeDeviceFiles;
+
+export function setDeviceFilesEnabled(enabled: boolean): void {
+  writeJson(DEVICE_FILES_ENABLED, enabled);
+  deviceFilesEnabled.set(enabled);
+}
+
+export async function refreshDeviceFilesStatus(): Promise<DeviceFilesStatus> {
+  const status = await nativeDeviceFiles.getStatus();
+  deviceFilesStatus.set(status);
+  return status;
+}
+
+export async function requestAndroidAllFilesAccess(): Promise<boolean> {
+  return nativeDeviceFiles.requestAllFilesPermission();
+}
+
+export async function pickIosAuthorizedFolder(): Promise<DevicePickFolderResult> {
+  const res = await nativeDeviceFiles.pickFolder();
+  if (res.ok) await refreshDeviceFilesStatus();
+  return res;
+}
+
+export async function removeIosAuthorizedFolder(id: string): Promise<boolean> {
+  const removed = await nativeDeviceFiles.removeFolder(id);
+  await refreshDeviceFilesStatus();
+  return removed;
+}
+
+// Warm initial real-file status in background so the system prompt immediately knows authorized roots.
+if (nativeDeviceFiles.supported) {
+  void refreshDeviceFilesStatus().catch(() => undefined);
+}
+
+export function setAndroidRootEnabled(enabled: boolean): void {
+  writeJson(ANDROID_ROOT_ENABLED, enabled);
+  androidRootEnabled.set(enabled);
+}
+
+export async function checkAndroidRoot(): Promise<RootStatus> {
+  const status = await androidShell.checkRoot();
+  androidRootStatus.set(status);
+  if (!status.granted && androidRootEnabled.get()) {
+    setAndroidRootEnabled(false);
+  }
+  return status;
+}
+
+export function setAndroidA11yEnabled(enabled: boolean): void {
+  writeJson(ANDROID_A11Y_ENABLED, enabled);
+  androidA11yEnabled.set(enabled);
+}
+
+export async function refreshAndroidA11yStatus(): Promise<AccessibilityStatus> {
+  const status = await androidAccessibility.getStatus();
+  androidA11yStatus.set(status);
+  return status;
+}
+
+export async function openAndroidA11ySettings(): Promise<boolean> {
+  return androidAccessibility.openSettings();
+}
 
 const store = openChatStore();
 export const workspace = store.workspace;
 setRemoteCacheStore(store.remoteCache);
+
+const MODELS_DEV_TTL_MS = 24 * 60 * 60 * 1000;
+export const modelsDev = new ModelsDevCatalog(store.modelsDevCache);
+export const modelsDevStatus = createStore(modelsDev.status());
+
+export function lookupModelMeta(modelId: string, provider?: Pick<Provider, "baseUrl" | "protocol" | "name"> | null): ModelMetadata {
+  return modelsDev.lookup(modelId, provider);
+}
+
+export async function refreshModelsDevCatalog(): Promise<{ providerCount: number; modelCount: number; fetchedAt: number }> {
+  const res = await modelsDev.refresh(request);
+  modelsDevStatus.set(modelsDev.status());
+  return res;
+}
+
+// Quietly refresh the models.dev catalog in the background if missing or older than 24h.
+{
+  const current = modelsDev.status();
+  if (!current.fetchedAt || Date.now() - current.fetchedAt > MODELS_DEV_TTL_MS) {
+    void refreshModelsDevCatalog().catch(() => undefined);
+  }
+}
 
 export const workspaceFiles = createStore<readonly WorkspaceFile[]>(workspace.list());
 export function refreshWorkspaceFiles(): void {
@@ -75,6 +176,11 @@ const deps: LocalDeps = {
     mcpSecret: async (id: string) => await secrets.get(mcpKeyOf(id)) ?? "",
     skills: () => skills.get(),
     defaultApprovalPolicy: () => defaultApprovalPolicy.get(),
+    modelMeta: (provider, modelId) => modelsDev.lookup(modelId, provider),
+    rootShell: () => (androidRootEnabled.get() && androidShell.supported ? androidShell : null),
+    accessibility: () => (androidA11yEnabled.get() && androidAccessibility.supported ? androidAccessibility : null),
+    deviceFiles: () => (deviceFilesEnabled.get() && nativeDeviceFiles.supported ? nativeDeviceFiles : null),
+    deviceFilesStatus: () => deviceFilesStatus.get(),
     onWorkspaceChanged: refreshWorkspaceFiles,
   },
 };

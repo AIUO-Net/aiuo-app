@@ -1,0 +1,6 @@
+{
+  "name": "aiuo-device-files",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local Expo module for real device file access (Android all-files storage and App Store compliant iOS Documents + Security-Scoped Bookmarks)"
+}

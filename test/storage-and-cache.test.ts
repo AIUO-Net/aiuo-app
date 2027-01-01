@@ -74,6 +74,13 @@ describe("context compaction & tool payload capping", () => {
     const msgs: ChatMessage[] = [
       { id: "1", role: "user", text: "old question", createdAt: 1 },
       { id: "2", role: "assistant", text: "", createdAt: 2, isCompaction: true, compactionSummary: "User built an MCP client." },
+      {
+        id: "a_calls",
+        role: "assistant",
+        text: "Running reads",
+        toolCalls: Array.from({ length: 6 }, (_, i) => ({ id: `tc_${i}`, name: "Read", arguments: { path: `f${i}.ts` } })),
+        createdAt: 9,
+      },
       ...Array.from({ length: 6 }, (_, i): ChatMessage => ({
         id: `t${i}`,
         role: "tool",
@@ -88,10 +95,10 @@ describe("context compaction & tool payload capping", () => {
     expect(turns[0]!.text).toContain("User built an MCP client.");
     expect(turns.some((t) => t.text === "old question")).toBe(false);
     // First two tool messages (beyond the 4 most recent) are condensed; last 4 stay verbatim.
-    expect(turns[1]!.text).toContain("older tool output condensed");
     expect(turns[2]!.text).toContain("older tool output condensed");
-    expect(turns[3]!.text).not.toContain("older tool output condensed");
-    expect(turns[6]!.text).not.toContain("older tool output condensed");
+    expect(turns[3]!.text).toContain("older tool output condensed");
+    expect(turns[4]!.text).not.toContain("older tool output condensed");
+    expect(turns[7]!.text).not.toContain("older tool output condensed");
   });
 
   it("triggers auto-compaction threshold and builds deterministic fallback summary", () => {

@@ -22,6 +22,8 @@
       },
       "infoPlist": {
         "CFBundleAllowMixedLocalizations": true,
+        "UIFileSharingEnabled": true,
+        "LSSupportsOpeningDocumentsInPlace": true,
         "NSLocalNetworkUsageDescription": "Connects to the computers you paired on your network.",
         "NSAppTransportSecurity": {
           "NSAllowsLocalNetworking": true,

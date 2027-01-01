@@ -1,6 +1,7 @@
 import * as Haptics from "expo-haptics";
-import { useRouter } from "expo-router";
-import { Pressable, ScrollView, Text, View } from "react-native";
+import { useFocusEffect, useRouter } from "expo-router";
+import { useCallback, useState } from "react";
+import { Platform, Pressable, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { t } from "@/i18n";
@@ -12,13 +13,38 @@ import { machines } from "@/machines/registry";
 import { needsUser } from "@/machines/types";
 import { useLinkStates } from "@/machines/use-links";
 import { serviceAt } from "@/models/makers";
-import { defaultApprovalPolicy, mcpServers, providers, setDefaultApprovalPolicy, skills, workspaceFiles } from "@/models/registry";
+import {
+  androidA11yEnabled,
+  androidA11yStatus,
+  androidRootEnabled,
+  androidRootStatus,
+  checkAndroidRoot,
+  defaultApprovalPolicy,
+  deviceFilesEnabled,
+  deviceFilesStatus,
+  mcpServers,
+  openAndroidA11ySettings,
+  pickIosAuthorizedFolder,
+  providers,
+  refreshAndroidA11yStatus,
+  refreshDeviceFilesStatus,
+  removeIosAuthorizedFolder,
+  requestAndroidAllFilesAccess,
+  setAndroidA11yEnabled,
+  setAndroidRootEnabled,
+  setDefaultApprovalPolicy,
+  setDeviceFilesEnabled,
+  skills,
+  workspaceFiles,
+} from "@/models/registry";
 import type { ApprovalPolicy } from "@/models/types";
 import { palettes, space, type, useTheme, type Palette } from "@/theme";
-import { Group, HAIR, Row, Segmented } from "@/ui/controls";
+import { Group, HAIR, IconButton, Row, Segmented, Toggle } from "@/ui/controls";
+import { ScalePressable } from "@/ui/motion";
 import { STATUS_COPY } from "@/ui/Places";
 import { Bar, Screen, column, underBars, useBarInset } from "@/ui/Screen";
 import { ServiceMark } from "@/ui/ServiceMark";
+import { toast } from "@/ui/toast";
 
 const [WIDTH, HEIGHT] = [88, 132];
 const POLICIES: readonly ApprovalPolicy[] = ["ask", "tiered", "auto"];
@@ -48,14 +74,14 @@ function LookOption({ value, selected }: { value: Look; selected: boolean }) {
   const { c } = useTheme();
   const half = { width: WIDTH / 2, height: HEIGHT, overflow: "hidden" } as const;
   return (
-    <Pressable accessibilityRole="radio" accessibilityState={{ checked: selected }} accessibilityLabel={t(`look_${value}`)} onPress={() => { void Haptics.selectionAsync(); chooseLook(value); }} style={({ pressed }) => ({ alignItems: "center", gap: space.s, opacity: pressed ? 0.7 : 1 })}>
+    <ScalePressable scaleTo={0.96} accessibilityRole="radio" accessibilityState={{ checked: selected }} accessibilityLabel={t(`look_${value}`)} onPress={() => { void Haptics.selectionAsync(); chooseLook(value); }} style={({ pressed }) => ({ alignItems: "center", gap: space.s, opacity: pressed ? 0.85 : 1 })}>
       <View style={{ borderRadius: 19, borderCurve: "continuous", padding: 3, borderWidth: 2, borderColor: selected ? c.ink : "transparent" }}>
         <View style={{ borderRadius: 14, borderCurve: "continuous", overflow: "hidden", borderWidth: 1, borderColor: c.line, flexDirection: "row" }}>
           {value === "system" ? <><View style={half}><Miniature p={palettes.light} /></View><View style={half}><Miniature p={palettes.dark} right /></View></> : <Miniature p={palettes[value]} />}
         </View>
       </View>
       <Text style={[type.note, { color: selected ? c.ink : c.ink2, fontWeight: selected ? "600" : "400" }]}>{t(`look_${value}`)}</Text>
-    </Pressable>
+    </ScalePressable>
   );
 }
 
@@ -70,8 +96,69 @@ export default function Settings() {
   const skillList = useStore(skills);
   const wsFiles = useStore(workspaceFiles);
   const policy = useStore(defaultApprovalPolicy);
+  const rootOn = useStore(androidRootEnabled);
+  const rootStatus = useStore(androidRootStatus);
+  const a11yOn = useStore(androidA11yEnabled);
+  const a11yStatus = useStore(androidA11yStatus);
+  const realFilesOn = useStore(deviceFilesEnabled);
+  const realFilesStatus = useStore(deviceFilesStatus);
+  const [checkingRoot, setCheckingRoot] = useState(false);
   const states = useLinkStates();
   const current = useStore(look);
+
+  useFocusEffect(useCallback(() => {
+    void refreshDeviceFilesStatus();
+    if (Platform.OS === "android") void refreshAndroidA11yStatus();
+  }, []));
+
+  const pickFolder = async () => {
+    const res = await pickIosAuthorizedFolder();
+    if (res.ok && res.folder) {
+      toast(t("deviceFolderAddedToast", { name: res.folder.name }));
+    } else if (!res.cancelled && res.error) {
+      toast(res.error);
+    }
+  };
+
+  const toggleA11y = async (next: boolean) => {
+    if (!next) {
+      setAndroidA11yEnabled(false);
+      return;
+    }
+    const status = await refreshAndroidA11yStatus();
+    setAndroidA11yEnabled(true);
+    if (!status.connected) {
+      toast(t("androidA11yOpenPrompt"));
+      void openAndroidA11ySettings();
+    }
+  };
+
+  const probeRoot = async (enableIfGranted = false) => {
+    setCheckingRoot(true);
+    try {
+      const res = await checkAndroidRoot();
+      if (res.granted) {
+        if (enableIfGranted) setAndroidRootEnabled(true);
+        toast(t("androidRootGrantedToast"));
+      } else {
+        toast(t("androidRootDeniedToast"));
+      }
+    } finally {
+      setCheckingRoot(false);
+    }
+  };
+
+  const toggleRoot = (next: boolean) => {
+    if (!next) {
+      setAndroidRootEnabled(false);
+      return;
+    }
+    if (rootStatus?.granted) {
+      setAndroidRootEnabled(true);
+    } else {
+      void probeRoot(true);
+    }
+  };
   return (
     <Screen bar={<Bar title={t("settings")} />}>
       <ScrollView {...underBars(top, insets.bottom)} contentContainerStyle={[column, { paddingTop: top + space.s, paddingBottom: insets.bottom + space.xxl, gap: space.xxl }]}>
@@ -123,6 +210,87 @@ export default function Settings() {
             <Text style={[type.note, { color: c.ink2 }]}>{t("localApprovalNote")}</Text>
           </View>
         </Group>
+        <Group title={t("deviceFilesGroup")}>
+          <Row
+            icon="folder"
+            title={t("deviceFilesEnable")}
+            note={Platform.OS === "android" ? t("deviceFilesAndroidNote") : t("deviceFilesIosNote")}
+            right={<Toggle label={t("deviceFilesEnable")} value={realFilesOn} onChange={setDeviceFilesEnabled} />}
+          />
+          {Platform.OS === "android" ? (
+            <Row
+              last
+              icon="hardDrive"
+              title={t("deviceFilesAllAccess")}
+              note={realFilesStatus?.allFilesGranted ? t("deviceFilesAllGranted") : t("deviceFilesAllNotGranted")}
+              right={<Text style={[type.label, { color: c.ink }]}>{realFilesStatus?.allFilesGranted ? t("androidA11yRefreshBtn") : t("deviceFilesGrantBtn")}</Text>}
+              onPress={() => {
+                if (realFilesStatus?.allFilesGranted) void refreshDeviceFilesStatus();
+                else void requestAndroidAllFilesAccess();
+              }}
+            />
+          ) : (
+            <>
+              {(realFilesStatus?.authorizedFolders ?? []).filter((f) => f.id !== "documents").map((folder) => (
+                <Row
+                  key={folder.id}
+                  icon="folder"
+                  title={folder.name}
+                  note={folder.path}
+                  right={<IconButton name="remove" label={t("remove")} size={17} color={c.danger} onPress={() => { void removeIosAuthorizedFolder(folder.id); toast(t("deletedToast")); }} />}
+                />
+              ))}
+              <Row
+                last
+                icon="folderPlus"
+                title={t("deviceFilesPickFolder")}
+                note={t("deviceFilesPickFolderNote")}
+                onPress={() => void pickFolder()}
+              />
+            </>
+          )}
+        </Group>
+        {Platform.OS === "android" ? (
+          <Group title={t("androidA11yGroup")}>
+            <Row
+              icon="agent"
+              title={t("androidA11yService")}
+              note={a11yStatus?.connected
+                ? (a11yStatus.canTakeScreenshot ? t("androidA11yConnectedShot") : t("androidA11yConnected"))
+                : t("androidA11yNotConnected")}
+              right={<Text style={[type.label, { color: c.ink }]}>{a11yStatus?.connected ? t("androidA11yRefreshBtn") : t("androidA11yOpenBtn")}</Text>}
+              onPress={() => {
+                if (a11yStatus?.connected) void refreshAndroidA11yStatus();
+                else void openAndroidA11ySettings();
+              }}
+            />
+            <Row
+              last
+              icon="play"
+              title={t("androidA11yEnable")}
+              note={t("androidA11yEnableNote")}
+              right={<Toggle label={t("androidA11yEnable")} value={a11yOn} onChange={(next) => void toggleA11y(next)} />}
+            />
+          </Group>
+        ) : null}
+        {Platform.OS === "android" ? (
+          <Group title={t("androidRootGroup")}>
+            <Row
+              icon="shield"
+              title={t("androidRootCheck")}
+              note={rootStatus ? (rootStatus.granted ? `${t("androidRootGranted")} · ${rootStatus.detail}` : t("androidRootUnavailable")) : t("androidRootUnchecked")}
+              right={<Text style={[type.label, { color: c.ink }]}>{checkingRoot ? t("testing") : t("androidRootTestBtn")}</Text>}
+              onPress={checkingRoot ? undefined : () => void probeRoot(false)}
+            />
+            <Row
+              last
+              icon="terminal"
+              title={t("androidRootEnable")}
+              note={t("androidRootEnableNote")}
+              right={<Toggle label={t("androidRootEnable")} value={rootOn} disabled={checkingRoot} onChange={toggleRoot} />}
+            />
+          </Group>
+        ) : null}
         <Group title={t("localStorageAndWorkspace")}>
           <Row
             more

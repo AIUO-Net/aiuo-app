@@ -1,5 +1,8 @@
+import { describeUiAction, formatScreenTree, type AccessibilityExecutor, type UiActionRequest } from "./accessibility";
+import { isDeviceFilePath, type DeviceFilesExecutor } from "./device-files";
 import { readBaseUrl } from "./protocol";
 import type { StreamFetch } from "./service";
+import { isDestructiveShellCommand, type ShellExecutor } from "./shell";
 import type { SkillRecord, ToolDef, WorkspaceFile, WorkspaceStore } from "./types";
 
 const MAX_WEB_BYTES = 200_000;
@@ -109,6 +112,7 @@ export type BuiltinToolContext = {
   fetch: StreamFetch;
   skills: readonly SkillRecord[];
   signal: AbortSignal;
+  deviceFiles?: DeviceFilesExecutor | null;
 };
 
 export type BuiltinToolSpec = {
@@ -148,11 +152,11 @@ const fail = (message: string, details?: Record<string, unknown>): ToolExecution
 export const READ_TOOL: BuiltinToolSpec = {
   def: {
     name: "Read",
-    description: "Read a file from the phone's sandboxed workspace. Optionally pass 1-based offset and limit lines.",
+    description: "Read a file from the sandboxed workspace (relative path) or from the real device filesystem (absolute path or device://Documents/..., device://sdcard/..., device://folder/<id>/... when enabled). Optionally pass 1-based offset and limit lines.",
     parameters: {
       type: "object",
       properties: {
-        path: { type: "string", description: "Relative file path in the workspace, e.g. notes/todo.md" },
+        path: { type: "string", description: "Relative sandbox path (e.g. notes/todo.md) or real device path (e.g. device://Documents/a.md or /sdcard/Download/a.txt)" },
         offset: { type: "number", description: "1-based starting line number" },
         limit: { type: "number", description: "Maximum number of lines to return" },
       },
@@ -161,8 +165,23 @@ export const READ_TOOL: BuiltinToolSpec = {
   },
   readOnly: true,
   risk: "low",
-  async execute(args, { workspace }) {
-    const path = normalizeWorkspacePath(asStr(args, "path", "file_path"));
+  async execute(args, { workspace, deviceFiles }) {
+    const raw = asStr(args, "path", "file_path");
+    if (isDeviceFilePath(raw) && deviceFiles?.supported) {
+      const res = await deviceFiles.readFile(raw);
+      if (!res.ok || res.content === undefined) return fail(res.error || `Failed to read ${raw}`);
+      const lines = res.content.split("\n");
+      const offset = Math.max(1, Math.floor(asNum(args, "offset") ?? 1));
+      const limit = Math.max(1, Math.floor(asNum(args, "limit") ?? lines.length));
+      const slice = lines.slice(offset - 1, offset - 1 + limit).join("\n");
+      const truncated = Boolean(res.truncated) || slice.length > MAX_READ_CHARS || offset - 1 + limit < lines.length;
+      const text = slice.length > MAX_READ_CHARS ? `${slice.slice(0, MAX_READ_CHARS)}\n…` : slice;
+      return ok(text, { path: res.path ?? raw, content: text, truncated });
+    }
+    if (/^device:\/\//i.test(raw.trim())) {
+      return fail("Real device file access is disabled. Enable it in Settings first.");
+    }
+    const path = normalizeWorkspacePath(raw);
     if (!path) return fail("Invalid workspace file path.");
     const file = workspace.read(path);
     if (!file) return fail(`File not found: ${path}`);
@@ -179,11 +198,11 @@ export const READ_TOOL: BuiltinToolSpec = {
 export const WRITE_TOOL: BuiltinToolSpec = {
   def: {
     name: "Write",
-    description: "Create or overwrite a file in the phone's sandboxed workspace.",
+    description: "Create or overwrite a file in the sandboxed workspace (relative path) or on the real device filesystem (absolute path or device://... when enabled).",
     parameters: {
       type: "object",
       properties: {
-        path: { type: "string", description: "Relative file path in the workspace" },
+        path: { type: "string", description: "Relative sandbox path or real device path" },
         content: { type: "string", description: "Full file content to write" },
       },
       required: ["path", "content"],
@@ -192,15 +211,31 @@ export const WRITE_TOOL: BuiltinToolSpec = {
   readOnly: false,
   risk: "medium",
   preview(args, { workspace }) {
-    const path = normalizeWorkspacePath(asStr(args, "path", "file_path"));
-    const before = path ? workspace.read(path)?.content ?? "" : "";
+    const raw = asStr(args, "path", "file_path");
     const after = asStr(args, "content");
+    if (isDeviceFilePath(raw)) {
+      return { before: "", after, reason: `Write real device file: ${raw}` };
+    }
+    const path = normalizeWorkspacePath(raw);
+    const before = path ? workspace.read(path)?.content ?? "" : "";
     return { before, after, reason: path ? `Write ${path}` : "Write workspace file" };
   },
-  async execute(args, { workspace }) {
-    const path = normalizeWorkspacePath(asStr(args, "path", "file_path"));
-    if (!path) return fail("Invalid workspace file path.");
+  async execute(args, { workspace, deviceFiles }) {
+    const raw = asStr(args, "path", "file_path");
     const content = asStr(args, "content");
+    if (isDeviceFilePath(raw) && deviceFiles?.supported) {
+      const prev = await deviceFiles.readFile(raw).catch(() => null);
+      const before = prev?.ok && prev.content !== undefined ? prev.content : "";
+      const res = await deviceFiles.writeFile(raw, content);
+      if (!res.ok) return fail(res.error || `Failed to write ${raw}`);
+      const target = res.path ?? raw;
+      return ok(`Wrote ${content.length} characters to ${target}.`, { path: target, review: { before, after: content } });
+    }
+    if (/^device:\/\//i.test(raw.trim())) {
+      return fail("Real device file access is disabled. Enable it in Settings first.");
+    }
+    const path = normalizeWorkspacePath(raw);
+    if (!path) return fail("Invalid workspace file path.");
     const before = workspace.read(path)?.content ?? "";
     workspace.write(path, content);
     return ok(`Wrote ${content.length} characters to ${path}.`, { path, review: { before, after: content } });
@@ -210,11 +245,11 @@ export const WRITE_TOOL: BuiltinToolSpec = {
 export const EDIT_TOOL: BuiltinToolSpec = {
   def: {
     name: "Edit",
-    description: "Replace an exact string occurrence inside a file in the phone's sandboxed workspace.",
+    description: "Replace an exact string occurrence inside a file in the sandboxed workspace or on the real device filesystem.",
     parameters: {
       type: "object",
       properties: {
-        path: { type: "string", description: "Relative file path in the workspace" },
+        path: { type: "string", description: "Relative sandbox path or real device path" },
         old_string: { type: "string", description: "Exact text to find and replace" },
         new_string: { type: "string", description: "Replacement text" },
       },
@@ -224,20 +259,44 @@ export const EDIT_TOOL: BuiltinToolSpec = {
   readOnly: false,
   risk: "medium",
   preview(args, { workspace }) {
-    const path = normalizeWorkspacePath(asStr(args, "path", "file_path"));
+    const raw = asStr(args, "path", "file_path");
     const before = asStr(args, "old_string", "oldText");
     const after = asStr(args, "new_string", "newText");
+    if (isDeviceFilePath(raw)) {
+      return { before, after, reason: `Edit real device file: ${raw}` };
+    }
+    const path = normalizeWorkspacePath(raw);
     const exists = path ? workspace.read(path) : null;
     return { before, after, reason: path ? (exists ? `Edit ${path}` : `Edit ${path} (missing)`) : "Edit workspace file" };
   },
-  async execute(args, { workspace }) {
-    const path = normalizeWorkspacePath(asStr(args, "path", "file_path"));
-    if (!path) return fail("Invalid workspace file path.");
-    const file = workspace.read(path);
-    if (!file) return fail(`File not found: ${path}`);
+  async execute(args, { workspace, deviceFiles }) {
+    const raw = asStr(args, "path", "file_path");
     const oldStr = asStr(args, "old_string", "oldText");
     const newStr = asStr(args, "new_string", "newText");
     if (!oldStr) return fail("old_string must not be empty.");
+
+    if (isDeviceFilePath(raw) && deviceFiles?.supported) {
+      const readRes = await deviceFiles.readFile(raw);
+      if (!readRes.ok || readRes.content === undefined) return fail(readRes.error || `File not found: ${raw}`);
+      const first = readRes.content.indexOf(oldStr);
+      if (first < 0) return fail(`old_string not found in ${raw}.`);
+      if (readRes.content.indexOf(oldStr, first + oldStr.length) >= 0) {
+        return fail(`old_string matched multiple times in ${raw}; provide more surrounding context.`);
+      }
+      const updated = `${readRes.content.slice(0, first)}${newStr}${readRes.content.slice(first + oldStr.length)}`;
+      const writeRes = await deviceFiles.writeFile(raw, updated);
+      if (!writeRes.ok) return fail(writeRes.error || `Failed to write ${raw}`);
+      const target = writeRes.path ?? raw;
+      return ok(`Updated ${target}.`, { path: target, review: { before: oldStr, after: newStr } });
+    }
+    if (/^device:\/\//i.test(raw.trim())) {
+      return fail("Real device file access is disabled. Enable it in Settings first.");
+    }
+
+    const path = normalizeWorkspacePath(raw);
+    if (!path) return fail("Invalid workspace file path.");
+    const file = workspace.read(path);
+    if (!file) return fail(`File not found: ${path}`);
     const first = file.content.indexOf(oldStr);
     if (first < 0) return fail(`old_string not found in ${path}.`);
     if (file.content.indexOf(oldStr, first + oldStr.length) >= 0) {
@@ -469,6 +528,151 @@ export const READ_SKILL_TOOL: BuiltinToolSpec = {
   },
 };
 
+export function createAndroidBashTool(shell: ShellExecutor): BuiltinToolSpec {
+  return {
+    def: {
+      name: "Bash",
+      description: "Execute a system shell command with Android root privileges (su -c) on this device. Use carefully; prefer read-only inspection commands before modifying system state.",
+      parameters: {
+        type: "object",
+        properties: {
+          command: { type: "string", description: "Shell command to run via su -c" },
+          cwd: { type: "string", description: "Optional working directory path on Android (e.g. /sdcard or /data/local/tmp)" },
+          timeoutMs: { type: "number", description: "Optional timeout in milliseconds (1000-120000, default 30000)" },
+        },
+        required: ["command"],
+      },
+    },
+    readOnly: false,
+    risk: "high",
+    preview(args) {
+      const cmd = asStr(args, "command", "cmd");
+      const cwd = asStr(args, "cwd");
+      const danger = isDestructiveShellCommand(cmd);
+      const base = cwd ? `Android root (su) · ${cwd}` : "Android root (su)";
+      return { reason: danger ? `⚠ Destructive system command · ${base}` : base };
+    },
+    async execute(args) {
+      const command = asStr(args, "command", "cmd").trim();
+      if (!command) return fail("command must not be empty.");
+      const cwd = asStr(args, "cwd").trim() || undefined;
+      const timeoutMs = asNum(args, "timeoutMs");
+      const res = await shell.exec(command, {
+        useRoot: true,
+        ...(cwd ? { cwd } : {}),
+        ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+      });
+      const parts: string[] = [];
+      if (res.stdout.trim()) parts.push(res.stdout.trimEnd());
+      if (res.stderr.trim()) parts.push(`stderr:\n${res.stderr.trimEnd()}`);
+      if (res.timedOut) parts.push("[command timed out]");
+      if (res.truncated) parts.push("[output truncated]");
+      const text = parts.join("\n") || `(exit ${res.exitCode})`;
+      const failed = res.exitCode !== 0 || res.timedOut;
+      const details = {
+        exitCode: res.exitCode,
+        ...(res.stdout ? { stdout: res.stdout } : {}),
+        ...(res.stderr ? { stderr: res.stderr } : {}),
+        ...(res.truncated ? { truncated: true } : {}),
+      };
+      return failed ? fail(text, details) : ok(text, details);
+    },
+  };
+}
+
+export function createAndroidScreenTool(a11y: AccessibilityExecutor): BuiltinToolSpec {
+  return {
+    def: {
+      name: "AndroidScreen",
+      description: "Inspect the Android device screen via Accessibility: read the interactive UI node tree (`tree`), capture a screenshot on Android 11+ (`screenshot`), or list installed launchable apps (`apps`).",
+      parameters: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["tree", "screenshot", "apps"], description: "Inspection mode (defaults to 'tree')" },
+          maxNodes: { type: "number", description: "Max UI nodes for 'tree' (20-400, default 180)" },
+          query: { type: "string", description: "Optional app name/package filter for 'apps'" },
+          maxWidth: { type: "number", description: "Max pixel width for 'screenshot' (240-1440, default 720)" },
+        },
+      },
+    },
+    readOnly: true,
+    risk: "low",
+    async execute(args) {
+      const action = (asStr(args, "action") || "tree").toLowerCase();
+      if (action === "apps") {
+        const apps = await a11y.listApps(asStr(args, "query") || undefined);
+        const text = apps.length
+          ? apps.map((app) => `${app.label} (${app.packageName})`).join("\n")
+          : "(no matching apps)";
+        return ok(text, { apps });
+      }
+      if (action === "screenshot") {
+        const shot = await a11y.takeScreenshot(asNum(args, "maxWidth"), 65);
+        if (!shot.ok || !shot.data) return fail(shot.error || "Failed to take screenshot");
+        const mimeType = shot.mimeType || "image/jpeg";
+        const summary = `Captured screenshot (${shot.width ?? "?"}x${shot.height ?? "?"}, ${mimeType}).`;
+        return {
+          text: summary,
+          result: {
+            content: [
+              { type: "text", text: summary },
+              { type: "image", mimeType, data: shot.data },
+            ],
+            details: { width: shot.width, height: shot.height, mimeType },
+          },
+          failed: false,
+        };
+      }
+      const tree = await a11y.getScreenTree(asNum(args, "maxNodes"));
+      if (!tree.ok) return fail(tree.error || "Failed to inspect screen UI tree");
+      const text = formatScreenTree(tree);
+      return ok(text, { content: text, packageName: tree.packageName, activity: tree.activity, nodeCount: tree.nodes.length });
+    },
+  };
+}
+
+export function createAndroidControlTool(a11y: AccessibilityExecutor): BuiltinToolSpec {
+  return {
+    def: {
+      name: "AndroidControl",
+      description: "Control the Android UI via Accessibility: tap or long-press nodes/coordinates, swipe, input text into focused/target fields, press global system buttons, or launch an app by package name.",
+      parameters: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["tap", "long_press", "swipe", "input_text", "global", "launch_app"] },
+          index: { type: "number", description: "Node index from AndroidScreen tree" },
+          text: { type: "string", description: "Target text to tap, or text to enter for input_text" },
+          id: { type: "string", description: "Target view resource ID" },
+          x: { type: "number", description: "Tap X coordinate in pixels" },
+          y: { type: "number", description: "Tap Y coordinate in pixels" },
+          x1: { type: "number", description: "Swipe start X" },
+          y1: { type: "number", description: "Swipe start Y" },
+          x2: { type: "number", description: "Swipe end X" },
+          y2: { type: "number", description: "Swipe end Y" },
+          durationMs: { type: "number", description: "Swipe duration in ms (100-2500)" },
+          globalAction: { type: "string", enum: ["back", "home", "recents", "notifications", "quick_settings", "power_dialog", "lock_screen"] },
+          packageName: { type: "string", description: "Android package name for launch_app" },
+        },
+        required: ["action"],
+      },
+    },
+    readOnly: false,
+    risk: "high",
+    preview(args) {
+      return { reason: `Android Accessibility · ${describeUiAction(args)}` };
+    },
+    async execute(args) {
+      const action = asStr(args, "action").toLowerCase() as UiActionRequest["action"];
+      if (!["tap", "long_press", "swipe", "input_text", "global", "launch_app"].includes(action)) {
+        return fail(`Unsupported AndroidControl action: ${String(args.action ?? "")}`);
+      }
+      const res = await a11y.performAction(args as unknown as UiActionRequest);
+      if (!res.ok) return fail(res.error || "Android UI action failed");
+      return ok(res.detail || `Completed ${action}`, { exitCode: 0, stdout: res.detail || `Completed ${action}` });
+    },
+  };
+}
+
 export const CORE_BUILTIN_TOOLS: readonly BuiltinToolSpec[] = [
   READ_TOOL,
   WRITE_TOOL,
@@ -479,7 +683,92 @@ export const CORE_BUILTIN_TOOLS: readonly BuiltinToolSpec[] = [
   RUN_JS_TOOL,
 ];
 
-export function activeBuiltinTools(skills: readonly SkillRecord[]): BuiltinToolSpec[] {
-  const hasEnabledSkills = skills.some((skill) => skill.enabled);
-  return hasEnabledSkills ? [...CORE_BUILTIN_TOOLS, READ_SKILL_TOOL] : [...CORE_BUILTIN_TOOLS];
+export function createListDirTool(deviceFiles: DeviceFilesExecutor): BuiltinToolSpec {
+  return {
+    def: {
+      name: "ListDir",
+      description: "List authorized real device folders (omit path or pass 'roots') or list files and subdirectories inside a real device directory (e.g. 'device://Documents', '/sdcard/Download', or 'device://folder/<id>').",
+      parameters: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: "Real directory path, or omit to list accessible root folders" },
+          maxEntries: { type: "number", description: "Maximum entries to return (default 200)" },
+        },
+      },
+    },
+    readOnly: true,
+    risk: "low",
+    async execute(args) {
+      const raw = asStr(args, "path").trim();
+      if (!raw || raw === "roots") {
+        const status = await deviceFiles.getStatus();
+        const lines = status.authorizedFolders.map((f) =>
+          f.id === "documents"
+            ? `${f.name} -> device://Documents (${f.path})`
+            : f.id === "sdcard"
+              ? `${f.name} -> device://sdcard (${f.path})`
+              : `${f.name} -> device://folder/${f.id} (${f.path})`,
+        );
+        return ok(lines.length ? lines.join("\n") : "(no real folders authorized)", { files: status.authorizedFolders.map((f) => f.path) });
+      }
+      const res = await deviceFiles.listDir(raw, asNum(args, "maxEntries"));
+      if (!res.ok) return fail(res.error || `Failed to list ${raw}`);
+      const files = res.entries.map((e) => (e.isDirectory ? `${e.name}/` : `${e.name} (${e.size} B)`));
+      return ok(files.length ? files.join("\n") : "(empty directory)", {
+        path: res.path ?? raw,
+        files: res.entries.map((e) => (e.isDirectory ? `${e.path}/` : e.path)),
+        truncated: Boolean(res.truncated),
+      });
+    },
+  };
+}
+
+export function createDeleteFileTool(deviceFiles: DeviceFilesExecutor): BuiltinToolSpec {
+  return {
+    def: {
+      name: "DeleteFile",
+      description: "Delete a file or folder on the real device filesystem (or a relative sandbox workspace file).",
+      parameters: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: "Target file or directory path to delete" },
+        },
+        required: ["path"],
+      },
+    },
+    readOnly: false,
+    risk: "high",
+    preview(args) {
+      return { reason: `Delete ${asStr(args, "path") || "file"}` };
+    },
+    async execute(args, { workspace }) {
+      const raw = asStr(args, "path").trim();
+      if (!raw) return fail("path is required.");
+      if (isDeviceFilePath(raw)) {
+        const res = await deviceFiles.deleteFile(raw);
+        return res.ok ? ok(`Deleted ${res.path ?? raw}.`) : fail(res.error || `Failed to delete ${raw}`);
+      }
+      const clean = normalizeWorkspacePath(raw);
+      if (!clean) return fail("Invalid workspace path.");
+      return workspace.remove(clean) ? ok(`Deleted workspace file ${clean}.`) : fail(`File not found: ${clean}`);
+    },
+  };
+}
+
+export function activeBuiltinTools(
+  skills: readonly SkillRecord[],
+  options?: { rootShell?: ShellExecutor | null; accessibility?: AccessibilityExecutor | null; deviceFiles?: DeviceFilesExecutor | null },
+): BuiltinToolSpec[] {
+  const list: BuiltinToolSpec[] = [...CORE_BUILTIN_TOOLS];
+  if (options?.deviceFiles?.supported) {
+    list.push(createListDirTool(options.deviceFiles));
+    list.push(createDeleteFileTool(options.deviceFiles));
+  }
+  if (options?.rootShell?.supported) list.push(createAndroidBashTool(options.rootShell));
+  if (options?.accessibility?.supported) {
+    list.push(createAndroidScreenTool(options.accessibility));
+    list.push(createAndroidControlTool(options.accessibility));
+  }
+  if (skills.some((skill) => skill.enabled)) list.push(READ_SKILL_TOOL);
+  return list;
 }

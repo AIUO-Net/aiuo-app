@@ -1,0 +1,392 @@
+import type { StreamFetch } from "./service";
+import type { Provider } from "./types";
+
+export const MODELS_DEV_API_URL = "https://models.dev/api.json";
+export const MODELS_DEV_TIMEOUT_MS = 12_000;
+export const DEFAULT_CONTEXT_WINDOW = 128_000;
+export const DEFAULT_MAX_OUTPUT_TOKENS = 8_192;
+
+export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+const THINKING_LEVELS: readonly ThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+const DEFAULT_THINKING_LEVELS: readonly ThinkingLevel[] = ["low", "medium", "high"];
+const MODEL_MODALITIES = new Set(["text", "image", "audio", "video", "pdf"]);
+
+export type ModelMetadata = {
+  id: string;
+  displayName: string;
+  providerKey: string;
+  source: "models.dev" | "builtin" | "default";
+  contextWindow: number;
+  inputLimit?: number;
+  maxOutputTokens: number;
+  reasoning: boolean;
+  thinkingLevels: readonly ThinkingLevel[];
+  toolCall: boolean;
+  modalities: { input: string[]; output: string[] };
+  cost?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number };
+};
+
+/** Compact serialized form stored in SQLite so the full models.dev catalog stays tiny (~250 KB). */
+export type CompactCatalogRecord = {
+  /** providerKey */
+  p: string;
+  /** modelId */
+  i: string;
+  /** displayName */
+  n: string;
+  /** contextWindow */
+  c: number;
+  /** inputLimit (optional) */
+  in?: number;
+  /** maxOutputTokens */
+  o: number;
+  /** reasoning */
+  r: 0 | 1;
+  /** thinkingLevels */
+  tl?: ThinkingLevel[];
+  /** toolCall */
+  t: 0 | 1;
+  /** input modalities (e.g. ["text","image"]) */
+  mi?: string[];
+  /** cost input/output per 1M tokens */
+  ci?: number;
+  co?: number;
+};
+
+export type ModelsDevSnapshot = {
+  fetchedAt: number;
+  providerCount: number;
+  records: CompactCatalogRecord[];
+};
+
+export interface ModelsDevCacheStore {
+  load(): ModelsDevSnapshot | null;
+  save(snapshot: ModelsDevSnapshot): void;
+  clear(): void;
+}
+
+const HOST_TO_PROVIDER_KEYS: ReadonlyArray<[RegExp, readonly string[]]> = [
+  [/api\.openai\.com/i, ["openai"]],
+  [/api\.anthropic\.com/i, ["anthropic"]],
+  [/generativelanguage\.googleapis\.com/i, ["google"]],
+  [/api\.deepseek\.com/i, ["deepseek"]],
+  [/dashscope\.aliyuncs\.com/i, ["alibaba", "alibaba-cn"]],
+  [/api\.moonshot\.(cn|ai)/i, ["moonshotai", "moonshotai-cn"]],
+  [/open\.bigmodel\.cn/i, ["zhipuai", "zhipuai-coding-plan"]],
+  [/api\.siliconflow\.(cn|com)/i, ["siliconflow", "siliconflow-cn"]],
+  [/ark\.cn-beijing\.volces\.com/i, ["volcengine"]],
+  [/openrouter\.ai/i, ["openrouter"]],
+  [/api\.x\.ai/i, ["xai"]],
+];
+
+/** Curated baseline snapshot (values aligned with models.dev) for immediate offline / first-launch metadata. */
+const BUILTIN_RECORDS: readonly CompactCatalogRecord[] = [
+  // OpenAI
+  { p: "openai", i: "gpt-5.4", n: "GPT-5.4", c: 1_050_000, o: 128_000, r: 1, tl: ["off", "low", "medium", "high", "xhigh"], t: 1, mi: ["text", "image"] },
+  { p: "openai", i: "gpt-5.2", n: "GPT-5.2", c: 400_000, o: 128_000, r: 1, tl: ["off", "low", "medium", "high", "xhigh"], t: 1, mi: ["text", "image"] },
+  { p: "openai", i: "gpt-5", n: "GPT-5", c: 400_000, o: 128_000, r: 1, tl: ["minimal", "low", "medium", "high"], t: 1, mi: ["text", "image"] },
+  { p: "openai", i: "gpt-5-mini", n: "GPT-5 Mini", c: 400_000, o: 128_000, r: 1, tl: ["minimal", "low", "medium", "high"], t: 1, mi: ["text", "image"] },
+  { p: "openai", i: "gpt-4.1", n: "GPT-4.1", c: 1_047_576, o: 32_768, r: 0, t: 1, mi: ["text", "image"] },
+  { p: "openai", i: "gpt-4.1-mini", n: "GPT-4.1 Mini", c: 1_047_576, o: 32_768, r: 0, t: 1, mi: ["text", "image"] },
+  { p: "openai", i: "gpt-4o", n: "GPT-4o", c: 128_000, o: 16_384, r: 0, t: 1, mi: ["text", "image"] },
+  { p: "openai", i: "gpt-4o-mini", n: "GPT-4o Mini", c: 128_000, o: 16_384, r: 0, t: 1, mi: ["text", "image"] },
+  { p: "openai", i: "o3", n: "o3", c: 200_000, o: 100_000, r: 1, tl: ["low", "medium", "high"], t: 1, mi: ["text", "image"] },
+  { p: "openai", i: "o4-mini", n: "o4-mini", c: 200_000, o: 100_000, r: 1, tl: ["low", "medium", "high"], t: 1, mi: ["text", "image"] },
+  // Anthropic
+  { p: "anthropic", i: "claude-opus-4-6", n: "Claude Opus 4.6", c: 1_000_000, o: 128_000, r: 1, tl: ["off", "low", "medium", "high", "max"], t: 1, mi: ["text", "image", "pdf"] },
+  { p: "anthropic", i: "claude-sonnet-4-6", n: "Claude Sonnet 4.6", c: 1_000_000, o: 64_000, r: 1, tl: ["off", "low", "medium", "high"], t: 1, mi: ["text", "image", "pdf"] },
+  { p: "anthropic", i: "claude-opus-4-5", n: "Claude Opus 4.5", c: 200_000, o: 64_000, r: 1, tl: ["off", "low", "medium", "high"], t: 1, mi: ["text", "image", "pdf"] },
+  { p: "anthropic", i: "claude-sonnet-4-5", n: "Claude Sonnet 4.5", c: 200_000, o: 64_000, r: 1, tl: ["off", "low", "medium", "high"], t: 1, mi: ["text", "image", "pdf"] },
+  { p: "anthropic", i: "claude-sonnet-4-0", n: "Claude Sonnet 4", c: 200_000, o: 64_000, r: 1, tl: ["off", "low", "medium", "high"], t: 1, mi: ["text", "image", "pdf"] },
+  { p: "anthropic", i: "claude-haiku-4-5", n: "Claude Haiku 4.5", c: 200_000, o: 64_000, r: 1, tl: ["off", "low", "medium", "high"], t: 1, mi: ["text", "image", "pdf"] },
+  { p: "anthropic", i: "claude-3-7-sonnet-latest", n: "Claude 3.7 Sonnet", c: 200_000, o: 64_000, r: 1, tl: ["off", "low", "medium", "high"], t: 1, mi: ["text", "image", "pdf"] },
+  // Google Gemini
+  { p: "google", i: "gemini-2.5-pro", n: "Gemini 2.5 Pro", c: 1_048_576, o: 65_536, r: 1, tl: ["low", "medium", "high"], t: 1, mi: ["text", "image", "audio", "video", "pdf"] },
+  { p: "google", i: "gemini-2.5-flash", n: "Gemini 2.5 Flash", c: 1_048_576, o: 65_536, r: 1, tl: ["off", "low", "medium", "high"], t: 1, mi: ["text", "image", "audio", "video", "pdf"] },
+  { p: "google", i: "gemini-2.5-flash-lite", n: "Gemini 2.5 Flash-Lite", c: 1_048_576, o: 65_536, r: 1, tl: ["off", "low", "medium", "high"], t: 1, mi: ["text", "image", "audio", "video", "pdf"] },
+  // DeepSeek
+  { p: "deepseek", i: "deepseek-chat", n: "DeepSeek Chat", c: 128_000, o: 8_192, r: 0, t: 1, mi: ["text"] },
+  { p: "deepseek", i: "deepseek-reasoner", n: "DeepSeek Reasoner", c: 128_000, o: 64_000, r: 1, tl: ["low", "medium", "high"], t: 1, mi: ["text"] },
+  { p: "deepseek", i: "deepseek-v3.2", n: "DeepSeek V3.2", c: 128_000, o: 64_000, r: 1, tl: ["off", "high"], t: 1, mi: ["text"] },
+  // Qwen / Alibaba
+  { p: "alibaba", i: "qwen3-coder-plus", n: "Qwen3 Coder Plus", c: 1_000_000, o: 65_536, r: 0, t: 1, mi: ["text"] },
+  { p: "alibaba", i: "qwen3-max", n: "Qwen3 Max", c: 262_144, o: 65_536, r: 1, tl: ["off", "low", "medium", "high"], t: 1, mi: ["text"] },
+  { p: "alibaba", i: "qwen-plus", n: "Qwen Plus", c: 131_072, o: 16_384, r: 1, tl: ["off", "medium"], t: 1, mi: ["text"] },
+  // Moonshot
+  { p: "moonshotai", i: "kimi-k2.5", n: "Kimi K2.5", c: 262_144, o: 32_768, r: 1, tl: ["off", "medium", "high"], t: 1, mi: ["text", "image"] },
+  { p: "moonshotai", i: "kimi-k2-0905-preview", n: "Kimi K2", c: 262_144, o: 32_768, r: 0, t: 1, mi: ["text"] },
+  // Zhipu
+  { p: "zhipuai", i: "glm-4.7", n: "GLM-4.7", c: 200_000, o: 128_000, r: 1, tl: ["off", "high"], t: 1, mi: ["text"] },
+  { p: "zhipuai", i: "glm-4.5", n: "GLM-4.5", c: 128_000, o: 96_000, r: 1, tl: ["off", "high"], t: 1, mi: ["text"] },
+  // xAI
+  { p: "xai", i: "grok-4", n: "Grok 4", c: 256_000, o: 64_000, r: 1, tl: ["low", "medium", "high"], t: 1, mi: ["text", "image"] },
+  { p: "xai", i: "grok-3", n: "Grok 3", c: 131_072, o: 16_384, r: 0, t: 1, mi: ["text"] },
+];
+
+type JsonRecord = Record<string, unknown>;
+const asRecord = (value: unknown): JsonRecord | null =>
+  value && typeof value === "object" && !Array.isArray(value) ? (value as JsonRecord) : null;
+
+const posInt = (value: unknown): number | undefined =>
+  typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
+
+const nonNegNum = (value: unknown): number | undefined =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+
+function normalizeThinkingValue(value: unknown): ThinkingLevel | undefined {
+  if (value === "none") return "off";
+  return typeof value === "string" && (THINKING_LEVELS as readonly string[]).includes(value)
+    ? (value as ThinkingLevel)
+    : undefined;
+}
+
+/** Convert models.dev reasoning options into canonical UI thinking levels (1:1 with PI-Desktop). */
+export function thinkingLevelsFromModelsDev(reasoning: boolean, options: unknown): ThinkingLevel[] {
+  if (!reasoning) return [];
+  const levels = new Set<ThinkingLevel>();
+  if (Array.isArray(options)) {
+    for (const option of options) {
+      const rec = asRecord(option);
+      const type = typeof rec?.type === "string" ? rec.type.trim() : "";
+      if (type === "toggle" || type === "budget_tokens") {
+        levels.add("off");
+        levels.add("medium");
+      }
+      if (Array.isArray(rec?.values)) {
+        for (const v of rec.values) {
+          const lv = normalizeThinkingValue(v);
+          if (lv) levels.add(lv);
+        }
+      }
+    }
+  }
+  return levels.size > 0
+    ? THINKING_LEVELS.filter((lv) => levels.has(lv))
+    : [...DEFAULT_THINKING_LEVELS];
+}
+
+/** Parse raw `https://models.dev/api.json` payload into a compact, mobile-sized snapshot. */
+export function parseModelsDevPayload(raw: unknown, now = Date.now()): ModelsDevSnapshot {
+  const root = asRecord(raw);
+  if (!root) throw new Error("models.dev catalog must be a JSON object");
+
+  const records: CompactCatalogRecord[] = [];
+  let providerCount = 0;
+
+  for (const [providerKey, providerValue] of Object.entries(root)) {
+    const providerRec = asRecord(providerValue);
+    const modelsRec = asRecord(providerRec?.models);
+    if (!modelsRec) continue;
+    providerCount += 1;
+
+    for (const [rawId, modelValue] of Object.entries(modelsRec)) {
+      const modelRec = asRecord(modelValue);
+      if (!modelRec) continue;
+      const modelId = typeof modelRec.id === "string" && modelRec.id.trim() ? modelRec.id.trim() : rawId;
+      const limit = asRecord(modelRec.limit);
+      const context = posInt(limit?.context);
+      const input = posInt(limit?.input);
+      const output = posInt(limit?.output);
+      if (!context && !input && !output) continue;
+
+      const reasoning = Boolean(modelRec.reasoning);
+      const thinkingLevels = thinkingLevelsFromModelsDev(reasoning, modelRec.reasoning_options ?? modelRec.reasoningOptions);
+      const toolCall = modelRec.tool_call !== false && modelRec.toolCall !== false;
+      const modalities = asRecord(modelRec.modalities);
+      const mi = Array.isArray(modalities?.input)
+        ? modalities.input.filter((m): m is string => typeof m === "string" && MODEL_MODALITIES.has(m))
+        : undefined;
+      const cost = asRecord(modelRec.cost);
+      const ci = nonNegNum(cost?.input);
+      const co = nonNegNum(cost?.output);
+
+      records.push({
+        p: providerKey,
+        i: modelId,
+        n: typeof modelRec.name === "string" && modelRec.name.trim() ? modelRec.name.trim() : modelId,
+        c: context ?? input ?? DEFAULT_CONTEXT_WINDOW,
+        ...(input ? { in: input } : {}),
+        o: output ?? DEFAULT_MAX_OUTPUT_TOKENS,
+        r: reasoning ? 1 : 0,
+        ...(thinkingLevels.length ? { tl: thinkingLevels } : {}),
+        t: toolCall ? 1 : 0,
+        ...(mi?.length ? { mi } : {}),
+        ...(ci !== undefined ? { ci } : {}),
+        ...(co !== undefined ? { co } : {}),
+      });
+    }
+  }
+
+  if (!records.length) throw new Error("models.dev catalog contained no models");
+  return { fetchedAt: now, providerCount, records };
+}
+
+function stripPrefixes(id: string): string {
+  const lower = id.trim().toLowerCase();
+  const slash = lower.lastIndexOf("/");
+  return slash >= 0 ? lower.slice(slash + 1) : lower;
+}
+
+function stripDateSuffix(id: string): string {
+  return id
+    .replace(/[-_](?:20\d{6}|20\d{2}-\d{2}-\d{2})$/, "")
+    .replace(/[-_](?:latest|preview|exp)$/, "")
+    .replace(/:\w+$/, "");
+}
+
+function toModelMetadata(rec: CompactCatalogRecord, source: "models.dev" | "builtin"): ModelMetadata {
+  return {
+    id: rec.i,
+    displayName: rec.n,
+    providerKey: rec.p,
+    source,
+    contextWindow: rec.c,
+    ...(rec.in ? { inputLimit: rec.in } : {}),
+    maxOutputTokens: rec.o,
+    reasoning: rec.r === 1,
+    thinkingLevels: rec.r === 1 ? (rec.tl?.length ? rec.tl : DEFAULT_THINKING_LEVELS) : [],
+    toolCall: rec.t === 1,
+    modalities: { input: rec.mi?.length ? rec.mi : ["text"], output: ["text"] },
+    ...(rec.ci !== undefined || rec.co !== undefined ? { cost: { ...(rec.ci !== undefined ? { input: rec.ci } : {}), ...(rec.co !== undefined ? { output: rec.co } : {}) } } : {}),
+  };
+}
+
+function inferProviderKeys(provider?: Pick<Provider, "baseUrl" | "protocol" | "name"> | null): string[] {
+  if (!provider) return [];
+  const keys: string[] = [];
+  for (const [pattern, mapped] of HOST_TO_PROVIDER_KEYS) {
+    if (pattern.test(provider.baseUrl)) keys.push(...mapped);
+  }
+  if (!keys.length && provider.protocol === "anthropic") keys.push("anthropic");
+  return [...new Set(keys)];
+}
+
+export class ModelsDevCatalog {
+  private snapshot: ModelsDevSnapshot | null = null;
+  private byExact = new Map<string, CompactCatalogRecord[]>();
+  private byNorm = new Map<string, CompactCatalogRecord[]>();
+  private readonly builtinExact = new Map<string, CompactCatalogRecord[]>();
+  private readonly builtinNorm = new Map<string, CompactCatalogRecord[]>();
+
+  constructor(private readonly cacheStore?: ModelsDevCacheStore | null) {
+    this.indexRecords(BUILTIN_RECORDS, this.builtinExact, this.builtinNorm);
+    const cached = cacheStore?.load();
+    if (cached?.records.length) {
+      this.applySnapshot(cached);
+    }
+  }
+
+  private indexRecords(
+    records: readonly CompactCatalogRecord[],
+    exact: Map<string, CompactCatalogRecord[]>,
+    norm: Map<string, CompactCatalogRecord[]>,
+  ): void {
+    exact.clear();
+    norm.clear();
+    for (const rec of records) {
+      const k1 = rec.i.toLowerCase();
+      exact.set(k1, [...(exact.get(k1) ?? []), rec]);
+      const k2 = stripDateSuffix(stripPrefixes(rec.i));
+      norm.set(k2, [...(norm.get(k2) ?? []), rec]);
+    }
+  }
+
+  private applySnapshot(snapshot: ModelsDevSnapshot): void {
+    this.snapshot = snapshot;
+    this.indexRecords(snapshot.records, this.byExact, this.byNorm);
+  }
+
+  status(): { source: "models.dev" | "builtin"; fetchedAt: number | null; providerCount: number; modelCount: number } {
+    if (this.snapshot) {
+      return {
+        source: "models.dev",
+        fetchedAt: this.snapshot.fetchedAt,
+        providerCount: this.snapshot.providerCount,
+        modelCount: this.snapshot.records.length,
+      };
+    }
+    return {
+      source: "builtin",
+      fetchedAt: null,
+      providerCount: new Set(BUILTIN_RECORDS.map((r) => r.p)).size,
+      modelCount: BUILTIN_RECORDS.length,
+    };
+  }
+
+  /** Fetch the live `https://models.dev/api.json` catalog and persist its compact index. */
+  async refresh(fetch: StreamFetch, signal?: AbortSignal): Promise<{ providerCount: number; modelCount: number; fetchedAt: number }> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), MODELS_DEV_TIMEOUT_MS);
+    const onAbort = () => controller.abort();
+    signal?.addEventListener("abort", onAbort, { once: true });
+    try {
+      const response = await fetch(MODELS_DEV_API_URL, {
+        method: "GET",
+        headers: { Accept: "application/json" },
+        signal: controller.signal,
+      });
+      if (!response.ok) throw new Error(`models.dev request failed (${response.status})`);
+      const parsed = parseModelsDevPayload(JSON.parse(await response.text()));
+      this.applySnapshot(parsed);
+      this.cacheStore?.save(parsed);
+      return { providerCount: parsed.providerCount, modelCount: parsed.records.length, fetchedAt: parsed.fetchedAt };
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+    }
+  }
+
+  /** Look up model metadata by provider context and model ID, falling back to curated builtin and safe defaults. */
+  lookup(modelId: string, provider?: Pick<Provider, "baseUrl" | "protocol" | "name"> | null): ModelMetadata {
+    const preferred = inferProviderKeys(provider);
+    const pick = (list: CompactCatalogRecord[] | undefined): CompactCatalogRecord | null => {
+      if (!list?.length) return null;
+      if (preferred.length) {
+        const matched = list.find((r) => preferred.includes(r.p));
+        if (matched) return matched;
+      }
+      // Prefer canonical first-party providers over aggregators when provider is custom/unknown.
+      const canonical = list.find((r) => ["openai", "anthropic", "google", "deepseek", "xai", "alibaba", "moonshotai", "zhipuai"].includes(r.p));
+      return canonical ?? list[0]!;
+    };
+
+    const rawKey = modelId.trim().toLowerCase();
+    const stripped = stripPrefixes(rawKey);
+    const normKey = stripDateSuffix(stripped);
+
+    if (this.snapshot) {
+      const hit = pick(this.byExact.get(rawKey)) ?? pick(this.byExact.get(stripped)) ?? pick(this.byNorm.get(normKey));
+      if (hit) return toModelMetadata(hit, "models.dev");
+    }
+
+    const fallback = pick(this.builtinExact.get(rawKey)) ?? pick(this.builtinExact.get(stripped)) ?? pick(this.builtinNorm.get(normKey));
+    if (fallback) return toModelMetadata(fallback, "builtin");
+
+    return {
+      id: modelId,
+      displayName: modelId,
+      providerKey: preferred[0] ?? "custom",
+      source: "default",
+      contextWindow: DEFAULT_CONTEXT_WINDOW,
+      maxOutputTokens: DEFAULT_MAX_OUTPUT_TOKENS,
+      reasoning: false,
+      thinkingLevels: [],
+      toolCall: true,
+      modalities: { input: ["text"], output: ["text"] },
+    };
+  }
+}
+
+/** Format a token count compactly for UI badges (e.g. `200K`, `1M`, `8.2K`). */
+export function formatTokenCount(tokens: number): string {
+  if (!Number.isFinite(tokens) || tokens <= 0) return "0";
+  if (tokens >= 1_000_000) {
+    const m = tokens / 1_000_000;
+    return `${Number.isInteger(m) ? m : m.toFixed(1)}M`;
+  }
+  if (tokens >= 1_000) {
+    const k = tokens / 1_000;
+    return k >= 100 ? `${Math.round(k)}K` : `${Number.isInteger(k) ? k : k.toFixed(1)}K`;
+  }
+  return String(Math.round(tokens));
+}

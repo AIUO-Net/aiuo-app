@@ -1,0 +1,6 @@
+{
+  "name": "aiuo-android-accessibility",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local Android-only Expo module for optional AccessibilityService UI automation and Android 11+ screenshots"
+}

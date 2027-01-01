@@ -49,6 +49,25 @@ export type LocalToolApproval = {
   serverName?: string;
 };
 
+export type TokenUsage = {
+  input: number;
+  output: number;
+  cacheRead?: number;
+  cacheWrite?: number;
+  total: number;
+};
+
+export type CompactionMeta = {
+  generation: number;
+  tokensBefore: number;
+  tokensAfter: number;
+  modelId?: string;
+  reason?: "threshold" | "manual" | "overflow";
+  fallback?: "retained_tail";
+  readFiles?: string[];
+  modifiedFiles?: string[];
+};
+
 export type ChatRole = "user" | "assistant" | "tool";
 export type ChatMessage = {
   id: string;
@@ -58,6 +77,7 @@ export type ChatMessage = {
   end?: "stopped" | "length";
   createdAt: number;
   thinking?: string;
+  usage?: TokenUsage;
   toolCalls?: ToolCall[];
   toolCallId?: string;
   toolName?: string;
@@ -68,6 +88,7 @@ export type ChatMessage = {
   failed?: boolean;
   isCompaction?: boolean;
   compactionSummary?: string;
+  compactionMeta?: CompactionMeta;
 };
 
 export type Chat = {
