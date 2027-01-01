@@ -1,6 +1,6 @@
 import { feel } from "./feel";
 import { useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, FlatList, View } from "react-native";
+import { FlatList, View } from "react-native";
 
 import { errorText, t } from "@/i18n";
 import { fetchAllProjects } from "@/machines/catalog-data";
@@ -9,7 +9,7 @@ import { errorCode } from "@/machines/remote-conversation";
 import { LAN_TEMPORARY_PROJECT, type LanProject } from "@/racp";
 import { space, useTheme } from "@/theme";
 
-import { Button, Empty, Row, Search } from "./controls";
+import { Button, Empty, Row, Search, Skeleton } from "./controls";
 import { Sheet } from "./Sheet";
 
 /** Pick a project (or Temporary) on a paired computer without leaving the current screen. */
@@ -73,7 +73,7 @@ export function ProjectPickerSheet({
       {problem ? (
         <Empty text={problem} action={<Button label={t("retry")} onPress={() => setAttempt((n) => n + 1)} />} />
       ) : !projects ? (
-        <ActivityIndicator accessibilityLabel={t("loading")} color={c.ink3} style={{ padding: space.xxl }} />
+        <Skeleton rows={4} />
       ) : (
         <FlatList
           accessibilityRole="radiogroup"

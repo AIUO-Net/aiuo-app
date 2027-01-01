@@ -2,7 +2,7 @@ import * as Clipboard from "expo-clipboard";
 import { feel } from "@/ui/feel";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Share, Text, View } from "react-native";
+import { Share, StyleSheet, Text, View } from "react-native";
 
 import { errorText, t } from "@/i18n";
 import { newId } from "@/lib/id";
@@ -36,7 +36,7 @@ import {
 import type { ApprovalPolicy, ChatAttachment, ChatMessage } from "@/models/types";
 import { radius, space, type, useTheme } from "@/theme";
 import { Choice, Composer, Dock, LINE, type ComposerHandle, type ComposerSuggestion } from "@/ui/Composer";
-import { Empty, GlassGroup, Row, Segmented } from "@/ui/controls";
+import { Empty, GlassGroup, OlderSkeleton, Row, Segmented } from "@/ui/controls";
 import { MediaProvider } from "@/ui/ImageViewer";
 import { LocalDecision } from "@/ui/LocalDecision";
 import { ModelSheet } from "@/ui/ModelSheet";
@@ -360,7 +360,7 @@ function Talk({ talk }: { talk: LocalConversation }) {
               top={top}
               bottom={foot}
               onOlder={hasOlder ? () => talk.loadOlder() : undefined}
-              footer={hasOlder ? <ActivityIndicator accessibilityLabel={t("older")} color={c.ink3} style={{ padding: space.l }} /> : null}
+              footer={hasOlder ? <OlderSkeleton /> : null}
               onRetry={requestRetryLast}
               onEditMessage={!archived ? requestEditMessage : undefined}
               onDeleteMessage={!archived ? handleDeleteMessage : undefined}
@@ -370,6 +370,11 @@ function Talk({ talk }: { talk: LocalConversation }) {
               onInspectUsage={(msg) => setUsageMessage(msg)}
             />
           </MediaProvider>
+          {entries.length === 0 && !busy ? (
+            <View pointerEvents="none" style={[StyleSheet.absoluteFill, { justifyContent: "center", paddingTop: top, paddingBottom: foot }]}>
+              <Empty icon="sparkles" text={t("emptyChat")} note={t("emptyChatNote", { model: chat.model.modelId })} />
+            </View>
+          ) : null}
           <Dock onSize={setFoot}>
             {!archived && state.queue.length ? (
               <QueueBar

@@ -31,7 +31,7 @@ import { Button, Empty, Row, Search } from "./controls";
 import { GlassPanel } from "./Glass";
 import { Icon } from "./Icon";
 import { ModelSheet } from "./ModelSheet";
-import { ScalePressable } from "./motion";
+import { RotatingChevron, ScalePressable } from "./motion";
 import { Places, troubleText } from "./Places";
 import { ServiceMark } from "./ServiceMark";
 import { Sheet } from "./Sheet";
@@ -250,10 +250,10 @@ export function QuickComposeBar({ state }: { state: QuickComposeState }) {
               })}
             >
               <Icon name={phone ? "phone" : state.projectId === LAN_TEMPORARY_PROJECT ? "temporary" : "folder"} size={14} color={c.ink2} />
-              <Text numberOfLines={1} ellipsizeMode="middle" maxFontSizeMultiplier={1.3} style={[type.note, { color: c.ink, fontSize: 13, fontWeight: "500", flexShrink: 1 }]}>
+              <Text numberOfLines={1} ellipsizeMode="middle" maxFontSizeMultiplier={1.3} style={[type.note, { color: c.ink, fontWeight: "500", flexShrink: 1 }]}>
                 {targetLabel}
               </Text>
-              <Icon name="down" size={12} color={c.ink3} />
+              <RotatingChevron open={sheet === "target"}><Icon name="down" size={12} color={c.ink3} /></RotatingChevron>
             </ScalePressable>
             {activeModelLabel ? (
               <Choice

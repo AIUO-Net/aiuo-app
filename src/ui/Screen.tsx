@@ -1,7 +1,8 @@
 import { useRouter } from "expo-router";
-import { useCallback, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, type ReactNode } from "react";
 import { Platform, Pressable, StyleSheet, Text, View, useWindowDimensions, type ViewStyle } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
+import Animated, { FadeInUp, useReducedMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { joinLabel, t } from "@/i18n";
@@ -10,6 +11,7 @@ import { TAP, space, type, useTheme } from "@/theme";
 import { GlassButton } from "./controls";
 import { Fade } from "./Glass";
 import { Icon } from "./Icon";
+import { CRISP_EASE, DURATION } from "./motion";
 
 /** Text and lists stay readable on a tablet; the page around them still scrolls. */
 export const column: ViewStyle = { width: "100%", maxWidth: 720, alignSelf: "center" };
@@ -98,15 +100,19 @@ export function Bar({ title, note, right, close, leave, onTitlePress, titleChevr
   const { c } = useTheme();
   const usual = useLeave();
   const back = leave === undefined ? usual : leave;
+  const still = useReducedMotion();
+  const mounted = useRef(false);
+  useEffect(() => { mounted.current = true; }, []);
+  const retitle = still || !mounted.current ? undefined : FadeInUp.duration(DURATION.base).easing(CRISP_EASE).withInitialValues({ opacity: 0, transform: [{ translateY: 4 }] });
   const heading = (
-    <>
+    <Animated.View key={`${title}\u0000${note ?? ""}`} entering={retitle}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
         <Text accessibilityRole="header" numberOfLines={1} maxFontSizeMultiplier={1.4} style={[type.lead, { color: c.ink, flexShrink: 1 }]}>{title}</Text>
         {titleChevron ? <Icon name="down" size={14} color={c.ink3} /> : null}
         {titleAlert ? <View style={{ width: 7, height: 7, borderRadius: 3.5, backgroundColor: c.signal, marginLeft: 1 }} /> : null}
       </View>
       {note ? <Text numberOfLines={1} maxFontSizeMultiplier={1.4} style={[type.note, { color: c.ink2 }]}>{note}</Text> : null}
-    </>
+    </Animated.View>
   );
   return (
     <TopEdge words>

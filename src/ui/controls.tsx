@@ -1,14 +1,14 @@
 import { feel } from "./feel";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, Platform, Pressable, StyleSheet, Switch, Text, TextInput, View, type StyleProp, type TextInputInstance, type TextInputProps, type ViewStyle } from "react-native";
-import Animated, { useAnimatedStyle, useReducedMotion, withSpring } from "react-native-reanimated";
+import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
 
 import { joinLabel, t } from "@/i18n";
 import { TAP, palettes, radius, space, type, useTheme } from "@/theme";
 
 import { GLASS, Glass } from "./Glass";
 import { Icon, type IconName } from "./Icon";
-import { Rise, SLIDE_SPRING, usePressScale } from "./motion";
+import { Breathe, CRISP_EASE, DURATION, Rise, SLIDE_SPRING, usePressScale } from "./motion";
 
 export const HAIR = StyleSheet.hairlineWidth;
 
@@ -79,9 +79,17 @@ export function Row({ title, note, icon, mark, right, onPress, selected, last, d
   /** It opens a page of its own. */ more?: boolean; role?: "button" | "radio" | "checkbox";
 }) {
   const { c } = useTheme();
+  const still = useReducedMotion();
+  const lit = useSharedValue(0);
+  const wash = useAnimatedStyle(() => ({ opacity: lit.value }));
+  // The wash arrives under the finger at once and lingers a beat on release, so a quick tap still registers.
+  const press = (down: boolean) => {
+    lit.value = still ? (down ? 1 : 0) : withTiming(down ? 1 : 0, { duration: down ? DURATION.instant : DURATION.base, easing: CRISP_EASE });
+  };
   const lead = mark ?? (icon ? <Icon name={icon} size={21} color={danger ? c.danger : c.ink} /> : null);
-  const body = (pressed: boolean) => (
-    <View style={{ flexDirection: "row", alignItems: "stretch", gap: space.l, paddingLeft: space.xl, backgroundColor: pressed ? c.fill : undefined }}>
+  const body = (
+    <View style={{ flexDirection: "row", alignItems: "stretch", gap: space.l, paddingLeft: space.xl }}>
+      {onPress ? <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: c.fill }, wash]} /> : null}
       {lead ? <View style={{ width: 24, alignItems: "center", justifyContent: "center" }}>{lead}</View> : null}
       <View style={{ flex: 1, minHeight: 54, flexDirection: "row", alignItems: "center", gap: space.m, paddingVertical: space.s + 2, paddingRight: space.xl, borderBottomWidth: last ? 0 : HAIR, borderBottomColor: c.line }}>
         <View style={{ flex: 1, gap: 2 }}>
@@ -94,10 +102,10 @@ export function Row({ title, note, icon, mark, right, onPress, selected, last, d
       </View>
     </View>
   );
-  if (!onPress) return body(false);
+  if (!onPress) return body;
   return (
-    <Pressable accessibilityRole={role} accessibilityLabel={label ?? joinLabel(title, note)} accessibilityState={selected === undefined ? {} : role === "button" ? { selected } : { checked: selected }} onPress={onPress}>
-      {({ pressed }) => body(pressed)}
+    <Pressable accessibilityRole={role} accessibilityLabel={label ?? joinLabel(title, note)} accessibilityState={selected === undefined ? {} : role === "button" ? { selected } : { checked: selected }} onPress={onPress} onPressIn={() => press(true)} onPressOut={() => press(false)}>
+      {body}
     </Pressable>
   );
 }
@@ -194,6 +202,74 @@ export function Toggle({ value, onChange, disabled, label }: { value: boolean; o
       thumbColor={Platform.OS === "android" ? (value ? c.onInk : c.surface) : dark && value ? c.onInk : undefined}
       ios_backgroundColor={c.pressed}
     />
+  );
+}
+
+/** The shape of a list still on its way: rows that breathe where rows will be. */
+export function Skeleton({ rows = 4, mark = true }: { rows?: number; mark?: boolean }) {
+  const { c } = useTheme();
+  const shares = [0.62, 0.44, 0.7, 0.52, 0.58, 0.4];
+  return (
+    <Breathe>
+      <View accessible accessibilityLabel={t("loading")} accessibilityState={{ busy: true }} style={{ paddingHorizontal: space.l, paddingVertical: space.s }}>
+        {shares.slice(0, rows).map((share, index) => (
+          <View key={index} style={{ flexDirection: "row", alignItems: "center", gap: space.m, minHeight: 56 }}>
+            {mark ? <View style={{ width: 30, height: 30, borderRadius: 9, borderCurve: "continuous", backgroundColor: c.fill }} /> : null}
+            <View style={{ flex: 1, gap: 7 }}>
+              <View style={{ width: `${share * 100}%`, height: 13, borderRadius: 5, backgroundColor: c.fill }} />
+              <View style={{ width: "34%", height: 10, borderRadius: 4, backgroundColor: c.fill }} />
+            </View>
+          </View>
+        ))}
+      </View>
+    </Breathe>
+  );
+}
+
+/**
+ * A conversation on its way: the rhythm of one — your message on the right, the
+ * reply as lines of text on the left — settled at the bottom where the latest
+ * turn will land, so the real transcript replaces it without the eye moving.
+ */
+export function ThreadSkeleton({ bottom = 0 }: { bottom?: number }) {
+  const { c } = useTheme();
+  const bubble = (share: number) => (
+    <View style={{ alignSelf: "flex-end", width: `${share * 100}%`, height: 40, borderRadius: radius.l, borderBottomRightRadius: 6, borderCurve: "continuous", backgroundColor: c.fill }} />
+  );
+  const reply = (shares: number[]) => (
+    <View style={{ gap: 9 }}>
+      {shares.map((share, index) => (
+        <View key={index} style={{ width: `${share * 100}%`, height: 12, borderRadius: 5, backgroundColor: c.fill }} />
+      ))}
+    </View>
+  );
+  return (
+    <Breathe style={{ flex: 1 }}>
+      <View
+        accessible
+        accessibilityLabel={t("loading")}
+        accessibilityState={{ busy: true }}
+        style={{ flex: 1, justifyContent: "flex-end", gap: space.xl, paddingHorizontal: space.l, paddingBottom: bottom + space.xl }}
+      >
+        {bubble(0.56)}
+        {reply([0.92, 0.86, 0.58])}
+        {bubble(0.38)}
+        {reply([0.88, 0.72])}
+      </View>
+    </Breathe>
+  );
+}
+
+/** Earlier turns on their way, at the top of a thread: two quiet lines where they will land, in place of a spinner. */
+export function OlderSkeleton() {
+  const { c } = useTheme();
+  return (
+    <Breathe>
+      <View accessible accessibilityLabel={t("older")} accessibilityState={{ busy: true }} style={{ gap: 9, paddingHorizontal: space.l, paddingVertical: space.l }}>
+        <View style={{ width: "72%", height: 12, borderRadius: 5, backgroundColor: c.fill }} />
+        <View style={{ width: "48%", height: 12, borderRadius: 5, backgroundColor: c.fill }} />
+      </View>
+    </Breathe>
   );
 }
 
