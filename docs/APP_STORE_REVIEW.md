@@ -56,7 +56,7 @@
 - **Name**: `AIUO`
 - **Subtitle** *(≤30 chars)*: `AI Agents & Own-Key Models`
 - **Promotional Text** *(≤170 chars)*:
-  `Supervise AI agents across your paired computers over encrypted RACP, or chat directly with OpenAI, Anthropic, Gemini, DeepSeek, and custom model APIs using your own keys.`
+  `Supervise AI agents across your computers over encrypted RACP, or chat directly with OpenAI, Anthropic, Gemini, DeepSeek, and custom APIs using your own keys.`
 - **Keywords** *(≤100 chars)*:
   `ai,agent,llm,openai,claude,gemini,deepseek,mcp,developer,coding,local,byok,chat,terminal`
 - **Description**:
