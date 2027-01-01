@@ -109,8 +109,10 @@ export class MachineLink {
    * `pi-host` lists projects under ids its own `session/create` refuses, so a
    * refused one is asked for again by its folder.
    */
-  async createSession(projectId: string | null, idempotencyKey: string): Promise<string> {
-    const create = async (id: string | null, key: string) => (await this.call("session/create", id ? { projectId: id } : {}, { idempotencyKey: key })).session.id;
+  async createSession(projectId: string | null, idempotencyKey: string, model?: { providerId: string; modelId: string } | null): Promise<string> {
+    const modelParams = model ? { providerId: model.providerId, modelId: model.modelId } : {};
+    const create = async (id: string | null, key: string) =>
+      (await this.call("session/create", { ...(id ? { projectId: id } : {}), ...modelParams }, { idempotencyKey: key })).session.id;
     try {
       return await create(projectId, idempotencyKey);
     } catch (error) {

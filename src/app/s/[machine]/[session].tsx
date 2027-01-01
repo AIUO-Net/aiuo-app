@@ -160,6 +160,8 @@ function Talk({ link, machine, sessionId }: { link: MachineLink; machine: Machin
           <Composer id={sessionId} expanded={sheet === "model"} placeholder={view?.activeTurnId ? t("followUp") : t("message")} disabled={!online || !view} onSend={(text) => { list.current?.latest(); void talk.send(text); }} onStop={view?.activeTurnId && online ? () => void talk.stop().catch(report) : undefined}>
             {(short) => (view?.canSelectModel ? (
               <Choice short={short} mark={maker ? <ServiceMark id={maker} size={15} color={c.ink2} /> : null} name={t("model")} label={model} {...(thinking && thinking.level !== "off" ? { badge: levelName(thinking.level) } : {})} disabled={busy || !online} onPress={() => setSheet("model")} />
+            ) : view?.modelLabel ? (
+              <Choice short={short} readOnly mark={maker ? <ServiceMark id={maker} size={15} color={c.ink2} /> : null} name={t("model")} label={view.modelLabel} />
             ) : null)}
           </Composer>
         )}
