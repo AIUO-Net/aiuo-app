@@ -2,6 +2,7 @@ import {
   RacpClient, RacpError, createRacpFeed, noiseTransport, rolesAllowOperation,
   type ClientTransportFactory, type LanConversation, type RacpEventEnvelope, type RacpOperation, type RacpParams, type RacpResult,
 } from "@/racp";
+import { newId } from "@/lib/id";
 import { createStore } from "@/lib/store";
 
 import { appendPage, applyFirstPage } from "./catalog";
@@ -124,6 +125,80 @@ export class MachineLink {
       // A key belongs to one set of parameters.
       return create((await this.call("project/register", { path })).project.id, `${idempotencyKey}:folder`);
     }
+  }
+
+  /** Rename, pin, archive or restore a session right from the list. */
+  async organizeSession(sessionId: string, revision: string, change: { name: string } | { pinned: boolean } | { archived: boolean }): Promise<void> {
+    await this.call("session/organize", { sessionId, revision, ...change }, { idempotencyKey: newId() });
+    this.patch((state) => {
+      if ("archived" in change && change.archived) {
+        const { [sessionId]: _gone, ...waiting } = state.waiting;
+        return { ...state, waiting, sessions: state.sessions.filter(({ id }) => id !== sessionId) };
+      }
+      if ("name" in change) {
+        return { ...state, sessions: state.sessions.map((s) => (s.id === sessionId ? { ...s, title: change.name } : s)) };
+      }
+      if ("pinned" in change) {
+        return { ...state, sessions: state.sessions.map((s) => (s.id === sessionId ? { ...s, pinned: change.pinned } : s)) };
+      }
+      return state;
+    });
+    this.scheduleRefresh(0);
+  }
+
+  /** Permanently remove a session on this computer when permitted. */
+  async deleteSession(sessionId: string): Promise<void> {
+    await this.call("session/delete", { sessionId });
+    this.patch((state) => {
+      const { [sessionId]: _gone, ...waiting } = state.waiting;
+      return { ...state, waiting, sessions: state.sessions.filter(({ id }) => id !== sessionId) };
+    });
+    this.scheduleRefresh(0);
+  }
+
+  /** Archived conversations stored on this computer. */
+  listArchived(params: { cursor?: string; query?: string } = {}) {
+    return this.call("session/catalog", { archived: true, ...params });
+  }
+
+  /** Move a session into another project (or `null` for temporary). */
+  async moveSessionProject(sessionId: string, projectId: string | null, projectLabel?: string | null): Promise<void> {
+    await this.call("session/moveProject", { sessionId, projectId });
+    this.patch((state) => ({
+      ...state,
+      sessions: state.sessions.map((s) => (s.id === sessionId ? { ...s, projectId, ...(projectLabel !== undefined ? { projectLabel: projectLabel ?? undefined } : {}) } : s)),
+    }));
+    this.scheduleRefresh(0);
+  }
+
+  /** Fork a session into an independent copy and return its new id. */
+  async forkSession(sessionId: string, title?: string): Promise<string> {
+    const { session } = await this.call("session/fork", { sessionId, ...(title ? { title } : {}) }, { idempotencyKey: newId() });
+    this.scheduleRefresh(0);
+    return session.id;
+  }
+
+  /** Ask the host to compact the session's context window. */
+  async compactSession(sessionId: string): Promise<boolean> {
+    const { accepted } = await this.call("session/compact", { sessionId }, { idempotencyKey: newId() });
+    return accepted;
+  }
+
+  /** Search titles and (when supported) full message text, returning matched snippets. */
+  async searchSessions(query: string): Promise<Array<{ session: import("@/racp").LanSession; snippet?: string }>> {
+    const [catalogRes, fullRes] = await Promise.all([
+      this.call("session/catalog", { query }).catch(() => ({ items: [] })),
+      this.supports("session/search") ? this.call("session/search", { query }).catch(() => null) : Promise.resolve(null),
+    ]);
+    const byId = new Map<string, { session: import("@/racp").LanSession; snippet?: string }>();
+    for (const item of fullRes?.items ?? []) {
+      const snippet = item.matches[0]?.snippet?.replace(/\s+/g, " ").trim();
+      byId.set(item.session.id, snippet ? { session: item.session, snippet } : { session: item.session });
+    }
+    for (const session of catalogRes.items) {
+      if (!byId.has(session.id)) byId.set(session.id, { session });
+    }
+    return [...byId.values()];
   }
 
   /** Follow one conversation. Returns the end of it. */
@@ -271,7 +346,10 @@ export class MachineLink {
       return;
     }
     if (event.kind === "session.archived" && event.sessionId) {
-      this.patch((state) => ({ ...state, sessions: state.sessions.filter(({ id }) => id !== event.sessionId) }));
+      this.patch((state) => {
+        const { [event.sessionId!]: _gone, ...waiting } = state.waiting;
+        return { ...state, waiting, sessions: state.sessions.filter(({ id }) => id !== event.sessionId) };
+      });
     }
     const { topic } = (event.payload ?? {}) as { topic?: unknown };
     if (event.kind !== "host.changed" || topic === "session" || topic === "project") this.scheduleRefresh();

@@ -1,8 +1,9 @@
 import * as Haptics from "expo-haptics";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, TextInput, View, type StyleProp, type TextInputInstance, type TextInputProps, type ViewStyle } from "react-native";
+import { ActivityIndicator, Platform, Pressable, StyleSheet, Switch, Text, TextInput, View, type StyleProp, type TextInputInstance, type TextInputProps, type ViewStyle } from "react-native";
 import Animated, { useAnimatedStyle, useReducedMotion, withTiming } from "react-native-reanimated";
 
+import { t } from "@/i18n";
 import { TAP, palettes, radius, space, type, useTheme } from "@/theme";
 
 import { GLASS, Glass } from "./Glass";
@@ -126,7 +127,7 @@ export function Field({ label, error, hint, monospaced, right, titled, autoFocus
         <TextInput
           ref={field} accessibilityLabel={label} accessibilityHint={error ?? hint} {...look}
           {...input} onFocus={(event) => { setFocused(true); input.onFocus?.(event); }} onBlur={(event) => { setFocused(false); input.onBlur?.(event); }}
-          style={[{ flex: 1, minHeight: 48, paddingHorizontal: space.m + 2, paddingVertical: space.m, color: c.ink, fontSize: 16 }, monospaced && { ...type.code, fontSize: 15, lineHeight: undefined }]}
+          style={[{ flex: 1, minHeight: 48, paddingHorizontal: space.m + 2, paddingVertical: space.m, color: c.ink, fontSize: 16 }, monospaced && { ...type.code, fontSize: 15, lineHeight: undefined }, input.style]}
         />
         {right}
       </View>
@@ -140,12 +141,13 @@ export function Search({ value, onChange, placeholder, autoFocus, onGlass }: { v
   const { c } = useTheme();
   const look = useFieldLook();
   return (
-    <View style={{ flex: 1, height: onGlass ? 52 : 44, flexDirection: "row", alignItems: "center", gap: space.s, paddingLeft: space.l, borderRadius: 26, backgroundColor: onGlass ? undefined : c.fill }}>
+    <View style={{ flex: 1, height: onGlass ? 52 : 44, flexDirection: "row", alignItems: "center", gap: space.s, paddingLeft: space.l, paddingRight: value ? space.xs : space.l, borderRadius: 26, backgroundColor: onGlass ? undefined : c.fill }}>
       <Icon name="search" size={18} color={c.ink2} />
       <TextInput
         accessibilityLabel={placeholder} placeholder={placeholder} {...look} value={value} onChangeText={onChange} autoFocus={autoFocus} autoCapitalize="none" autoCorrect={false}
-        maxFontSizeMultiplier={1.6} returnKeyType="search" clearButtonMode={onGlass ? "never" : "while-editing"} style={{ flex: 1, height: "100%", paddingVertical: 0, paddingRight: space.l, color: c.ink, fontSize: 16 }}
+        maxFontSizeMultiplier={1.6} returnKeyType="search" style={{ flex: 1, height: "100%", paddingVertical: 0, color: c.ink, fontSize: 16 }}
       />
+      {value ? <IconButton name="close" label={t("clear")} size={16} box={34} color={c.ink3} onPress={() => onChange("")} /> : null}
     </View>
   );
 }
@@ -171,6 +173,22 @@ export function Segmented<T extends string>({ label, options, value, onChange }:
         );
       })}
     </View>
+  );
+}
+
+/** A themed native switch for instant on/off desktop controls. */
+export function Toggle({ value, onChange, disabled, label }: { value: boolean; onChange(next: boolean): void; disabled?: boolean; label: string }) {
+  const { c, dark } = useTheme();
+  return (
+    <Switch
+      accessibilityLabel={label}
+      value={value}
+      disabled={disabled}
+      onValueChange={(next) => { void Haptics.selectionAsync(); onChange(next); }}
+      trackColor={{ false: c.pressed, true: c.ink }}
+      thumbColor={Platform.OS === "android" ? (value ? c.onInk : c.surface) : dark && value ? c.onInk : undefined}
+      ios_backgroundColor={c.pressed}
+    />
   );
 }
 

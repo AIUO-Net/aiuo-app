@@ -1,6 +1,6 @@
 import { useRouter } from "expo-router";
 import { useCallback, type ReactNode } from "react";
-import { Platform, StyleSheet, Text, View, useWindowDimensions, type ViewStyle } from "react-native";
+import { Platform, Pressable, StyleSheet, Text, View, useWindowDimensions, type ViewStyle } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -9,6 +9,7 @@ import { TAP, space, type, useTheme } from "@/theme";
 
 import { GlassButton } from "./controls";
 import { Fade } from "./Glass";
+import { Icon } from "./Icon";
 
 /** Text and lists stay readable on a tablet; the page around them still scrolls. */
 export const column: ViewStyle = { width: "100%", maxWidth: 720, alignSelf: "center" };
@@ -90,18 +91,32 @@ export function TopEdge({ children, words = false, aside = false }: { children: 
   );
 }
 
-export function Bar({ title, note, right, close, leave }: { title: string; note?: string | null; right?: ReactNode; close?: boolean; /** `null` where there is nothing to go back to. */ leave?: (() => void) | null }) {
+export function Bar({ title, note, right, close, leave, onTitlePress, titleChevron, titleAlert }: {
+  title: string; note?: string | null; right?: ReactNode; close?: boolean; /** `null` where there is nothing to go back to. */ leave?: (() => void) | null;
+  onTitlePress?: (() => void) | undefined; titleChevron?: boolean; titleAlert?: boolean;
+}) {
   const { c } = useTheme();
   const usual = useLeave();
   const back = leave === undefined ? usual : leave;
+  const heading = (
+    <>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+        <Text accessibilityRole="header" numberOfLines={1} maxFontSizeMultiplier={1.4} style={[type.lead, { color: c.ink, flexShrink: 1 }]}>{title}</Text>
+        {titleChevron ? <Icon name="down" size={14} color={c.ink3} /> : null}
+        {titleAlert ? <View style={{ width: 7, height: 7, borderRadius: 3.5, backgroundColor: c.signal, marginLeft: 1 }} /> : null}
+      </View>
+      {note ? <Text numberOfLines={1} maxFontSizeMultiplier={1.4} style={[type.note, { color: c.ink2 }]}>{note}</Text> : null}
+    </>
+  );
   return (
     <TopEdge words>
       <View pointerEvents="box-none" style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: space.m, paddingLeft: back ? GUTTER : space.xl, paddingRight: GUTTER }}>
         {back ? <GlassButton name={close ? "close" : "back"} label={t(close ? "close" : "back")} onPress={back} /> : null}
-        <View style={{ flex: 1 }}>
-          <Text accessibilityRole="header" numberOfLines={1} maxFontSizeMultiplier={1.4} style={[type.lead, { color: c.ink }]}>{title}</Text>
-          {note ? <Text numberOfLines={1} maxFontSizeMultiplier={1.4} style={[type.note, { color: c.ink2 }]}>{note}</Text> : null}
-        </View>
+        {onTitlePress ? (
+          <Pressable accessibilityRole="button" accessibilityLabel={[title, note].filter(Boolean).join("，")} onPress={onTitlePress} style={({ pressed }) => ({ flex: 1, opacity: pressed ? 0.65 : 1 })}>
+            {heading}
+          </Pressable>
+        ) : <View style={{ flex: 1 }}>{heading}</View>}
         {right}
       </View>
     </TopEdge>

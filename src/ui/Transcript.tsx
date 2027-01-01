@@ -8,7 +8,7 @@ import { buildToolPresentation, formatBytes, formatDuration, type ToolImage } fr
 import type { Block } from "@/machines/transcript";
 import { mono, radius, space, type, useTheme } from "@/theme";
 
-import { GlassButton, HAIR } from "./controls";
+import { GlassButton, HAIR, IconButton } from "./controls";
 import { Icon } from "./Icon";
 import { ResolvedImage } from "./ImageViewer";
 import { CopyButton, Markdown } from "./Markdown";
@@ -117,17 +117,24 @@ function MentionChips({ message }: { message: RichMessage }) {
   );
 }
 
-function Bubble({ text, message, faint }: { text: string; message?: RichMessage; faint?: boolean }) {
+function Bubble({ text, message, faint, onReuse }: { text: string; message?: RichMessage; faint?: boolean; onReuse?: ((text: string) => void) | undefined }) {
   const { c } = useTheme();
+  const [showActions, setShowActions] = useState(false);
   const display = (message?.command && (message.skillMentions?.length || message.agentMentions?.length)) ? message.command : text;
   const attachments = message?.attachments;
   return (
-    <View style={{ alignSelf: "flex-end", alignItems: "flex-end", maxWidth: "88%", gap: space.s, opacity: faint ? 0.6 : 1 }}>
+    <View style={{ alignSelf: "flex-end", alignItems: "flex-end", maxWidth: "88%", gap: space.xs, opacity: faint ? 0.6 : 1 }}>
       {attachments?.length ? <AttachmentsRow attachments={attachments} align="flex-end" /> : null}
       {display.trim() ? (
-        <View style={{ backgroundColor: c.fill, borderRadius: radius.l, borderCurve: "continuous", paddingHorizontal: space.l, paddingVertical: space.s + 2 }}>
+        <Pressable onPress={() => setShowActions((v) => !v)} style={{ backgroundColor: c.fill, borderRadius: radius.l, borderCurve: "continuous", paddingHorizontal: space.l, paddingVertical: space.s + 2 }}>
           {message ? <MentionChips message={message} /> : null}
           <Text selectable style={[type.body, { color: c.ink, lineHeight: 24 }]}>{display}</Text>
+        </Pressable>
+      ) : null}
+      {showActions && display.trim() ? (
+        <View style={{ flexDirection: "row", alignItems: "center", marginRight: -space.xs, marginBottom: -space.xs }}>
+          {onReuse ? <IconButton name="compose" label={t("reusePrompt")} size={15} color={c.ink2} onPress={() => { setShowActions(false); onReuse(display); }} /> : null}
+          <CopyButton text={display} size={15} />
         </View>
       ) : null}
     </View>
@@ -481,8 +488,8 @@ export type TranscriptHandle = { /** Back to the end, and along with it from the
  * follows only when they are at the end. It fills the screen; `top` and
  * `bottom` are what floats over it there.
  */
-export function Transcript({ ref, entries, footer, onOlder, onRetry, onDiscard, top, bottom }: {
-  ref?: Ref<TranscriptHandle>; entries: readonly Entry[]; footer?: ReactElement | null; onOlder?: (() => void) | undefined; onRetry?(id: string): void; onDiscard?(id: string): void; top: number; bottom: number;
+export function Transcript({ ref, entries, footer, onOlder, onRetry, onDiscard, onReuse, top, bottom }: {
+  ref?: Ref<TranscriptHandle>; entries: readonly Entry[]; footer?: ReactElement | null; onOlder?: (() => void) | undefined; onRetry?(id: string): void; onDiscard?(id: string): void; onReuse?: ((text: string) => void) | undefined; top: number; bottom: number;
 }) {
   const { c } = useTheme();
   const list = useRef<FlatList<Entry>>(null);
@@ -539,7 +546,7 @@ export function Transcript({ ref, entries, footer, onOlder, onRetry, onDiscard, 
 
   const draw = (entry: Entry, index: number) => {
     switch (entry.kind) {
-      case "user": return <Bubble text={entry.message.text} message={entry.message} />;
+      case "user": return <Bubble text={entry.message.text} message={entry.message} onReuse={onReuse} />;
       case "text": return (
         <AssistantMessage
           message={entry.message}

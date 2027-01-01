@@ -1,6 +1,7 @@
+import * as Haptics from "expo-haptics";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Linking, Text, View } from "react-native";
+import { ActivityIndicator, Linking, Pressable, Text, View } from "react-native";
 
 import { errorText, t } from "@/i18n";
 import { takeOver } from "@/lib/handoff";
@@ -11,21 +12,25 @@ import { links, machines } from "@/machines/registry";
 import { RemoteConversation, errorCode } from "@/machines/remote-conversation";
 import { needsUser, type Machine } from "@/machines/types";
 import { makerOf } from "@/models/makers";
-import type { LanModelCatalog, LanThinking } from "@/racp";
+import { LAN_TEMPORARY_PROJECT, type LanModelCatalog, type LanThinking } from "@/racp";
 import { space, type, useTheme } from "@/theme";
-import { Choice, Composer, Dock, LINE } from "@/ui/Composer";
+import { Choice, Composer, Dock, LINE, type ComposerHandle } from "@/ui/Composer";
 import { Button, Empty, GlassGroup, HAIR, IconButton, Row } from "@/ui/controls";
 import { Decision, canDecide } from "@/ui/Decision";
+import { Icon } from "@/ui/Icon";
 import { MediaProvider } from "@/ui/ImageViewer";
 import { Levels, ModelSheet, levelName } from "@/ui/ModelSheet";
 import { Notice } from "@/ui/Notice";
 import { troubleText } from "@/ui/Places";
+import { ProjectPickerSheet } from "@/ui/ProjectPickerSheet";
+import { QuickSwitchSheet, useOtherWaitingCount } from "@/ui/QuickSwitchSheet";
 import { RenameSheet } from "@/ui/RenameSheet";
-import { Bar, Body, Screen, useBarInset, useWide } from "@/ui/Screen";
+import { Bar, Body, Screen, useBarInset, useLeave, useWide } from "@/ui/Screen";
 import { ServiceMark } from "@/ui/ServiceMark";
-import { Sheet } from "@/ui/Sheet";
+import { Confirm, Sheet } from "@/ui/Sheet";
 import { toast } from "@/ui/toast";
 import { Transcript, type TranscriptHandle } from "@/ui/Transcript";
+import { WorkspaceSheet } from "@/ui/WorkspaceSheet";
 
 const report = (error: unknown) => toast(errorText(errorCode(error)));
 
@@ -94,12 +99,15 @@ function Queue({ talk, items }: { talk: RemoteConversation; items: ReadonlyArray
 function Talk({ link, machine, sessionId }: { link: MachineLink; machine: Machine; sessionId: string }) {
   const { c } = useTheme();
   const router = useRouter();
+  const leave = useLeave();
   const [talk] = useState(() => new RemoteConversation(link, sessionId));
   const top = useBarInset();
   const wide = useWide();
   const list = useRef<TranscriptHandle>(null);
+  const composer = useRef<ComposerHandle>(null);
   const [foot, setFoot] = useState(LINE);
-  const [sheet, setSheet] = useState<"more" | "rename" | "model" | null>(null);
+  const [sheet, setSheet] = useState<"more" | "rename" | "model" | "moveProject" | "switch" | "workspace" | "remove" | null>(null);
+  const otherWaiting = useOtherWaitingCount(machine.id, sessionId);
   useEffect(() => {
     const first = takeOver(sessionId);
     const leave = talk.open();
@@ -116,6 +124,71 @@ function Talk({ link, machine, sessionId }: { link: MachineLink; machine: Machin
   const online = status === "online";
   const close = () => setSheet(null);
   const organize = (change: Parameters<RemoteConversation["organize"]>[0]) => talk.organize(change).catch(report);
+  const canDelete = online && link.supports("session/delete");
+  const canMoveProject = online && link.supports("session/moveProject");
+  const canFork = online && link.supports("session/fork");
+  const canCompact = online && link.supports("session/compact");
+  const sessionNote = [machine.name, known ? known.projectLabel ?? t("temporary") : ""].filter(Boolean).join(" · ");
+
+  const archiveOrRestore = () => {
+    if (!session) return;
+    const next = !session.archived;
+    close();
+    void talk.organize({ archived: next }).then(() => {
+      if (next) {
+        if (!wide) leave();
+        toast(t("archivedToast"), {
+          action: {
+            label: t("undo"),
+            onPress: () => {
+              void link.call("session/conversation", { sessionId })
+                .then(({ session: latest }) => link.organizeSession(latest.id, latest.revision, { archived: false }))
+                .then(() => toast(t("restoredToast")))
+                .catch(report);
+            },
+          },
+        });
+      } else {
+        toast(t("restoredToast"));
+      }
+    }, report);
+  };
+
+  const removeSession = () => {
+    void talk.delete().then(() => {
+      if (wide) router.replace("/");
+      else leave();
+      toast(t("deletedToast"));
+    }, report);
+  };
+
+  const openNewInSamePlace = () => {
+    const project = session?.projectId ?? LAN_TEMPORARY_PROJECT;
+    router.push(`/new?on=${encodeURIComponent(machine.id)}&project=${encodeURIComponent(project)}`);
+  };
+
+  const forkCurrent = () => {
+    close();
+    void Haptics.selectionAsync();
+    void talk.fork().then((nextId) => {
+      toast(t("forkedToast"));
+      router.replace(`/s/${encodeURIComponent(machine.id)}/${encodeURIComponent(nextId)}`);
+    }, report);
+  };
+
+  const compactCurrent = () => {
+    close();
+    void Haptics.selectionAsync();
+    void talk.compact().then((accepted) => {
+      if (accepted) toast(t("compactStartedToast"));
+    }, report);
+  };
+
+  const reconnectNow = () => {
+    void Haptics.selectionAsync();
+    link.wake();
+    toast(t("reconnectingToast"));
+  };
 
   const closed = !session ? null
     : session.readOnly ? { icon: "desktop" as const, text: t("readOnly") }
@@ -131,7 +204,7 @@ function Talk({ link, machine, sessionId }: { link: MachineLink; machine: Machin
   const repair = status === "refused" || status === "identity"
     ? { action: t("pairAgain"), onAction: () => router.push("/pair") }
     : status === "offline"
-      ? { action: t("systemSettings"), onAction: () => void Linking.openSettings() }
+      ? { action: t("reconnect"), onAction: reconnectNow }
       : null;
   const empty = phase === "loading" && !entries.length;
   const body = phase === "gone" ? <View style={{ flex: 1, paddingTop: top }}><Empty text={t("gone")} /></View> : empty && !online && status !== "connecting" ? (
@@ -140,7 +213,12 @@ function Talk({ link, machine, sessionId }: { link: MachineLink; machine: Machin
         icon={needsUser(status) ? "warning" : "unplug"}
         text={troubleText(status, machine.name)}
         {...(status === "offline" ? { note: t("offlineHint") } : {})}
-        action={status === "offline" ? <Button label={t("openSystemSettings")} onPress={() => void Linking.openSettings()} /> : repair ? <Button label={repair.action} onPress={repair.onAction} /> : null}
+        action={status === "offline" ? (
+          <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: space.s }}>
+            <Button kind="primary" icon="retry" label={t("reconnect")} onPress={reconnectNow} />
+            <Button label={t("openSystemSettings")} onPress={() => void Linking.openSettings()} />
+          </View>
+        ) : repair ? <Button label={repair.action} onPress={repair.onAction} /> : null}
       />
     </View>
   ) : (
@@ -149,20 +227,44 @@ function Talk({ link, machine, sessionId }: { link: MachineLink; machine: Machin
         ? <View style={{ flex: 1, justifyContent: "center" }}><ActivityIndicator accessibilityLabel={t("loading")} color={c.ink3} /></View>
         : (
           <MediaProvider caller={link} scope={machine.id} sessionId={sessionId} projectId={known?.projectId ?? null}>
-            <Transcript ref={list} entries={entries} top={top} bottom={foot} onOlder={state.hasOlder ? () => void talk.loadOlder() : undefined} footer={state.hasOlder ? <ActivityIndicator accessibilityLabel={t("older")} color={c.ink3} style={{ padding: space.l }} /> : null} onRetry={(id) => void talk.retry(id)} onDiscard={(id) => talk.discard(id)} />
+            <Transcript ref={list} entries={entries} top={top} bottom={foot} onOlder={state.hasOlder ? () => void talk.loadOlder() : undefined} footer={state.hasOlder ? <ActivityIndicator accessibilityLabel={t("older")} color={c.ink3} style={{ padding: space.l }} /> : null} onRetry={(id) => void talk.retry(id)} onDiscard={(id) => talk.discard(id)} onReuse={!closed && online && view ? (text) => composer.current?.setText(text) : undefined} />
           </MediaProvider>
         )}
       <Dock dense={decision !== null} onSize={setFoot}>
+        {state.offlineCache && !online ? <Notice icon="clock" text={t("offlineCachedNotice")} /> : null}
         {online ? null : <Notice icon={status === "connecting" ? "retry" : needsUser(status) ? "warning" : "unplug"} text={troubleText(status, machine.name)} {...repair} />}
         {view?.queue.length ? <Queue talk={talk} items={view.queue} /> : null}
         {view?.waiting && !decision && !closed ? <Notice icon="lock" text={t("needApprover")} /> : null}
         {closed ? <Notice {...closed} /> : decision ?? (
-          <Composer id={sessionId} expanded={sheet === "model"} placeholder={view?.activeTurnId ? t("followUp") : t("message")} disabled={!online || !view} onSend={(text) => { list.current?.latest(); void talk.send(text); }} onStop={view?.activeTurnId && online ? () => void talk.stop().catch(report) : undefined}>
-            {(short) => (view?.canSelectModel ? (
-              <Choice short={short} mark={maker ? <ServiceMark id={maker} size={15} color={c.ink2} /> : null} name={t("model")} label={model} {...(thinking && thinking.level !== "off" ? { badge: levelName(thinking.level) } : {})} disabled={busy || !online} onPress={() => setSheet("model")} />
-            ) : view?.modelLabel ? (
-              <Choice short={short} readOnly mark={maker ? <ServiceMark id={maker} size={15} color={c.ink2} /> : null} name={t("model")} label={view.modelLabel} />
-            ) : null)}
+          <Composer ref={composer} id={sessionId} expanded={sheet === "model"} placeholder={view?.activeTurnId ? t("followUp") : t("message")} disabled={!online || !view} onSend={(text) => { list.current?.latest(); void talk.send(text); }} onStop={view?.activeTurnId && online ? () => void talk.stop().catch(report) : undefined}>
+            {(short) => (
+              <>
+                {view?.canSelectModel ? (
+                  <Choice short={short} mark={maker ? <ServiceMark id={maker} size={15} color={c.ink2} /> : null} name={t("model")} label={model} {...(thinking && thinking.level !== "off" ? { badge: levelName(thinking.level) } : {})} disabled={busy || !online} onPress={() => setSheet("model")} />
+                ) : view?.modelLabel ? (
+                  <Choice short={short} readOnly mark={maker ? <ServiceMark id={maker} size={15} color={c.ink2} /> : null} name={t("model")} label={view.modelLabel} />
+                ) : null}
+                {online && session ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={t("workspaceTitle")}
+                    onPress={() => { void Haptics.selectionAsync(); setSheet("workspace"); }}
+                    hitSlop={{ top: 6, bottom: 6 }}
+                    style={({ pressed }) => ({
+                      width: 34,
+                      height: 34,
+                      borderRadius: 17,
+                      alignItems: "center",
+                      justifyContent: "center",
+                      backgroundColor: c.fill,
+                      opacity: pressed ? 0.72 : 1,
+                    })}
+                  >
+                    <Icon name="sliders" size={15} color={c.ink2} />
+                  </Pressable>
+                ) : null}
+              </>
+            )}
           </Composer>
         )}
       </Dock>
@@ -172,18 +274,56 @@ function Talk({ link, machine, sessionId }: { link: MachineLink; machine: Machin
   return (
     <View style={{ flex: 1 }}>
       <Screen bar={(
-        <Bar title={known?.title || (known ? t("untitled") : "")} note={[machine.name, known ? known.projectLabel ?? t("temporary") : ""].filter(Boolean).join(" · ")} {...(wide ? { leave: null } : {})}
-          right={session ? <GlassGroup controls={wide ? [more] : [{ name: "compose", label: t("newTitle"), onPress: () => router.push(`/new?on=${encodeURIComponent(machine.id)}`) }, more]} /> : null} />
+        <Bar
+          title={known?.title || (known ? t("untitled") : "")}
+          note={sessionNote}
+          titleChevron={!wide}
+          titleAlert={!wide && otherWaiting > 0}
+          onTitlePress={!wide ? () => setSheet("switch") : session && online ? () => setSheet("more") : undefined}
+          {...(wide ? { leave: null } : {})}
+          right={session ? <GlassGroup controls={wide ? [more] : [{ name: "compose", label: t("newTitle"), onPress: openNewInSamePlace }, more]} /> : null}
+        />
       )}>{body}</Screen>
       <Models talk={talk} thinking={thinking} open={sheet === "model"} onClose={close} />
+      {!wide ? (
+        <QuickSwitchSheet
+          open={sheet === "switch"}
+          currentMachineId={machine.id}
+          currentSessionId={sessionId}
+          onClose={close}
+          onNew={openNewInSamePlace}
+        />
+      ) : null}
       {session ? (
         <>
-          <Sheet open={sheet === "more"} title={session.title || t("untitled")} onClose={close}>
+          <Sheet open={sheet === "more"} title={session.title || t("untitled")} note={sessionNote} onClose={close}>
+            <Row icon="sliders" title={t("workspaceTitle")} onPress={() => setSheet("workspace")} />
             <Row icon="rename" title={t("rename")} onPress={() => setSheet("rename")} />
-            <Row icon={session.pinned ? "unpin" : "pin"} title={t(session.pinned ? "unpin" : "pin")} onPress={() => { close(); void organize({ pinned: !session.pinned }); }} />
-            <Row last icon={session.archived ? "restore" : "archive"} title={t(session.archived ? "restore" : "archive")} onPress={() => { close(); void organize({ archived: !session.archived }); }} />
+            <Row icon={session.pinned ? "unpin" : "pin"} title={t(session.pinned ? "unpin" : "pin")} onPress={() => { close(); const next = !session.pinned; void talk.organize({ pinned: next }).then(() => toast(t(next ? "pinnedToast" : "unpinnedToast")), report); }} />
+            {canMoveProject && !closed ? <Row icon="folderMove" title={t("moveProject")} onPress={() => setSheet("moveProject")} /> : null}
+            {canFork ? <Row icon="branch" title={t("forkSession")} onPress={forkCurrent} /> : null}
+            {canCompact && !closed && !busy ? <Row icon="compact" title={t("compactContext")} onPress={compactCurrent} /> : null}
+            <Row last={!canDelete} icon={session.archived ? "restore" : "archive"} title={t(session.archived ? "restore" : "archive")} onPress={archiveOrRestore} />
+            {canDelete ? <Row last danger icon="remove" title={t("deleteChat")} onPress={() => setSheet("remove")} /> : null}
           </Sheet>
-          <RenameSheet open={sheet === "rename"} value={session.title} onClose={close} onSave={(name) => void organize({ name })} />
+          <WorkspaceSheet
+            open={sheet === "workspace"}
+            link={link}
+            machineId={machine.id}
+            machineName={machine.name}
+            sessionId={sessionId}
+            onClose={close}
+          />
+          <ProjectPickerSheet
+            open={sheet === "moveProject"}
+            title={t("moveProject")}
+            link={link}
+            currentProjectId={session.projectId ?? null}
+            onClose={close}
+            onPick={(projectId, label) => void talk.moveProject(projectId, projectId ? label : null).then(() => toast(t("movedProjectToast", { name: label })), report)}
+          />
+          <Confirm open={sheet === "remove"} title={t("deleteChat")} text={t("deleteChatConfirm")} action={t("deleteIt")} onClose={close} onConfirm={removeSession} />
+          <RenameSheet open={sheet === "rename"} value={session.title} onClose={close} onSave={(name) => void talk.organize({ name }).then(() => toast(t("renamedToast")), report)} />
         </>
       ) : null}
     </View>

@@ -20,7 +20,7 @@ const SLIDE = Easing.bezier(0.32, 0.72, 0, 1);
  * free of the edges and is pulled down to leave. It is part of the screen, not
  * a window of its own, so it follows the keyboard like everything else.
  */
-export function Sheet({ open, title, onClose, children, tall }: { open: boolean; title: string; onClose(): void; children: ReactNode; tall?: boolean }) {
+export function Sheet({ open, title, note, onClose, children, tall, keepKeyboard }: { open: boolean; title: string; note?: string | null; onClose(): void; children: ReactNode; tall?: boolean; keepKeyboard?: boolean }) {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
@@ -42,8 +42,8 @@ export function Sheet({ open, title, onClose, children, tall }: { open: boolean;
     if (open) { pulled.value = 0; away.value = withTiming(0, { duration: still ? 0 : 380, easing: SLIDE }); }
     else away.value = withTiming(1, { duration: still ? 0 : 220, easing: Easing.in(Easing.quad) }, (finished) => { if (finished) runOnJS(setShown)(false); });
   }, [away, open, pulled, still]);
-  // The field behind it no longer needs the keyboard. Before the next event, so a field of its own, which may have the focus by then, keeps it.
-  useLayoutEffect(() => { if (open) Keyboard.dismiss(); }, [open]);
+  // The field behind it no longer needs the keyboard, unless this sheet opens one of its own.
+  useLayoutEffect(() => { if (open && !keepKeyboard) Keyboard.dismiss(); }, [keepKeyboard, open]);
   useEffect(() => {
     if (!open) return;
     const back = BackHandler.addEventListener("hardwareBackPress", () => { onClose(); return true; });
@@ -71,7 +71,7 @@ export function Sheet({ open, title, onClose, children, tall }: { open: boolean;
   const rest = useAnimatedStyle(() => ({ height: interpolate(keyboard.progress.value, [0, 1], [lift ? space.m : Math.max(insets.bottom - EDGE, space.m), space.s]) }));
   if (!shown) return null;
   return (
-    <View style={[StyleSheet.absoluteFill, { zIndex: 2 }]} accessibilityViewIsModal importantForAccessibility="yes" onAccessibilityEscape={onClose}>
+    <View pointerEvents={open ? "auto" : "none"} style={[StyleSheet.absoluteFill, { zIndex: open ? 3 : 2 }]} accessibilityViewIsModal importantForAccessibility="yes" onAccessibilityEscape={onClose}>
       <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: c.scrim }, scrim]}>
         <Pressable accessibilityLabel={t("close")} accessibilityRole="button" style={{ flex: 1 }} onPress={onClose} />
       </Animated.View>
@@ -81,8 +81,11 @@ export function Sheet({ open, title, onClose, children, tall }: { open: boolean;
             <GestureDetector gesture={pull}>
               <View style={{ paddingLeft: space.xl, paddingRight: space.m, paddingBottom: space.xs }}>
                 <View style={{ width: 36, height: 5, borderRadius: 3, backgroundColor: c.ink3, opacity: 0.45, alignSelf: "center", marginTop: 7 }} />
-                <View style={{ flexDirection: "row", alignItems: "center", minHeight: 48 }}>
-                  <Text accessibilityRole="header" numberOfLines={1} style={[type.lead, { color: c.ink, flex: 1 }]}>{title}</Text>
+                <View style={{ flexDirection: "row", alignItems: "center", minHeight: 48, gap: space.s }}>
+                  <View style={{ flex: 1, gap: 1 }}>
+                    <Text accessibilityRole="header" numberOfLines={2} style={[type.lead, { color: c.ink }]}>{title}</Text>
+                    {note ? <Text numberOfLines={1} style={[type.note, { color: c.ink2 }]}>{note}</Text> : null}
+                  </View>
                   <IconButton name="close" label={t("close")} size={20} onPress={onClose} />
                 </View>
               </View>

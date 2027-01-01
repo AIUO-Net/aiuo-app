@@ -27,7 +27,9 @@ function Chip({ label, selected, onPress, onLongPress, round, children }: { labe
   const { c } = useTheme();
   return (
     <Glass interactive low tint={selected ? c.ink : undefined} style={{ minHeight: SIZE, minWidth: SIZE, borderRadius: SIZE / 2 }}>
-      <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected }} hitSlop={{ top: 4, bottom: 4 }} onLongPress={onLongPress} onPress={() => { void Haptics.selectionAsync(); onPress(); }}
+      <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected }} hitSlop={{ top: 4, bottom: 4 }}
+        onLongPress={onLongPress ? () => { void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium); onLongPress(); } : undefined}
+        onPress={() => { void Haptics.selectionAsync(); onPress(); }}
         style={({ pressed }) => ({ flex: 1, minHeight: SIZE, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, paddingHorizontal: round ? 0 : 14, borderRadius: SIZE / 2, backgroundColor: pressed && !GLASS && !selected ? c.fill : undefined })}>
         {children(selected ? c.onInk : c.ink)}
       </Pressable>

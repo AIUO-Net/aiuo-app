@@ -1,3 +1,4 @@
+import * as Haptics from "expo-haptics";
 import { useRouter } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, FlatList, View } from "react-native";
@@ -5,9 +6,18 @@ import { ActivityIndicator, FlatList, View } from "react-native";
 import { errorText, t } from "@/i18n";
 import { handOver } from "@/lib/handoff";
 import { newId } from "@/lib/id";
-import { readJson, writeJson } from "@/lib/storage";
 import { useStore } from "@/lib/use-store";
-import type { MachineLink } from "@/machines/link";
+import {
+  fetchAllProjects,
+  fetchRemoteModels,
+  readLastPlace,
+  readLastProject,
+  readLastRemoteModel,
+  resolveInitialRemoteModel,
+  writeLastPlace,
+  writeLastProject,
+  writeLastRemoteModel,
+} from "@/machines/catalog-data";
 import { links } from "@/machines/registry";
 import { errorCode } from "@/machines/remote-conversation";
 import { makerOf, type ServiceId } from "@/models/makers";
@@ -25,65 +35,18 @@ import { ServiceMark } from "./ServiceMark";
 import { toast } from "./toast";
 import { PHONE, usePlaces } from "./use-places";
 
-const LAST_PLACE = "last-place";
-const lastProject = (machineId: string) => `last-project.${machineId}`;
-const lastRemoteModel = (machineId: string) => `last-model.${machineId}`;
 const SEARCH_FROM = 9;
-
-async function allProjects(link: MachineLink): Promise<LanProject[]> {
-  const items: LanProject[] = [];
-  let cursor: string | null = null;
-  do {
-    const page: { items: LanProject[]; nextCursor: string | null } = await link.call("project/catalog", cursor ? { cursor } : {});
-    items.push(...page.items);
-    cursor = page.nextCursor;
-  } while (cursor && items.length < 1_000);
-  return items;
-}
-
-async function fetchRemoteModels(link: MachineLink): Promise<{ items: LanModelOption[]; defaultRef: ModelRef | null }> {
-  if (!link.supports("provider/list")) return { items: [], defaultRef: null };
-  const [listRes, settingsRes] = await Promise.all([
-    link.call("provider/list", {}),
-    link.supports("setting/get") ? link.call("setting/get", {}).catch(() => null) : Promise.resolve(null),
-  ]);
-  const settings = settingsRes?.settings;
-  const imageModels = new Set<string>();
-  const bindings = [...(settings?.imageGenerationModels ?? []), ...(settings?.imageGeneration ? [settings.imageGeneration] : [])];
-  for (const b of bindings) {
-    if (b?.providerId && b?.modelId) imageModels.add(`${b.providerId}\0${b.modelId}`);
-  }
-  const items: LanModelOption[] = [];
-  for (const provider of listRes.providers ?? []) {
-    if (!provider.enabled) continue;
-    if (provider.authKind !== "none" && !provider.hasSecret && !provider.hasOauth) continue;
-    if (provider.id.startsWith("ext:")) continue;
-    for (const binding of provider.models ?? []) {
-      if (!binding?.id || imageModels.has(`${provider.id}\0${binding.id}`)) continue;
-      items.push({
-        providerId: provider.id,
-        modelId: binding.id,
-        label: binding.alias?.trim() || binding.id,
-        providerLabel: provider.name,
-      });
-    }
-  }
-  const defaultRef = settings?.defaultProviderId && settings?.defaultModelId
-    ? { providerId: settings.defaultProviderId, modelId: settings.defaultModelId }
-    : null;
-  return { items, defaultRef };
-}
 
 type Line = { id: string; title: string; note?: string; maker?: ServiceId | null };
 
 /** Where the work goes, then what it is. `on` names a place to begin with; `pane` stands beside the list and is never left. */
-export function NewConversation({ on, pane = false, focus = true }: { on: string | undefined; pane?: boolean; focus?: boolean }) {
+export function NewConversation({ on, initialProject, pane = false, focus = true }: { on: string | undefined; initialProject?: string | undefined; pane?: boolean; focus?: boolean }) {
   const { c } = useTheme();
   const router = useRouter();
   const top = useBarInset();
   const places = usePlaces();
   const services = useStore(providers);
-  const [chosen, setChosen] = useState(() => on ?? readJson(LAST_PLACE, ""));
+  const [chosen, setChosen] = useState(() => on ?? readLastPlace());
   const place = places.find(({ id }) => id === chosen) ?? places.find(({ id, status }) => id !== PHONE && status === "online") ?? places[0]!;
   const link = useStore(links).get(place.id);
   const online = place.status === "online";
@@ -106,24 +69,22 @@ export function NewConversation({ on, pane = false, focus = true }: { on: string
     if (!link || !online) return;
     let live = true;
     setProblem(null);
-    allProjects(link).then((items) => {
+    fetchAllProjects(link).then((items) => {
       if (!live) return;
-      const last = readJson<string | null>(lastProject(link.machine.id), null);
+      const requested = on && link.machine.id === on ? initialProject : undefined;
+      const preferred = requested ?? readLastProject(link.machine.id);
       setProjects({ machineId: link.machine.id, items });
-      setProjectId(last === LAN_TEMPORARY_PROJECT || items.some(({ id }) => id === last) ? last : LAN_TEMPORARY_PROJECT);
+      setProjectId(preferred === LAN_TEMPORARY_PROJECT || items.some(({ id }) => id === preferred) ? preferred : LAN_TEMPORARY_PROJECT);
     }, (error) => { if (live) setProblem(errorText(errorCode(error))); });
     fetchRemoteModels(link).then(({ items, defaultRef }) => {
       if (!live) return;
       setRemoteCatalog({ machineId: link.machine.id, items });
-      const saved = readJson<ModelRef | null>(lastRemoteModel(link.machine.id), null);
-      const has = (ref: ModelRef | null) => ref !== null && items.some((m) => m.providerId === ref.providerId && m.modelId === ref.modelId);
-      const initial = has(saved) ? saved : has(defaultRef) ? defaultRef : items[0] ? { providerId: items[0].providerId, modelId: items[0].modelId } : null;
-      setRemoteModel(initial);
+      setRemoteModel(resolveInitialRemoteModel(items, readLastRemoteModel(link.machine.id), defaultRef));
     }, () => {
       if (live) setRemoteCatalog({ machineId: link.machine.id, items: [] });
     });
     return () => { live = false; };
-  }, [attempt, link, online]);
+  }, [attempt, initialProject, link, on, online]);
   // A service added from here offers its model right away.
   const usable = model && services.some(({ id, models }) => id === model.providerId && models.includes(model.modelId)) ? model : defaultModel();
 
@@ -144,6 +105,7 @@ export function NewConversation({ on, pane = false, focus = true }: { on: string
   const project = own?.find(({ id }) => id === projectId)?.label;
 
   const pick = (id: string) => {
+    void Haptics.selectionAsync();
     if (!phone) return setProjectId(id);
     const [providerId, modelId] = id.split("\n") as [string, string];
     setModel({ providerId, modelId });
@@ -151,11 +113,11 @@ export function NewConversation({ on, pane = false, focus = true }: { on: string
   const chooseRemoteModel = (option: LanModelOption) => {
     const ref = { providerId: option.providerId, modelId: option.modelId };
     setRemoteModel(ref);
-    writeJson(lastRemoteModel(place.id), ref);
+    writeLastRemoteModel(place.id, ref);
     setModelSheet(false);
   };
   const send = async (message: string): Promise<boolean> => {
-    writeJson(LAST_PLACE, place.id);
+    writeLastPlace(place.id);
     if (phone) {
       if (!usable) return false;
       router.replace(`/chat/${startChat(usable, message)}`);
@@ -168,8 +130,8 @@ export function NewConversation({ on, pane = false, focus = true }: { on: string
     setCreating(true);
     try {
       const sessionId = await link.createSession(projectId === LAN_TEMPORARY_PROJECT ? null : projectId, request.current.key, chosenModel);
-      writeJson(lastProject(place.id), projectId);
-      if (chosenModel) writeJson(lastRemoteModel(place.id), chosenModel);
+      writeLastProject(place.id, projectId);
+      if (chosenModel) writeLastRemoteModel(place.id, chosenModel);
       handOver(sessionId, message);
       router.replace(`/s/${encodeURIComponent(place.id)}/${encodeURIComponent(sessionId)}`);
       return true;
@@ -185,16 +147,19 @@ export function NewConversation({ on, pane = false, focus = true }: { on: string
       : !lines && problem ? <Empty text={problem} action={<Button label={t("retry")} onPress={() => setAttempt((count) => count + 1)} />} />
         : !lines ? <ActivityIndicator accessibilityLabel={t("loading")} color={c.ink3} style={{ padding: space.xxl }} />
           : <Empty icon="search" text={t("noMatches")} />;
+  const barNote = phone
+    ? usable?.modelId ?? t("phone")
+    : [place.name, projectId ? (project ?? t("temporary")) : ""].filter(Boolean).join(" · ");
   return (
     <View style={{ flex: 1 }}>
-      <Screen bar={<Bar close title={t("newTitle")} {...(pane ? { leave: null } : {})} />}>
+      <Screen bar={<Bar close title={t("newTitle")} note={barNote} {...(pane ? { leave: null } : {})} />}>
         <Body>
           <FlatList
             accessibilityRole="radiogroup" data={!phone && !online ? [] : shown} keyExtractor={({ id }) => id} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" {...underBars(top, foot)}
             style={{ flex: 1 }} contentContainerStyle={[column, { paddingTop: top + space.xs, paddingBottom: foot + space.l }]}
             ListHeaderComponent={(
               <View style={{ paddingBottom: space.s }}>
-                <Places places={places} selected={place.id} onSelect={(id) => { setChosen(id); setQuery(""); setModelSheet(false); }} />
+                <Places places={places} selected={place.id} onSelect={(id) => { setChosen(id); setProjectId(null); setQuery(""); setModelSheet(false); }} />
                 {(lines?.length ?? 0) >= SEARCH_FROM ? <View style={{ flexDirection: "row", paddingHorizontal: space.xl, paddingTop: space.xs }}><Search value={query} onChange={setQuery} placeholder={t(phone ? "searchModels" : "searchProjects")} /></View> : null}
               </View>
             )}

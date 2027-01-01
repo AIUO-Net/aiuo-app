@@ -160,5 +160,15 @@ describe("a conversation on the phone", () => {
     expect(removed.talk.state.get().error).toEqual({ code: "NO_MODEL", message: "" });
   });
 
+  it("pins and renames a conversation without changing its timestamp", () => {
+    const { store, talk } = setup(async () => ({ ok: true, status: 200, text: async () => "", body: sse([]) }));
+    talk.rename("Custom");
+    expect(store.chat("c")).toMatchObject({ title: "Custom", updatedAt: 0 });
+    talk.pin(true);
+    expect(store.chat("c")).toMatchObject({ title: "Custom", pinned: true, updatedAt: 0 });
+    talk.pin(false);
+    expect(store.chat("c")).toMatchObject({ title: "Custom", pinned: false, updatedAt: 0 });
+  });
+
   it("shortens long titles", () => expect(titleOf(`${"a".repeat(60)}\nb`)).toBe(`${"a".repeat(40)}…`));
 });

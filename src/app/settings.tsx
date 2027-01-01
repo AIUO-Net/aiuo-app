@@ -12,14 +12,16 @@ import { machines } from "@/machines/registry";
 import { needsUser } from "@/machines/types";
 import { useLinkStates } from "@/machines/use-links";
 import { serviceAt } from "@/models/makers";
-import { providers } from "@/models/registry";
+import { defaultApprovalPolicy, mcpServers, providers, setDefaultApprovalPolicy, skills } from "@/models/registry";
+import type { ApprovalPolicy } from "@/models/types";
 import { palettes, space, type, useTheme, type Palette } from "@/theme";
-import { Group, HAIR, Row } from "@/ui/controls";
+import { Group, HAIR, Row, Segmented } from "@/ui/controls";
 import { STATUS_COPY } from "@/ui/Places";
 import { Bar, Screen, column, underBars, useBarInset } from "@/ui/Screen";
 import { ServiceMark } from "@/ui/ServiceMark";
 
 const [WIDTH, HEIGHT] = [88, 132];
+const POLICIES: readonly ApprovalPolicy[] = ["ask", "tiered", "auto"];
 
 /** The first screen in miniature, in the colours the choice would give it. */
 function Miniature({ p, right }: { p: Palette; right?: boolean }) {
@@ -64,6 +66,9 @@ export default function Settings() {
   const insets = useSafeAreaInsets();
   const computers = useStore(machines);
   const services = useStore(providers);
+  const mcps = useStore(mcpServers);
+  const skillList = useStore(skills);
+  const policy = useStore(defaultApprovalPolicy);
   const states = useLinkStates();
   const current = useStore(look);
   return (
@@ -79,6 +84,43 @@ export default function Settings() {
         <Group title={t("providers")}>
           {services.map(({ id, name, models, baseUrl }) => <Row key={id} more mark={<ServiceMark id={serviceAt(baseUrl)} color={c.ink} />} title={name} note={t("modelCount", { count: models.length })} onPress={() => router.push(`/provider/${id}`)} />)}
           <Row last icon="plus" title={t("addProvider")} onPress={() => router.push("/provider/new")} />
+        </Group>
+        <Group title={t("mcpServers")}>
+          {mcps.map(({ id, name, enabled, tools, lastSyncedAt }) => (
+            <Row
+              key={id}
+              more
+              icon="server"
+              title={name}
+              note={!enabled ? t("mcpDisabled") : lastSyncedAt ? t("mcpTools", { count: tools.length }) : t("mcpNotSynced")}
+              onPress={() => router.push(`/mcp/${encodeURIComponent(id)}`)}
+            />
+          ))}
+          <Row last icon="plus" title={t("addMcpServer")} onPress={() => router.push("/mcp/new")} />
+        </Group>
+        <Group title={t("localSkills")}>
+          {skillList.map(({ id, name, description, enabled }) => (
+            <Row
+              key={id}
+              more
+              icon="sparkles"
+              title={name}
+              note={!enabled ? t("mcpDisabled") : description || `/${name}`}
+              onPress={() => router.push(`/skill/${encodeURIComponent(id)}`)}
+            />
+          ))}
+          <Row last icon="plus" title={t("addSkill")} onPress={() => router.push("/skill/new")} />
+        </Group>
+        <Group title={t("localApproval")}>
+          <View style={{ paddingHorizontal: space.xl, paddingTop: space.xs, gap: space.s }}>
+            <Segmented
+              label={t("localApproval")}
+              value={policy}
+              onChange={(next) => setDefaultApprovalPolicy(next)}
+              options={POLICIES.map((value) => ({ value, label: t(`approval_${value}`) }))}
+            />
+            <Text style={[type.note, { color: c.ink2 }]}>{t("localApprovalNote")}</Text>
+          </View>
         </Group>
         <Group title={t("appearance")}>
           <View accessibilityRole="radiogroup" accessibilityLabel={t("appearance")} style={{ flexDirection: "row", gap: space.l, paddingTop: space.xs, paddingHorizontal: space.xl - 5 }}>

@@ -7,8 +7,8 @@ import { Start } from "@/ui/Start";
 
 export default function Home() {
   const wide = useWide();
-  const { on, write } = useLocalSearchParams<{ on?: string; write?: string }>();
+  const { on, project, write } = useLocalSearchParams<{ on?: string; project?: string; write?: string }>();
   if (!useStarted()) return <Start />;
   // Where the list has a place of its own, there is room to begin something. The keyboard waits until that is asked for (`write`).
-  return wide ? <NewConversation key={`${on ?? ""}/${write ?? ""}`} on={on} pane focus={Boolean(write)} /> : <Conversations />;
+  return wide ? <NewConversation key={`${on ?? ""}/${project ?? ""}/${write ?? ""}`} on={on} initialProject={project} pane focus={Boolean(write)} /> : <Conversations />;
 }

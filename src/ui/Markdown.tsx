@@ -1,4 +1,5 @@
 import * as Clipboard from "expo-clipboard";
+import * as Haptics from "expo-haptics";
 import { memo, useMemo, useState } from "react";
 import { Linking, Pressable, ScrollView, Text, View, useWindowDimensions, type TextStyle } from "react-native";
 
@@ -97,6 +98,7 @@ export function CopyButton({ text, size = 17 }: { text: string; size?: number })
   const [copied, setCopied] = useState(false);
   return (
     <IconButton name={copied ? "check" : "copy"} label={t(copied ? "copied" : "copy")} size={size} color={copied ? c.ink : c.ink2} onPress={() => {
+      void Haptics.selectionAsync();
       void Clipboard.setStringAsync(text).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1_500); });
     }} />
   );

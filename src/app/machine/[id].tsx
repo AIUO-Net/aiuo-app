@@ -1,25 +1,38 @@
+import * as Haptics from "expo-haptics";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useState, type ReactNode } from "react";
-import { Linking, ScrollView, Text, View } from "react-native";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Linking, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Line } from "react-native-svg";
 
-import { t } from "@/i18n";
+import { errorText, t } from "@/i18n";
+import { when } from "@/lib/time";
 import { useStore } from "@/lib/use-store";
+import { fetchRemoteModels } from "@/machines/catalog-data";
 import type { MachineLink } from "@/machines/link";
 import { readEndpoint, showEndpoint } from "@/machines/pairing";
 import { links, machines, moveMachine, removeMachine, updateMachine } from "@/machines/registry";
+import { errorCode } from "@/machines/remote-conversation";
 import { needsUser, type LinkStatus, type Machine } from "@/machines/types";
-import { deviceAccessLevel } from "@/racp";
+import { deviceAccessLevel, type LanModelOption } from "@/racp";
 import { mono, space, type, useTheme } from "@/theme";
-import { Button, Empty, Field, Row } from "@/ui/controls";
+import { Button, Empty, Field, Group, HAIR, IconButton, Row, Segmented, Toggle } from "@/ui/controls";
+import { CapabilitiesTab } from "@/ui/desktop/CapabilitiesTab";
+import { ProjectsTab } from "@/ui/desktop/ProjectsTab";
+import { SystemTab } from "@/ui/desktop/SystemTab";
+import { TasksTab } from "@/ui/desktop/TasksTab";
 import { Icon, type IconName } from "@/ui/Icon";
+import { ModelSheet } from "@/ui/ModelSheet";
 import { STATUS_COPY, troubleText } from "@/ui/Places";
 import { RenameSheet } from "@/ui/RenameSheet";
 import { Bar, Screen, column, underBars, useBarInset, useLeave } from "@/ui/Screen";
 import { Confirm, Sheet } from "@/ui/Sheet";
+import { toast } from "@/ui/toast";
 
 const LEVELS = ["view", "operate", "approve", "full"] as const;
+const PERM_MODES = ["ask", "accept-edits", "auto"] as const;
+type TabId = "overview" | "projects" | "tasks" | "capabilities" | "system";
+const TAB_BAR_H = 44;
 
 function Address({ value, onSave }: { value: string; onSave(endpoint: string): void }) {
   const [text, setText] = useState(value);
@@ -34,21 +47,24 @@ function Address({ value, onSave }: { value: string; onSave(endpoint: string): v
 }
 
 /** This phone, the computer and what is between them: one encrypted line while they talk, a broken one where they do not. */
-function Wire({ machine, status }: { machine: Machine; status: LinkStatus }) {
+function Wire({ machine, status, compact = false }: { machine: Machine; status: LinkStatus; compact?: boolean }) {
   const { c } = useTheme();
   const online = status === "online";
   const bad = needsUser(status);
   const ink = bad ? c.danger : online ? c.ink : c.ink3;
+  const box = compact ? 52 : 68;
   const end = (icon: IconName, solid: boolean) => (
-    <View style={{ width: 68, height: 68, borderRadius: 21, borderCurve: "continuous", alignItems: "center", justifyContent: "center", backgroundColor: solid ? c.ink : c.fill }}><Icon name={icon} size={30} color={solid ? c.onInk : c.ink} weight={1.5} /></View>
+    <View style={{ width: box, height: box, borderRadius: compact ? 16 : 21, borderCurve: "continuous", alignItems: "center", justifyContent: "center", backgroundColor: solid ? c.ink : c.fill }}>
+      <Icon name={icon} size={compact ? 24 : 30} color={solid ? c.onInk : c.ink} weight={1.5} />
+    </View>
   );
   return (
-    <View accessible accessibilityLabel={[machine.name, troubleText(status, machine.name)].join("，")} style={{ flexDirection: "row", justifyContent: "center", paddingHorizontal: space.xxl, paddingVertical: space.xl }}>
+    <View accessible accessibilityLabel={[machine.name, troubleText(status, machine.name)].join("，")} style={{ flexDirection: "row", justifyContent: "center", paddingHorizontal: space.xxl, paddingVertical: compact ? space.m : space.xl }}>
       {end("phone", false)}
-      <View style={{ flex: 1, maxWidth: 200, height: 68, marginHorizontal: space.m, alignItems: "center", justifyContent: "center" }}>
+      <View style={{ flex: 1, maxWidth: 200, height: box, marginHorizontal: space.m, alignItems: "center", justifyContent: "center" }}>
         <Svg width="100%" height={2} style={{ position: "absolute" }}><Line x1="0" y1="1" x2="100%" y2="1" stroke={ink} strokeWidth={1.5} strokeLinecap="round" {...(online ? {} : { strokeDasharray: "2 7" })} /></Svg>
-        <View style={{ paddingHorizontal: space.s, backgroundColor: c.plate }}><Icon name={online ? "lock" : bad ? "warning" : "unplug"} size={18} color={ink} /></View>
-        <Text numberOfLines={1} style={[type.note, { position: "absolute", top: 48, color: bad ? c.danger : c.ink2 }]}>{t(STATUS_COPY[status])}</Text>
+        <View style={{ paddingHorizontal: space.s, backgroundColor: c.plate }}><Icon name={online ? "lock" : bad ? "warning" : "unplug"} size={16} color={ink} /></View>
+        <Text numberOfLines={1} style={[type.note, { position: "absolute", top: compact ? 36 : 48, color: bad ? c.danger : c.ink2 }]}>{t(STATUS_COPY[status])}</Text>
       </View>
       {end(machine.kind, true)}
     </View>
@@ -69,53 +85,306 @@ function Access({ level }: { level: (typeof LEVELS)[number] }) {
   );
 }
 
-function Details({ machine, link, first }: { machine: Machine; link: MachineLink; first: "address" | null }) {
+type DesktopNotification = {
+  id: string;
+  kind: "task.completed" | "task.failed";
+  sessionId: string;
+  sessionTitle: string;
+  createdAt: string;
+  readAt?: string | null;
+};
+
+type DesktopSettingsSummary = {
+  defaultPermissionMode?: "ask" | "accept-edits" | "auto";
+  keepAwakeWhileRunning?: boolean;
+  defaultProviderId?: string;
+  defaultModelId?: string;
+};
+
+function Details({ machine, link, first, initialTab }: { machine: Machine; link: MachineLink; first: "address" | null; initialTab?: TabId }) {
   const { c } = useTheme();
   const router = useRouter();
   const leave = useLeave();
   const top = useBarInset();
   const insets = useSafeAreaInsets();
   const { status, version, roles } = useStore(link.state);
-  const [sheet, setSheet] = useState<"rename" | "address" | "remove" | null>(first);
+  const online = status === "online";
+
+  const availableTabs = useMemo((): TabId[] => {
+    if (!online) return ["overview"];
+    const list: TabId[] = ["overview"];
+    if (link.supports("project/catalog")) list.push("projects");
+    if (link.supports("backgroundTask/list") || link.supports("scheduled/list")) list.push("tasks");
+    if (link.supports("provider/list") || link.supports("mcp/list") || link.supports("skill/list") || link.supports("plugin/list") || link.supports("subagent/list")) {
+      list.push("capabilities");
+    }
+    if (link.supports("device/list") || link.supports("update/getState") || link.supports("storage/get")) {
+      list.push("system");
+    }
+    return list;
+  }, [link, online, roles]);
+
+  const [tab, setTab] = useState<TabId>(() => (initialTab && availableTabs.includes(initialTab) ? initialTab : "overview"));
+  useEffect(() => {
+    if (!availableTabs.includes(tab)) setTab("overview");
+  }, [availableTabs, tab]);
+
+  const [sheet, setSheet] = useState<"rename" | "address" | "remove" | "defaultModel" | null>(first);
+  const [pulling, setPulling] = useState(false);
+  const [settings, setSettings] = useState<DesktopSettingsSummary | null>(null);
+  const [remoteModels, setRemoteModels] = useState<LanModelOption[] | null>(null);
+  const [notifs, setNotifs] = useState<{ items: DesktopNotification[]; unread: number } | null>(null);
+
+  const canSettings = online && link.supports("setting/get") && link.supports("setting/set");
+  const canNotifs = online && link.supports("notification/list");
+
+  const loadOverview = useCallback(async (quiet = false) => {
+    if (!online) return;
+    if (!quiet) setPulling(true);
+    try {
+      const [setRes, notifRes, modRes] = await Promise.all([
+        canSettings ? link.call("setting/get", {}).catch(() => null) : Promise.resolve(null),
+        canNotifs ? link.call("notification/list", { limit: 10 }).catch(() => null) : Promise.resolve(null),
+        canSettings ? fetchRemoteModels(link).catch(() => null) : Promise.resolve(null),
+      ]);
+      if (setRes?.settings) {
+        const s = setRes.settings;
+        setSettings({
+          defaultPermissionMode: s.defaultPermissionMode,
+          keepAwakeWhileRunning: s.keepAwakeWhileRunning,
+          defaultProviderId: s.defaultProviderId,
+          defaultModelId: s.defaultModelId,
+        });
+      }
+      if (notifRes) setNotifs({ items: notifRes.notifications as DesktopNotification[], unread: notifRes.unreadCount });
+      if (modRes) setRemoteModels(modRes.items);
+    } finally {
+      setPulling(false);
+    }
+  }, [canNotifs, canSettings, link, online]);
+
+  useEffect(() => { if (online && tab === "overview") void loadOverview(true); }, [loadOverview, online, tab]);
+
+  const patchSettings = async (patch: Partial<DesktopSettingsSummary>) => {
+    const prev = settings;
+    setSettings((cur) => ({ ...(cur ?? {}), ...patch }));
+    try {
+      await link.call("setting/set", { patch });
+      if (patch.defaultPermissionMode) toast(t("permissionUpdatedToast"));
+    } catch (err) {
+      setSettings(prev);
+      toast(errorText(errorCode(err)));
+    }
+  };
+
+  const markAllRead = async () => {
+    try {
+      await link.call("notification/markAllRead", {});
+      setNotifs((prev) => prev ? { unread: 0, items: prev.items.map((n) => ({ ...n, readAt: n.readAt ?? new Date().toISOString() })) } : prev);
+    } catch (err) {
+      toast(errorText(errorCode(err)));
+    }
+  };
+
+  const clearNotifs = async () => {
+    try {
+      await link.call("notification/clear", {});
+      setNotifs({ items: [], unread: 0 });
+    } catch (err) {
+      toast(errorText(errorCode(err)));
+    }
+  };
+
   const close = () => setSheet(null);
   const address = showEndpoint(machine.endpoints[0] ?? "");
   const value = (text: string, plain?: boolean): ReactNode => <Text numberOfLines={1} ellipsizeMode="middle" style={[{ color: c.ink2, flexShrink: 1, maxWidth: "66%" }, plain ? { fontSize: 15, lineHeight: 21 } : { fontFamily: mono, fontSize: 14, lineHeight: 20 }]}>{text}</Text>;
+
+  const showTabs = availableTabs.length > 1;
+  const contentTop = top + (showTabs ? TAB_BAR_H : 0);
+
+  const tabLabel = (id: TabId) => {
+    switch (id) {
+      case "overview": return t("tabOverview");
+      case "projects": return t("tabProjects");
+      case "tasks": return t("tabTasks");
+      case "capabilities": return t("tabCapabilities");
+      case "system": return t("tabSystem");
+    }
+  };
+
+  const activeDefaultModel = remoteModels?.find((m) => m.providerId === settings?.defaultProviderId && m.modelId === settings?.defaultModelId);
+
   return (
     <View style={{ flex: 1 }}>
-      <Screen bar={<Bar title={machine.name} />}>
-        <ScrollView {...underBars(top, insets.bottom)} contentContainerStyle={[column, { paddingTop: top, paddingBottom: insets.bottom + space.xxl, gap: space.l }]}>
-          <Wire machine={machine} status={status} />
-          {needsUser(status) ? (
-            <View style={{ paddingHorizontal: space.xl, gap: space.l }}>
-              <Text style={[type.body, { color: c.ink2, lineHeight: 24, textAlign: "center" }]}>{troubleText(status, machine.name)}</Text>
-              {status === "outdated" ? null : <Button kind="primary" label={t("pairAgain")} onPress={() => router.push("/pair")} />}
-            </View>
-          ) : status === "offline" ? (
-            <View style={{ paddingHorizontal: space.xl, gap: space.l }}>
-              <Text style={[type.note, { color: c.ink2, fontSize: 14, lineHeight: 20, textAlign: "center" }]}>{t("offlineHint")}</Text>
-              <Button label={t("openSystemSettings")} onPress={() => void Linking.openSettings()} />
-            </View>
-          ) : null}
-          <View>
-            <Row title={t("machineName")} more onPress={() => setSheet("rename")} right={value(machine.name, true)} />
-            <Row title={t("address")} more onPress={() => setSheet("address")} right={value(address)} />
-            {roles.length ? <Row title={t("access")} right={<Access level={deviceAccessLevel(roles)} />} /> : null}
-            {version ? <Row title={t("version")} right={value(version)} /> : null}
-            <Row danger last title={t("removeMachine")} onPress={() => setSheet("remove")} />
+      <Screen bar={<Bar title={machine.name} note={online && version ? `PI-Desktop ${version}` : t(STATUS_COPY[status])} />}>
+        {showTabs ? (
+          <View
+            style={{
+              position: "absolute",
+              top,
+              left: 0,
+              right: 0,
+              zIndex: 1,
+              height: TAB_BAR_H,
+              backgroundColor: c.plate,
+              borderBottomWidth: HAIR,
+              borderBottomColor: c.line,
+              justifyContent: "center",
+            }}
+          >
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[column, { flexDirection: "row", alignItems: "center", gap: space.s, paddingHorizontal: space.xl }]}>
+              {availableTabs.map((id) => {
+                const active = id === tab;
+                return (
+                  <Pressable
+                    key={id}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected: active }}
+                    onPress={() => { void Haptics.selectionAsync(); setTab(id); }}
+                    style={{
+                      height: 30,
+                      paddingHorizontal: 13,
+                      borderRadius: 15,
+                      alignItems: "center",
+                      justifyContent: "center",
+                      backgroundColor: active ? c.ink : c.fill,
+                    }}
+                  >
+                    <Text style={[type.label, { color: active ? c.onInk : c.ink2 }]}>{tabLabel(id)}</Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
           </View>
-        </ScrollView>
+        ) : null}
+
+        {tab === "overview" ? (
+          <ScrollView
+            {...underBars(contentTop, insets.bottom)}
+            refreshControl={online ? <RefreshControl refreshing={pulling} onRefresh={() => void loadOverview()} progressViewOffset={contentTop} tintColor={c.ink3} /> : undefined}
+            contentContainerStyle={[column, { paddingTop: contentTop, paddingBottom: insets.bottom + space.xxl, gap: space.xl }]}
+          >
+            <Wire machine={machine} status={status} compact={online && (canSettings || canNotifs)} />
+
+            {needsUser(status) ? (
+              <View style={{ paddingHorizontal: space.xl, gap: space.l }}>
+                <Text style={[type.body, { color: c.ink2, lineHeight: 24, textAlign: "center" }]}>{troubleText(status, machine.name)}</Text>
+                {status === "outdated" ? null : <Button kind="primary" label={t("pairAgain")} onPress={() => router.push("/pair")} />}
+              </View>
+            ) : status === "offline" ? (
+              <View style={{ paddingHorizontal: space.xl, gap: space.m }}>
+                <Text style={[type.note, { color: c.ink2, fontSize: 14, lineHeight: 20, textAlign: "center" }]}>{t("offlineHint")}</Text>
+                <View style={{ flexDirection: "row", gap: space.s }}>
+                  <Button kind="primary" icon="retry" label={t("reconnect")} onPress={() => { void Haptics.selectionAsync(); link.wake(); toast(t("reconnectingToast")); }} style={{ flex: 1 }} />
+                  <Button label={t("openSystemSettings")} onPress={() => void Linking.openSettings()} style={{ flex: 1 }} />
+                </View>
+              </View>
+            ) : null}
+
+            {canSettings && settings ? (
+              <Group title={t("desktopDefaults")}>
+                <View style={{ paddingHorizontal: space.xl, paddingBottom: space.m, gap: space.s }}>
+                  <Text style={[type.note, { color: c.ink2 }]}>{t("defaultPermission")}</Text>
+                  <Segmented
+                    label={t("defaultPermission")}
+                    value={settings.defaultPermissionMode ?? "ask"}
+                    onChange={(mode) => void patchSettings({ defaultPermissionMode: mode })}
+                    options={PERM_MODES.map((m) => ({ value: m, label: t(`mode_${m}`) }))}
+                  />
+                </View>
+                {remoteModels && remoteModels.length > 0 ? (
+                  <Row
+                    icon="agent"
+                    more
+                    title={t("defaultModel")}
+                    right={value(activeDefaultModel?.label ?? settings.defaultModelId ?? t("defaultModel"), true)}
+                    onPress={() => setSheet("defaultModel")}
+                  />
+                ) : null}
+                <Row
+                  last
+                  icon="shield"
+                  title={t("keepAwake")}
+                  note={t("keepAwakeNote")}
+                  right={<Toggle label={t("keepAwake")} value={Boolean(settings.keepAwakeWhileRunning)} onChange={(next) => void patchSettings({ keepAwakeWhileRunning: next })} />}
+                />
+              </Group>
+            ) : null}
+
+            {canNotifs && notifs && notifs.items.length > 0 ? (
+              <Group
+                title={notifs.unread ? `${t("notifications")} (${notifs.unread})` : t("notifications")}
+                action={
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs }}>
+                    {notifs.unread > 0 && link.supports("notification/markAllRead") ? (
+                      <Pressable onPress={() => void markAllRead()} hitSlop={8} style={{ paddingHorizontal: space.s }}>
+                        <Text style={[type.label, { color: c.ink }]}>{t("markAllRead")}</Text>
+                      </Pressable>
+                    ) : null}
+                    {link.supports("notification/clear") ? (
+                      <IconButton name="remove" label={t("clearAll")} size={16} box={34} color={c.ink2} onPress={() => void clearNotifs()} />
+                    ) : null}
+                  </View>
+                }
+              >
+                {notifs.items.map((n, index) => (
+                  <Row
+                    key={n.id}
+                    icon={n.kind === "task.failed" ? "warning" : "bell"}
+                    title={n.sessionTitle || t("untitled")}
+                    note={`${t(n.kind === "task.failed" ? "notifFailed" : "notifCompleted")} · ${when(n.createdAt)}`}
+                    more
+                    last={index === notifs.items.length - 1}
+                    right={!n.readAt ? <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: c.signal }} /> : null}
+                    onPress={() => router.push(`/s/${encodeURIComponent(machine.id)}/${encodeURIComponent(n.sessionId)}`)}
+                  />
+                ))}
+              </Group>
+            ) : null}
+
+            <Group>
+              <Row title={t("machineName")} more onPress={() => setSheet("rename")} right={value(machine.name, true)} />
+              <Row title={t("address")} more onPress={() => setSheet("address")} right={value(address)} />
+              {roles.length ? <Row title={t("access")} right={<Access level={deviceAccessLevel(roles)} />} /> : null}
+              {version ? <Row title={t("version")} right={value(version)} /> : null}
+              <Row danger last title={t("removeMachine")} onPress={() => setSheet("remove")} />
+            </Group>
+          </ScrollView>
+        ) : tab === "projects" ? (
+          <ProjectsTab link={link} top={contentTop} bottom={insets.bottom} />
+        ) : tab === "tasks" ? (
+          <TasksTab link={link} top={contentTop} bottom={insets.bottom} />
+        ) : tab === "capabilities" ? (
+          <CapabilitiesTab link={link} top={contentTop} bottom={insets.bottom} />
+        ) : (
+          <SystemTab link={link} top={contentTop} bottom={insets.bottom} />
+        )}
       </Screen>
+
+      <ModelSheet
+        open={sheet === "defaultModel"}
+        onClose={close}
+        options={remoteModels}
+        selected={settings?.defaultProviderId && settings?.defaultModelId ? { providerId: settings.defaultProviderId, modelId: settings.defaultModelId } : null}
+        empty={t("err_MODEL_NOT_CONFIGURED")}
+        onChoose={({ providerId, modelId }) => {
+          close();
+          void patchSettings({ defaultProviderId: providerId, defaultModelId: modelId });
+        }}
+      />
       <RenameSheet open={sheet === "rename"} value={machine.name} onClose={close} onSave={(name) => updateMachine(machine.id, { name })} />
       <Confirm open={sheet === "remove"} title={t("removeMachine")} text={t(status === "online" ? "removeMachineBody" : "removeOffline")} action={t("remove")} onClose={close} onConfirm={() => { leave(); void removeMachine(machine.id); }} />
-      <Sheet open={sheet === "address"} title={t("changeAddress")} onClose={close}><Address value={address} onSave={(endpoint) => { close(); moveMachine(machine.id, endpoint); }} /></Sheet>
+      <Sheet open={sheet === "address"} title={t("changeAddress")} onClose={close} keepKeyboard><Address value={address} onSave={(endpoint) => { close(); moveMachine(machine.id, endpoint); }} /></Sheet>
     </View>
   );
 }
 
 export default function MachineScreen() {
-  const { id, address } = useLocalSearchParams<{ id: string; address?: string }>();
+  const { id, address, tab } = useLocalSearchParams<{ id: string; address?: string; tab?: TabId }>();
   const top = useBarInset();
   const machine = useStore(machines).find((entry) => entry.id === id);
   const link = useStore(links).get(id);
-  return machine && link ? <Details machine={machine} link={link} first={address ? "address" : null} /> : <Screen bar={<Bar title="" />}><View style={{ paddingTop: top }}><Empty text={t("err_offline")} /></View></Screen>;
+  return machine && link
+    ? <Details machine={machine} link={link} first={address ? "address" : null} initialTab={tab} />
+    : <Screen bar={<Bar title="" />}><View style={{ paddingTop: top }}><Empty text={t("err_offline")} /></View></Screen>;
 }

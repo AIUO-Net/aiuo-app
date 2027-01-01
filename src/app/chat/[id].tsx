@@ -1,34 +1,67 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useMemo, useRef, useState } from "react";
-import { View } from "react-native";
+import { Text, View } from "react-native";
 
 import { errorText, t } from "@/i18n";
 import { useStore, useStoreInSteps } from "@/lib/use-store";
 import { withCopy } from "@/machines/entries";
+import type { RichMessage } from "@/machines/messages";
 import { layoutTranscript } from "@/machines/transcript";
 import type { LocalConversation, LocalState } from "@/models/local-conversation";
 import { makerOf } from "@/models/makers";
-import { openChat, phoneModels, providers, rememberModel, removeChat, renameChat } from "@/models/registry";
-import { useTheme } from "@/theme";
-import { Choice, Composer, Dock, LINE } from "@/ui/Composer";
-import { Empty, GlassGroup, Row } from "@/ui/controls";
+import { defaultApprovalPolicy, openChat, phoneModels, pinChat, providers, rememberModel, removeChat, renameChat } from "@/models/registry";
+import type { ApprovalPolicy, ChatMessage } from "@/models/types";
+import { space, type, useTheme } from "@/theme";
+import { Choice, Composer, Dock, LINE, type ComposerHandle } from "@/ui/Composer";
+import { Empty, GlassGroup, Row, Segmented } from "@/ui/controls";
 import { MediaProvider } from "@/ui/ImageViewer";
+import { LocalDecision } from "@/ui/LocalDecision";
 import { ModelSheet } from "@/ui/ModelSheet";
+import { QuickSwitchSheet, useOtherWaitingCount } from "@/ui/QuickSwitchSheet";
 import { RenameSheet } from "@/ui/RenameSheet";
 import { Bar, Body, Screen, useBarInset, useWide } from "@/ui/Screen";
 import { ServiceMark } from "@/ui/ServiceMark";
 import { Confirm, Sheet } from "@/ui/Sheet";
+import { toast } from "@/ui/toast";
 import { Transcript, type Entry, type TranscriptHandle } from "@/ui/Transcript";
 import { PHONE } from "@/ui/use-places";
 
-function localEntries({ messages, live, error }: LocalState): Entry[] {
+const POLICIES: readonly ApprovalPolicy[] = ["ask", "tiered", "auto"];
+
+function toRichMessage(message: ChatMessage): RichMessage {
+  return {
+    id: message.id,
+    role: message.role,
+    text: message.text,
+    ...(message.thinking ? { thinking: message.thinking } : {}),
+    ...(message.toolCallId ? { toolCallId: message.toolCallId } : {}),
+    ...(message.toolName ? { toolName: message.toolName } : {}),
+    ...(message.toolArgs !== undefined ? { toolArgs: message.toolArgs } : {}),
+    ...(message.toolResult !== undefined ? { toolResult: message.toolResult } : {}),
+    ...(message.toolStatus ? { toolStatus: message.toolStatus } : {}),
+    ...(message.toolDurationMs !== undefined ? { toolDurationMs: message.toolDurationMs } : {}),
+    ...(message.failed ? { failed: true, isError: true } : {}),
+  };
+}
+
+function localEntries({ messages, live, liveThinking, step, approval, error }: LocalState): Entry[] {
+  const running = live !== null || liveThinking !== null || step !== null || approval !== null;
   const notes = new Map(messages.filter(({ end }) => end).map(({ id, end }) => [id, t(end === "stopped" ? "stopped" : "cutOff")]));
-  const entries = withCopy(layoutTranscript(messages.map(({ id, role, text }) => ({ id, role, text }))), live !== null).map((entry): Entry => {
+  const entries = withCopy(layoutTranscript(messages.map(toRichMessage)), running).map((entry): Entry => {
     const note = entry.kind === "text" ? notes.get(entry.id) : undefined;
     return note && entry.kind === "text" ? { ...entry, note } : entry;
   });
+  if (liveThinking) entries.push({ kind: "liveThinking", id: "live-thinking", text: liveThinking });
   if (live) entries.push({ kind: "live", id: "live", text: live });
-  else if (live === "") entries.push({ kind: "working", id: "working", name: t("working"), detail: "" });
+  if (!approval && (step || (live === "" && !liveThinking))) {
+    entries.push({
+      kind: "working",
+      id: "working",
+      name: step?.name ?? t("working"),
+      detail: step?.detail ?? "",
+      ...(step?.args !== undefined ? { args: step.args } : {}),
+    });
+  }
   if (error) entries.push({ kind: "problem", id: "problem", title: errorText(error.code), detail: error.message, retry: true });
   return entries;
 }
@@ -38,38 +71,75 @@ function Talk({ talk }: { talk: LocalConversation }) {
   const router = useRouter();
   const state = useStoreInSteps(talk.state);
   const services = useStore(providers);
+  const fallbackPolicy = useStore(defaultApprovalPolicy);
   const top = useBarInset();
   const wide = useWide();
   const list = useRef<TranscriptHandle>(null);
+  const composer = useRef<ComposerHandle>(null);
   const [foot, setFoot] = useState(LINE);
-  const [sheet, setSheet] = useState<"more" | "rename" | "model" | "remove" | null>(null);
+  const [sheet, setSheet] = useState<"more" | "rename" | "model" | "switch" | "remove" | null>(null);
   const entries = useMemo(() => localEntries(state), [state]);
-  const { chat, live } = state;
-  const busy = live !== null;
+  const { chat, live, liveThinking, step, approval } = state;
+  const otherWaiting = useOtherWaitingCount(PHONE, chat.id);
+  const busy = live !== null || liveThinking !== null || step !== null || approval !== null;
+  const policy = chat.approvalPolicy ?? fallbackPolicy;
   const close = () => setSheet(null);
   const maker = makerOf(chat.model.modelId);
   const more = { name: "more" as const, label: t("more"), onPress: () => setSheet("more") };
   return (
     <View style={{ flex: 1 }}>
-      <Screen bar={<Bar title={chat.title || t("untitled")} note={t("phone")} {...(wide ? { leave: null } : {})} right={<GlassGroup controls={wide ? [more] : [{ name: "compose", label: t("newTitle"), onPress: () => router.push(`/new?on=${PHONE}`) }, more]} />} />}>
+      <Screen bar={(
+        <Bar
+          title={chat.title || t("untitled")}
+          note={t("phone")}
+          titleChevron={!wide}
+          titleAlert={!wide && otherWaiting > 0}
+          onTitlePress={() => setSheet(wide ? "more" : "switch")}
+          {...(wide ? { leave: null } : {})}
+          right={<GlassGroup controls={wide ? [more] : [{ name: "compose", label: t("newTitle"), onPress: () => router.push(`/new?on=${PHONE}`) }, more]} />}
+        />
+      )}>
         <Body>
           <MediaProvider caller={null} scope="phone" sessionId={chat.id}>
-            <Transcript ref={list} entries={entries} top={top} bottom={foot} onRetry={() => void talk.retry()} />
+            <Transcript ref={list} entries={entries} top={top} bottom={foot} onRetry={() => void talk.retry()} onReuse={(text) => composer.current?.setText(text)} />
           </MediaProvider>
           <Dock onSize={setFoot}>
-            <Composer id={chat.id} expanded={sheet === "model"} placeholder={t("message")} disabled={busy} onSend={(text) => { list.current?.latest(); void talk.send(text); }} onStop={busy ? () => talk.stop() : undefined}>
-              {(short) => <Choice short={short} mark={maker ? <ServiceMark id={maker} size={15} color={c.ink2} /> : null} name={t("model")} label={chat.model.modelId} disabled={busy} onPress={() => setSheet("model")} />}
-            </Composer>
+            {approval ? (
+              <LocalDecision approval={approval} onDecide={(decision) => talk.decide(approval.requestId, decision)} />
+            ) : (
+              <Composer ref={composer} id={chat.id} expanded={sheet === "model"} placeholder={t("message")} disabled={busy} onSend={(text) => { list.current?.latest(); void talk.send(text); }} onStop={busy ? () => talk.stop() : undefined}>
+                {(short) => <Choice short={short} mark={maker ? <ServiceMark id={maker} size={15} color={c.ink2} /> : null} name={t("model")} label={chat.model.modelId} disabled={busy} onPress={() => setSheet("model")} />}
+              </Composer>
+            )}
           </Dock>
         </Body>
       </Screen>
+      {!wide ? (
+        <QuickSwitchSheet
+          open={sheet === "switch"}
+          currentMachineId={PHONE}
+          currentSessionId={chat.id}
+          onClose={close}
+          onNew={() => router.push(`/new?on=${PHONE}`)}
+        />
+      ) : null}
       <ModelSheet open={sheet === "model"} onClose={close} options={phoneModels(services)} selected={chat.model} empty={t("noModels")} onChoose={({ providerId, modelId }) => { close(); talk.choose({ providerId, modelId }); rememberModel({ providerId, modelId }); }} />
-      <Sheet open={sheet === "more"} title={chat.title || t("untitled")} onClose={close}>
+      <Sheet open={sheet === "more"} title={chat.title || t("untitled")} note={chat.model.modelId} onClose={close}>
+        <View style={{ paddingHorizontal: space.xl, paddingVertical: space.m, gap: space.s }}>
+          <Text style={[type.label, { color: c.ink2 }]}>{t("localApproval")}</Text>
+          <Segmented
+            label={t("localApproval")}
+            value={policy}
+            onChange={(next) => { talk.setApprovalPolicy(next); toast(t("permissionUpdatedToast")); }}
+            options={POLICIES.map((value) => ({ value, label: t(`approval_${value}`) }))}
+          />
+        </View>
+        <Row icon={chat.pinned ? "unpin" : "pin"} title={t(chat.pinned ? "unpin" : "pin")} onPress={() => { close(); const next = !chat.pinned; pinChat(chat.id, next); toast(t(next ? "pinnedToast" : "unpinnedToast")); }} />
         <Row icon="rename" title={t("rename")} onPress={() => setSheet("rename")} />
         <Row last danger icon="remove" title={t("deleteChat")} onPress={() => setSheet("remove")} />
       </Sheet>
-      <Confirm open={sheet === "remove"} title={t("deleteChat")} text={t("deleteChatConfirm")} action={t("deleteIt")} onClose={close} onConfirm={() => { router.dismissTo("/"); removeChat(chat.id); }} />
-      <RenameSheet open={sheet === "rename"} value={chat.title} onClose={close} onSave={(name) => renameChat(chat.id, name)} />
+      <Confirm open={sheet === "remove"} title={t("deleteChat")} text={t("deleteChatConfirm")} action={t("deleteIt")} onClose={close} onConfirm={() => { if (wide) router.replace("/"); else router.dismissTo("/"); removeChat(chat.id); toast(t("deletedToast")); }} />
+      <RenameSheet open={sheet === "rename"} value={chat.title} onClose={close} onSave={(name) => { renameChat(chat.id, name); toast(t("renamedToast")); }} />
     </View>
   );
 }

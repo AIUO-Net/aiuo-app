@@ -37,12 +37,12 @@ describe("one list over several machines", () => {
     expect(rows.map(({ session: { id } }) => id)).toEqual(["m1", "i1", "m2"]);
     expect(behind).toEqual(["mini"]);
   });
-  it("puts running work first and never hides it", () => {
+  it("puts running work first, then pinned sessions, and never hides either", () => {
     const { rows, behind } = mergeRecent([
-      { machineId: "a", sessions: [session("old-run", 1, "running"), session("a1", 20)], hasMore: true },
-      { machineId: "b", sessions: [session("b1", 25)], hasMore: false },
+      { machineId: "a", sessions: [session("old-run", 1, "running"), { ...session("old-pin", 2), pinned: true }, session("a1", 20)], hasMore: true },
+      { machineId: "b", sessions: [session("b1", 25), { ...session("b-pin", 5), pinned: true }], hasMore: false },
     ]);
-    expect(rows.map(({ session: { id } }) => id)).toEqual(["old-run", "b1", "a1"]);
+    expect(rows.map(({ session: { id } }) => id)).toEqual(["old-run", "b-pin", "old-pin", "b1", "a1"]);
     expect(behind).toEqual(["a"]);
   });
   it("handles machines without conversations", () => {
@@ -207,5 +207,44 @@ describe("what a conversation waits for", () => {
     const proposal = { approvalId: "a", kind: "plan" as const, title: "", question: "", markdown: "", permissionModes: [] };
     expect(stillWaiting(view({ waiting: "approval", proposal }), ["owner"])).toMatchObject({ waiting: "approval", proposal });
     expect(stillWaiting(view({ waiting: "approval" }), ["controller"])).toMatchObject({ waiting: "approval" });
+  });
+});
+
+describe("remote session management helpers", () => {
+  it("delegates organize, moveProject, fork, compact and delete to the link", async () => {
+    const calls: Array<[string, unknown[]]> = [];
+    const link = {
+      state: { get: () => ({ roles: ["owner"] }) },
+      listen: () => () => undefined,
+      noteWaiting: () => undefined,
+      call: async () => ({
+        session: { ...session("s", 1), revision: "rev-1" },
+        messages: { items: [], nextCursor: null },
+        liveText: null,
+        activeTurnId: null,
+        waiting: null,
+        queue: [],
+        modelLabel: null,
+      }),
+      organizeSession: async (...args: unknown[]) => { calls.push(["organize", args]); },
+      moveSessionProject: async (...args: unknown[]) => { calls.push(["moveProject", args]); },
+      forkSession: async (...args: unknown[]) => { calls.push(["fork", args]); return "s-fork"; },
+      compactSession: async (...args: unknown[]) => { calls.push(["compact", args]); return true; },
+      deleteSession: async (...args: unknown[]) => { calls.push(["delete", args]); },
+    } as unknown as MachineLink;
+    const talk = new RemoteConversation(link, "s");
+    await talk.refresh();
+    await talk.organize({ pinned: true });
+    await talk.moveProject("p1", "Project One");
+    expect(await talk.fork("Branch")).toBe("s-fork");
+    expect(await talk.compact()).toBe(true);
+    await talk.delete();
+    expect(calls).toEqual([
+      ["organize", ["s", "rev-1", { pinned: true }]],
+      ["moveProject", ["s", "p1", "Project One"]],
+      ["fork", ["s", "Branch"]],
+      ["compact", ["s"]],
+      ["delete", ["s"]],
+    ]);
   });
 });

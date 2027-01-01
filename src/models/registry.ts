@@ -3,30 +3,86 @@ import { fetch } from "expo/fetch";
 import { newId } from "@/lib/id";
 import { createStore } from "@/lib/store";
 import { readJson, secrets, writeJson } from "@/lib/storage";
+import { setRemoteCacheStore } from "@/machines/offline-cache";
 
 import { openChatStore } from "./chat-db";
-import { LocalConversation } from "./local-conversation";
+import { exportAllBackupJson, exportChatJson, exportChatMarkdown } from "./export";
+import { LocalConversation, type LocalDeps } from "./local-conversation";
+import { discoverMcpTools } from "./mcp";
 import { listModels, type StreamFetch } from "./service";
-import type { Chat, ModelRef, Provider } from "./types";
+import { fetchSkillFromUrl, parseSkillMarkdown } from "./skills";
+import { normalizeWorkspacePath } from "./tools";
+import type {
+  ApprovalPolicy,
+  Chat,
+  McpServerConfig,
+  McpToolInfo,
+  ModelRef,
+  Provider,
+  SkillRecord,
+  StorageStats,
+  WorkspaceFile,
+} from "./types";
 
 const PROVIDERS = "providers";
 const LAST_MODEL = "last-model";
+const MCP_SERVERS = "mcp-servers";
+const SKILLS = "skills";
+const APPROVAL_POLICY = "local-approval-policy";
+
 const keyOf = (id: string) => `provider.${id}`;
+const mcpKeyOf = (id: string) => `mcp.${id}`;
 const request = fetch as unknown as StreamFetch;
 
 export const providers = createStore<readonly Provider[]>(readJson<Provider[]>(PROVIDERS, []));
+export const mcpServers = createStore<readonly McpServerConfig[]>(readJson<McpServerConfig[]>(MCP_SERVERS, []));
+export const skills = createStore<readonly SkillRecord[]>(readJson<SkillRecord[]>(SKILLS, []));
+export const defaultApprovalPolicy = createStore<ApprovalPolicy>(readJson<ApprovalPolicy>(APPROVAL_POLICY, "tiered"));
+
 const store = openChatStore();
-/** Conversations of this phone, newest first, with whether an answer is being written. */
-export const chats = createStore<ReadonlyArray<Chat & { busy: boolean }>>([]);
+export const workspace = store.workspace;
+setRemoteCacheStore(store.remoteCache);
+
+export const workspaceFiles = createStore<readonly WorkspaceFile[]>(workspace.list());
+export function refreshWorkspaceFiles(): void {
+  workspaceFiles.set(workspace.list());
+}
+
+/** Active (non-archived) conversations of this phone, newest first. */
+export const chats = createStore<ReadonlyArray<Chat & { busy: boolean; waiting: boolean }>>([]);
+export const archivedChats = createStore<readonly Chat[]>([]);
 const open = new Map<string, LocalConversation>();
 
 function changed(): void {
-  chats.set(store.chats().map((chat) => ({ ...chat, busy: open.get(chat.id)?.busy ?? false })));
+  chats.set(store.chats({ archived: false }).map((chat) => {
+    const conv = open.get(chat.id);
+    return { ...chat, busy: conv?.busy ?? false, waiting: conv?.waitingApproval ?? false };
+  }));
+  archivedChats.set(store.chats({ archived: true }));
 }
 changed();
 
 const findProvider = (id: string) => providers.get().find((provider) => provider.id === id) ?? null;
-const deps = { store, fetch: request, provider: findProvider, key: async (id: string) => await secrets.get(keyOf(id)) ?? "", changed };
+const deps: LocalDeps = {
+  store,
+  fetch: request,
+  provider: findProvider,
+  key: async (id: string) => await secrets.get(keyOf(id)) ?? "",
+  changed,
+  agent: {
+    workspace,
+    mcpServers: () => mcpServers.get(),
+    mcpSecret: async (id: string) => await secrets.get(mcpKeyOf(id)) ?? "",
+    skills: () => skills.get(),
+    defaultApprovalPolicy: () => defaultApprovalPolicy.get(),
+    onWorkspaceChanged: refreshWorkspaceFiles,
+  },
+};
+
+export function setDefaultApprovalPolicy(policy: ApprovalPolicy): void {
+  writeJson(APPROVAL_POLICY, policy);
+  defaultApprovalPolicy.set(policy);
+}
 
 export async function saveProvider(provider: Provider, key: string | null): Promise<void> {
   if (key !== null) await secrets.set(keyOf(provider.id), key);
@@ -47,6 +103,151 @@ export async function removeProvider(id: string): Promise<void> {
 export async function fetchModels(service: Pick<Provider, "id" | "protocol" | "baseUrl">, key: string | null): Promise<string[]> {
   return listModels(request, service, key ?? await deps.key(service.id));
 }
+
+// ── Workspace Files ──────────────────────────────────────────────────────────
+
+export function saveWorkspaceFile(rawPath: string, content: string): WorkspaceFile | null {
+  const clean = normalizeWorkspacePath(rawPath);
+  if (!clean) return null;
+  const saved = workspace.write(clean, content);
+  refreshWorkspaceFiles();
+  return saved;
+}
+
+export function deleteWorkspaceFile(path: string): boolean {
+  const removed = workspace.remove(path);
+  refreshWorkspaceFiles();
+  return removed;
+}
+
+// ── Storage Maintenance & Export ─────────────────────────────────────────────
+
+export function localStorageStats(): StorageStats {
+  return store.stats!();
+}
+
+export function pruneLocalToolResults(maxChars = 600): number {
+  const count = store.pruneToolResults!(maxChars);
+  // Reload open conversations so pruned tool payloads stay in sync.
+  open.clear();
+  changed();
+  return count;
+}
+
+export function clearLocalWorkspace(): number {
+  const count = store.clearWorkspace!();
+  refreshWorkspaceFiles();
+  return count;
+}
+
+export function clearOfflineRemoteCache(): number {
+  return store.clearRemoteCache!();
+}
+
+export function exportLocalChatMarkdown(chatId: string): string | null {
+  const chat = store.chat(chatId);
+  if (!chat) return null;
+  return exportChatMarkdown(chat, store.messages(chatId));
+}
+
+export function exportLocalChatJson(chatId: string): string | null {
+  const chat = store.chat(chatId);
+  if (!chat) return null;
+  return exportChatJson(chat, store.messages(chatId));
+}
+
+export function exportAllLocalBackup(): string {
+  return exportAllBackupJson(store, workspace.list());
+}
+
+// ── MCP Servers ──────────────────────────────────────────────────────────────
+
+export async function saveMcpServer(server: McpServerConfig, secret: string | null): Promise<void> {
+  if (secret !== null) {
+    if (secret.trim()) await secrets.set(mcpKeyOf(server.id), secret.trim());
+    else await secrets.remove(mcpKeyOf(server.id));
+  }
+  const exists = mcpServers.get().some((entry) => entry.id === server.id);
+  const next = exists
+    ? mcpServers.get().map((entry) => (entry.id === server.id ? server : entry))
+    : [...mcpServers.get(), server];
+  writeJson(MCP_SERVERS, next);
+  mcpServers.set(next);
+}
+
+export async function removeMcpServer(id: string): Promise<void> {
+  const next = mcpServers.get().filter((entry) => entry.id !== id);
+  writeJson(MCP_SERVERS, next);
+  mcpServers.set(next);
+  await secrets.remove(mcpKeyOf(id));
+}
+
+export function toggleMcpServer(id: string, enabled: boolean): void {
+  const next = mcpServers.get().map((entry) => (entry.id === id ? { ...entry, enabled } : entry));
+  writeJson(MCP_SERVERS, next);
+  mcpServers.set(next);
+}
+
+export async function testMcpServer(
+  server: Pick<McpServerConfig, "id" | "url" | "transport" | "headerName">,
+  secret: string | null,
+): Promise<McpToolInfo[]> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 20_000);
+  try {
+    const token = secret !== null ? secret : (await secrets.get(mcpKeyOf(server.id)) ?? "");
+    return await discoverMcpTools(request, server, token, controller.signal);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// ── Skills (SKILL.md) ────────────────────────────────────────────────────────
+
+export function saveSkill(input: { id?: string; raw: string; sourceUrl?: string; enabled?: boolean }): SkillRecord {
+  const existing = input.id ? skills.get().find((s) => s.id === input.id) : undefined;
+  const parsed = parseSkillMarkdown(input.raw, existing?.name || "untitled-skill");
+  const record: SkillRecord = {
+    id: existing?.id ?? input.id ?? newId(),
+    name: parsed.name,
+    description: parsed.description,
+    content: parsed.content,
+    raw: parsed.raw,
+    ...(input.sourceUrl ?? existing?.sourceUrl ? { sourceUrl: input.sourceUrl ?? existing?.sourceUrl } : {}),
+    enabled: input.enabled ?? existing?.enabled ?? true,
+    updatedAt: Date.now(),
+  };
+  const next = existing
+    ? skills.get().map((entry) => (entry.id === record.id ? record : entry))
+    : [record, ...skills.get()];
+  writeJson(SKILLS, next);
+  skills.set(next);
+  return record;
+}
+
+export function removeSkill(id: string): void {
+  const next = skills.get().filter((entry) => entry.id !== id);
+  writeJson(SKILLS, next);
+  skills.set(next);
+}
+
+export function toggleSkill(id: string, enabled: boolean): void {
+  const next = skills.get().map((entry) => (entry.id === id ? { ...entry, enabled } : entry));
+  writeJson(SKILLS, next);
+  skills.set(next);
+}
+
+export async function importSkillUrl(url: string): Promise<{ name: string; description: string; content: string; raw: string; url: string }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15_000);
+  try {
+    return await fetchSkillFromUrl(request, url, controller.signal);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// ── Phone Conversations ──────────────────────────────────────────────────────
 
 const offered = ({ providerId, modelId }: ModelRef) => findProvider(providerId)?.models.includes(modelId) ?? false;
 
@@ -81,11 +282,49 @@ export function renameChat(id: string, title: string): void {
   openChat(id)?.rename(title);
 }
 
+export function pinChat(id: string, pinned: boolean): void {
+  openChat(id)?.pin(pinned);
+}
+
+export function archiveChat(id: string, archived: boolean): void {
+  const known = open.get(id);
+  if (known) {
+    known.archive(archived);
+  } else {
+    store.archive?.(id, archived);
+    changed();
+  }
+}
+
+export function forkChat(id: string): string | null {
+  const targetId = newId();
+  const forked = store.fork?.(id, targetId);
+  if (!forked) return null;
+  changed();
+  return forked.id;
+}
+
 export function removeChat(id: string): void {
   open.get(id)?.dispose();
   open.delete(id);
   store.remove(id);
   changed();
+}
+
+/** Search local phone chats by title and message body, returning a snippet for body matches. */
+export function searchLocalChats(query: string): Array<{ chat: Chat & { busy: boolean; waiting: boolean }; snippet?: string }> {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return [];
+  const list = chats.get();
+  const bodyHits = new Map((store.searchMessages?.(query) ?? []).map(({ chatId, snippet }) => [chatId, snippet]));
+  const matched: Array<{ chat: Chat & { busy: boolean; waiting: boolean }; snippet?: string }> = [];
+  for (const chat of list) {
+    const snippet = bodyHits.get(chat.id);
+    if (chat.title.toLowerCase().includes(needle) || snippet !== undefined) {
+      matched.push(snippet !== undefined ? { chat, snippet } : { chat });
+    }
+  }
+  return matched;
 }
 
 /** Every model this phone can call, for a picker. */

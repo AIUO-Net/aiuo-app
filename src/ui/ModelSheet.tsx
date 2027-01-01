@@ -1,5 +1,5 @@
 import * as Haptics from "expo-haptics";
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, FlatList, PanResponder, Text, View } from "react-native";
 import Animated, { useAnimatedStyle, useReducedMotion, withTiming } from "react-native-reanimated";
 
@@ -192,6 +192,7 @@ export function ModelSheet({ open, onClose, options, selected, problem, onRetry,
 }) {
   const { c } = useTheme();
   const [query, setQuery] = useState("");
+  useEffect(() => { if (!open) setQuery(""); }, [open]);
   const found = useMemo(() => {
     const text = query.trim().toLowerCase();
     return (options ?? []).filter(({ label, modelId, providerLabel }) => [label, modelId, providerLabel].some((value) => value.toLowerCase().includes(text)));

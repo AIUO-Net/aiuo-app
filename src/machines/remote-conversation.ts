@@ -6,6 +6,7 @@ import type { MachineLink } from "./link";
 import { waitingOf } from "./link";
 import { LiveText, type TextUpdate } from "./live-text";
 import { mergeSnapshotItems, richMessageFromItem, summarizeToolArgs, type RacpItemLike, type RichMessage } from "./messages";
+import { getRemoteCacheStore, type RemoteCacheStore } from "./offline-cache";
 
 const REFRESH_MS = 120;
 /** Before a conversation that could not be read at all is asked for again. */
@@ -25,6 +26,10 @@ export type ConversationState = {
   /** The tool at work now. */
   step: LiveStep | null;
   pending: readonly Pending[];
+  /** True while showing an offline cached copy before the computer reconnects. */
+  offlineCache?: boolean;
+  cachedTitle?: string;
+  cachedAt?: number;
 };
 
 /** Model services say `NOT_FOUND` too, about an address or a model; what is missing on a computer was deleted there. */
@@ -51,10 +56,35 @@ export class RemoteConversation {
   /** How often the newest page had lost touch with what was known. */
   private gaps = 0;
 
-  constructor(private readonly link: MachineLink, readonly sessionId: string) {}
+  constructor(private readonly link: MachineLink, readonly sessionId: string, private readonly cacheOverride?: RemoteCacheStore | null) {}
+
+  private cache(): RemoteCacheStore | null {
+    return this.cacheOverride !== undefined ? this.cacheOverride : getRemoteCacheStore();
+  }
+
+  private hydrateFromCache(): boolean {
+    const machineId = this.link.machine?.id;
+    const store = this.cache();
+    if (!machineId || !store) return false;
+    const cached = store.get(machineId, this.sessionId);
+    if (!cached || !cached.messages.length) return false;
+    this.state.set((state) => ({
+      ...state,
+      phase: "ready",
+      messages: cached.messages,
+      hasOlder: false,
+      offlineCache: true,
+      cachedTitle: cached.title,
+      cachedAt: cached.updatedAt,
+    }));
+    return true;
+  }
 
   open(): () => void {
     this.leave = this.link.listen(this.sessionId, (event) => this.hear(event));
+    if (this.link.state?.get?.().status !== "online") {
+      this.hydrateFromCache();
+    }
     void this.refresh();
     return () => {
       this.leave?.();
@@ -94,23 +124,47 @@ export class RemoteConversation {
       this.live.settle(mark, liveText);
       this.liveThinking.settle(thinkingMark, liveThinkingSeen);
       this.link.noteWaiting(this.sessionId, waitingOf(view));
+      let latestMessages: RichMessage[] = [];
       this.state.set((state) => {
         const messages = this.follow(state, pageItems, snapshot ? snapshot.hasMoreHistory : view.messages.nextCursor !== null);
+        latestMessages = messages;
         const hasOlder = this.richMode
           ? this.richHasMore
           : (this.olderCursor === undefined ? view.messages.nextCursor : this.olderCursor) !== null;
         return {
           ...state, phase: "ready", view, messages, hasOlder,
+          offlineCache: false,
           live: this.live.text,
           liveThinking: this.liveThinking.text && this.liveThinking.text.trim() ? this.liveThinking.text : null,
           step: view.activeTurnId ? state.step : null,
           pending: unrecorded(state.pending, messages, view),
         };
       });
+      const machineId = this.link.machine?.id;
+      const cacheStore = this.cache();
+      if (machineId && cacheStore && latestMessages.length) {
+        try {
+          cacheStore.put({
+            machineId,
+            sessionId: this.sessionId,
+            title: view.session.title,
+            ...(view.session.projectLabel ? { projectLabel: view.session.projectLabel } : {}),
+            messages: latestMessages,
+            updatedAt: Date.now(),
+          });
+        } catch {
+          // Cache write failures must never disturb live remote conversations.
+        }
+      }
     } catch (error) {
-      if (errorCode(error) === "GONE") this.state.set((state) => ({ ...state, phase: "gone" }));
-      // What is on screen waits for the next event. An empty screen would wait forever.
-      else if (this.leave && this.state.get().phase === "loading") this.schedule(AGAIN_MS);
+      if (errorCode(error) === "GONE") {
+        const machineId = this.link.machine?.id;
+        if (machineId) this.cache()?.remove(machineId, this.sessionId);
+        this.state.set((state) => ({ ...state, phase: "gone", offlineCache: false }));
+      } else if (this.leave && this.state.get().phase === "loading") {
+        this.hydrateFromCache();
+        this.schedule(AGAIN_MS);
+      }
     } finally {
       this.reading = false;
       if (this.readAgain) { this.readAgain = false; this.schedule(); }
@@ -223,7 +277,23 @@ export class RemoteConversation {
 
   organize(change: { name: string } | { pinned: boolean } | { archived: boolean }): Promise<void> {
     const revision = this.state.get().view?.session.revision ?? "";
-    return this.settling(this.link.call("session/organize", { sessionId: this.sessionId, revision, ...change }, { idempotencyKey: newId() }));
+    return this.settling(this.link.organizeSession(this.sessionId, revision, change));
+  }
+
+  delete(): Promise<void> {
+    return this.link.deleteSession(this.sessionId);
+  }
+
+  moveProject(projectId: string | null, projectLabel?: string | null): Promise<void> {
+    return this.settling(this.link.moveSessionProject(this.sessionId, projectId, projectLabel));
+  }
+
+  fork(title?: string): Promise<string> {
+    return this.link.forkSession(this.sessionId, title);
+  }
+
+  compact(): Promise<boolean> {
+    return this.link.compactSession(this.sessionId);
   }
 
   private async settling(work: Promise<unknown>): Promise<void> {

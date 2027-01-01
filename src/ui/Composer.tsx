@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import * as Haptics from "expo-haptics";
+import { useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
 import { Keyboard, LayoutAnimation, Platform, Pressable, Text, TextInput, View, type TextInputInstance } from "react-native";
 import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import Animated, { interpolate, useAnimatedStyle } from "react-native-reanimated";
@@ -82,14 +83,16 @@ function RoundButton({ icon, label, onPress, disabled, quiet }: { icon: IconName
 /** Unsent text outlives its screen, not the app. */
 const drafts = new Map<string, string>();
 
+export type ComposerHandle = { setText(text: string): void; focus(): void };
+
 /**
  * ChatGPT-style floating composer:
  * - At rest (unfocused, empty): a single clean pill with placeholder + send/stop button; model controls stay hidden.
  * - On focus / draft / active picker: smoothly unfolds a second toolbar row below the input for model & reasoning controls.
  */
-export function Composer({ id, placeholder, onSend, onStop, disabled, autoFocus, expanded, children }: {
-  id: string; placeholder: string; /** Resolve with `false` to give the text back. */
-  onSend(text: string): unknown; onStop?: (() => void) | undefined; disabled?: boolean; autoFocus?: boolean; expanded?: boolean; children?(short: boolean): ReactNode;
+export function Composer({ ref, id, placeholder, onSend, onStop, onOpenChange, disabled, autoFocus, expanded, children }: {
+  ref?: Ref<ComposerHandle>; id: string; placeholder: string; /** Resolve with `false` to give the text back. */
+  onSend(text: string): unknown; onStop?: (() => void) | undefined; onOpenChange?(open: boolean): void; disabled?: boolean; autoFocus?: boolean; expanded?: boolean; children?(short: boolean): ReactNode;
 }) {
   const { c } = useTheme();
   const look = useFieldLook();
@@ -105,15 +108,36 @@ export function Composer({ id, placeholder, onSend, onStop, disabled, autoFocus,
   const low = useLow();
   const open = focused || text !== "" || Boolean(expanded);
   const change = (next: string) => { setText(next); if (next) drafts.set(id, next); else drafts.delete(id); };
+  useEffect(() => { onOpenChange?.(open); }, [onOpenChange, open]);
+  useImperativeHandle(ref, () => ({
+    setText(next: string) {
+      LayoutAnimation.configureNext(EXPAND_ANIM);
+      change(next);
+      input.current?.focus();
+    },
+    focus() {
+      input.current?.focus();
+    },
+  }), [id]);
   const ready = text.trim() !== "" && !disabled;
+  const toolbar = children?.(false);
+  const hasExtra = Boolean(toolbar);
+  const extra = open ? toolbar : null;
+  const twoRows = open && (hasExtra || text !== "");
+  const animateIfChanging = (nextFocused: boolean) => {
+    const nextOpen = nextFocused || text !== "" || Boolean(expanded);
+    const nextTwoRows = nextOpen && (hasExtra || text !== "");
+    if (nextTwoRows !== twoRows) LayoutAnimation.configureNext(EXPAND_ANIM);
+  };
   const send = async () => {
     const message = text.trim();
-    LayoutAnimation.configureNext(EXPAND_ANIM);
+    if (!message || disabled) return;
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    if (!hasExtra && !focused && !expanded) LayoutAnimation.configureNext(EXPAND_ANIM);
     change("");
     if (await onSend(message) === false) change(message);
   };
-  const extra = open ? children?.(false) : null;
-  const twoRows = open && (Boolean(extra) || text !== "");
+  const stop = onStop ? () => { void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium); onStop(); } : undefined;
 
   return (
     <View style={twoRows ? { paddingBottom: 9 } : { flexDirection: "row", alignItems: "center", minHeight: LINE, paddingRight: 9 }}>
@@ -126,8 +150,8 @@ export function Composer({ id, placeholder, onSend, onStop, disabled, autoFocus,
         onChangeText={change}
         multiline
         autoFocus={autoFocus}
-        onFocus={() => { LayoutAnimation.configureNext(EXPAND_ANIM); setFocused(true); }}
-        onBlur={() => { LayoutAnimation.configureNext(EXPAND_ANIM); setFocused(false); }}
+        onFocus={() => { animateIfChanging(true); setFocused(true); }}
+        onBlur={() => { animateIfChanging(false); setFocused(false); }}
         textAlignVertical={twoRows ? "top" : "center"}
         style={twoRows
           ? { width: "100%", minWidth: 0, minHeight: 44, maxHeight: low ? 84 : 172, paddingLeft: 18, paddingRight: 16, paddingTop: 14, paddingBottom: 8, color: c.ink, fontSize: 16, lineHeight: 22 }
@@ -144,8 +168,8 @@ export function Composer({ id, placeholder, onSend, onStop, disabled, autoFocus,
           </View>
         ) : null}
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.s }}>
-          {onStop ? <RoundButton icon="stop" label={t("stop")} onPress={onStop} quiet={text.trim() !== ""} /> : null}
-          {onStop && !text.trim() ? null : <RoundButton icon="send" label={t("send")} disabled={!ready} onPress={() => void send()} />}
+          {stop ? <RoundButton icon="stop" label={t("stop")} onPress={stop} quiet={text.trim() !== ""} /> : null}
+          {stop && !text.trim() ? null : <RoundButton icon="send" label={t("send")} disabled={!ready} onPress={() => void send()} />}
         </View>
       </View>
     </View>

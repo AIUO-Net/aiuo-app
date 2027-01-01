@@ -1,12 +1,26 @@
-import { ServiceError, chatRequest, eventData, modelsRequest, readModels, readPiece, serviceError, type Turn } from "./protocol";
-import type { Provider } from "./types";
+import {
+  ServiceError,
+  StreamAccumulator,
+  chatRequest,
+  eventData,
+  modelsRequest,
+  readModels,
+  serviceError,
+  type ChatRequestOptions,
+  type Turn,
+} from "./protocol";
+import type { Provider, ToolCall } from "./types";
 
 /** The part of `fetch` used here; the platform's must stream response bodies. */
 export type StreamFetch = (url: string, init: { method: string; headers: Record<string, string>; body?: string; signal?: AbortSignal }) => Promise<{
-  ok: boolean; status: number; text(): Promise<string>; body: ReadableStream<Uint8Array> | null;
+  ok: boolean;
+  status: number;
+  headers?: { get?(name: string): string | null };
+  text(): Promise<string>;
+  body: ReadableStream<Uint8Array> | null;
 }>;
 
-async function* chunks(body: ReadableStream<Uint8Array>): AsyncGenerator<Uint8Array> {
+export async function* streamChunks(body: ReadableStream<Uint8Array>): AsyncGenerator<Uint8Array> {
   const reader = body.getReader();
   try {
     for (;;) {
@@ -33,25 +47,72 @@ export async function listModels(fetch: StreamFetch, service: Pick<Provider, "pr
   }
 }
 
-/** Stream one answer. Resolves with how it ended; rejects with a `ServiceError`. */
-export async function streamAnswer(
-  fetch: StreamFetch, provider: Provider, key: string, model: string, turns: readonly Turn[],
-  options: { signal: AbortSignal; onText(text: string): void },
-): Promise<"stop" | "length"> {
-  const { url, headers, body } = chatRequest(provider, key, model, turns);
-  let end: "stop" | "length" = "stop";
+export type StreamTurnResult = {
+  end: "stop" | "length" | "tool_calls";
+  text: string;
+  thinking: string;
+  toolCalls: ToolCall[];
+};
+
+/** Stream one model turn, including text, optional thinking, and any tool calls. */
+export async function streamTurn(
+  fetch: StreamFetch,
+  provider: Provider,
+  key: string,
+  model: string,
+  turns: readonly Turn[],
+  options: {
+    signal: AbortSignal;
+    system?: string;
+    tools?: ChatRequestOptions["tools"];
+    onText?(text: string): void;
+    onThinking?(thinking: string): void;
+  },
+): Promise<StreamTurnResult> {
+  const { url, headers, body } = chatRequest(provider, key, model, turns, {
+    ...(options.system ? { system: options.system } : {}),
+    ...(options.tools?.length ? { tools: options.tools } : {}),
+  });
+  const acc = new StreamAccumulator();
+  let text = "";
+  let thinking = "";
+  let end: "stop" | "length" | "tool_calls" = "stop";
   try {
     const response = await fetch(url, { method: "POST", headers, body: body!, signal: options.signal });
     if (!response.ok || !response.body) throw serviceError(response.status, await response.text());
-    for await (const data of eventData(chunks(response.body))) {
-      const piece = readPiece(provider.protocol, data);
-      if (piece.text) options.onText(piece.text);
-      if (piece.end === "length") end = "length";
-      // Some services keep the connection open after the last event.
-      if (piece.end === "stop") break;
+    for await (const data of eventData(streamChunks(response.body))) {
+      const delta = acc.push(provider.protocol, data);
+      if (delta.text) {
+        text += delta.text;
+        options.onText?.(delta.text);
+      }
+      if (delta.thinking) {
+        thinking += delta.thinking;
+        options.onThinking?.(delta.thinking);
+      }
+      if (delta.end === "length") end = "length";
+      if (delta.end === "stop" || delta.end === "tool_calls") {
+        end = delta.end;
+        break;
+      }
     }
-    return end;
+    const toolCalls = acc.toolCalls();
+    if (toolCalls.length && end === "stop") end = "tool_calls";
+    return { end, text, thinking, toolCalls };
   } catch (error) {
     throw unreachable(error);
   }
+}
+
+/** Stream one plain text answer. Kept for simple callers; resolves with how it ended. */
+export async function streamAnswer(
+  fetch: StreamFetch,
+  provider: Provider,
+  key: string,
+  model: string,
+  turns: readonly Turn[],
+  options: { signal: AbortSignal; onText(text: string): void },
+): Promise<"stop" | "length"> {
+  const res = await streamTurn(fetch, provider, key, model, turns, options);
+  return res.end === "length" ? "length" : "stop";
 }

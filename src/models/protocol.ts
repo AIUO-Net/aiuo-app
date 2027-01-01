@@ -1,6 +1,6 @@
 import { typedAddress } from "@/lib/address";
 
-import type { ChatRole, Protocol, Provider } from "./types";
+import type { ChatRole, Protocol, Provider, ToolCall, ToolDef } from "./types";
 
 const ANTHROPIC_VERSION = "2023-06-01";
 const MAX_OUTPUT_TOKENS = 8_192;
@@ -16,7 +16,19 @@ export class ServiceError extends Error {
 
 type Request = { url: string; headers: Record<string, string>; body?: string };
 type Service = Pick<Provider, "protocol" | "baseUrl">;
-export type Turn = { role: ChatRole; text: string };
+export type Turn = {
+  role: ChatRole;
+  text: string;
+  toolCalls?: ToolCall[];
+  toolCallId?: string;
+  toolName?: string;
+  failed?: boolean;
+};
+
+export type ChatRequestOptions = {
+  system?: string;
+  tools?: readonly ToolDef[];
+};
 
 /** Whether an address stays on the user's own network, where plain HTTP is common. */
 export function isPrivateHost(host: string): boolean {
@@ -60,13 +72,92 @@ export function readModels(body: unknown): string[] {
   return [...new Set(ids)];
 }
 
-export function chatRequest(service: Service, key: string, model: string, turns: readonly Turn[]): Request {
-  const messages = turns.map(({ role, text }) => ({ role, content: text }));
+function serializeOpenAiMessages(turns: readonly Turn[], system?: string): Array<Record<string, unknown>> {
+  const out: Array<Record<string, unknown>> = [];
+  if (system?.trim()) out.push({ role: "system", content: system });
+  for (const turn of turns) {
+    if (turn.role === "user") {
+      out.push({ role: "user", content: turn.text });
+    } else if (turn.role === "assistant") {
+      if (turn.toolCalls?.length) {
+        out.push({
+          role: "assistant",
+          content: turn.text || null,
+          tool_calls: turn.toolCalls.map((call) => ({
+            id: call.id,
+            type: "function",
+            function: { name: call.name, arguments: JSON.stringify(call.arguments ?? {}) },
+          })),
+        });
+      } else {
+        out.push({ role: "assistant", content: turn.text });
+      }
+    } else if (turn.role === "tool" && turn.toolCallId) {
+      out.push({ role: "tool", tool_call_id: turn.toolCallId, content: turn.text });
+    }
+  }
+  return out;
+}
+
+function serializeAnthropicMessages(turns: readonly Turn[]): Array<Record<string, unknown>> {
+  const out: Array<Record<string, unknown>> = [];
+  for (let i = 0; i < turns.length;) {
+    const turn = turns[i]!;
+    if (turn.role === "tool") {
+      // Anthropic requires consecutive tool_result blocks to be grouped into a single user message.
+      const blocks: Array<Record<string, unknown>> = [];
+      while (i < turns.length && turns[i]!.role === "tool") {
+        const current = turns[i]!;
+        if (current.toolCallId) {
+          blocks.push({
+            type: "tool_result",
+            tool_use_id: current.toolCallId,
+            content: current.text,
+            ...(current.failed ? { is_error: true } : {}),
+          });
+        }
+        i += 1;
+      }
+      if (blocks.length) out.push({ role: "user", content: blocks });
+      continue;
+    }
+    if (turn.role === "assistant" && turn.toolCalls?.length) {
+      const blocks: Array<Record<string, unknown>> = [];
+      if (turn.text) blocks.push({ type: "text", text: turn.text });
+      for (const call of turn.toolCalls) {
+        blocks.push({ type: "tool_use", id: call.id, name: call.name, input: call.arguments ?? {} });
+      }
+      out.push({ role: "assistant", content: blocks });
+    } else {
+      out.push({ role: turn.role, content: turn.text });
+    }
+    i += 1;
+  }
+  return out;
+}
+
+export function chatRequest(service: Service, key: string, model: string, turns: readonly Turn[], options?: ChatRequestOptions): Request {
   const anthropic = service.protocol === "anthropic";
+  const tools = options?.tools?.length ? options.tools : undefined;
+  const payload: Record<string, unknown> = anthropic
+    ? {
+      model,
+      messages: serializeAnthropicMessages(turns),
+      stream: true,
+      max_tokens: MAX_OUTPUT_TOKENS,
+      ...(options?.system?.trim() ? { system: options.system } : {}),
+      ...(tools ? { tools: tools.map(({ name, description, parameters }) => ({ name, description, input_schema: parameters })) } : {}),
+    }
+    : {
+      model,
+      messages: serializeOpenAiMessages(turns, options?.system),
+      stream: true,
+      ...(tools ? { tools: tools.map(({ name, description, parameters }) => ({ type: "function", function: { name, description, parameters } })) } : {}),
+    };
   return {
     url: endpoint(service, anthropic ? "/messages" : "/chat/completions"),
     headers: { ...headers(service.protocol, key), "Content-Type": "application/json", Accept: "text/event-stream" },
-    body: JSON.stringify({ model, messages, stream: true, ...(anthropic ? { max_tokens: MAX_OUTPUT_TOKENS } : {}) }),
+    body: JSON.stringify(payload),
   };
 }
 
@@ -106,6 +197,133 @@ export function readPiece(protocol: Protocol, data: string): Piece {
   const [choice] = (event.choices ?? []) as Array<{ delta?: { content?: unknown }; finish_reason?: string | null }>;
   const text = typeof choice?.delta?.content === "string" ? choice.delta.content : undefined;
   return { ...(text ? { text } : {}), ...(choice?.finish_reason === "length" ? { end: "length" as const } : {}) };
+}
+
+type PendingToolCall = { id: string; name: string; rawArgs: string; initialInput?: Record<string, unknown> };
+
+export type StreamDelta = {
+  text?: string;
+  thinking?: string;
+  end?: "stop" | "length" | "tool_calls";
+};
+
+function parseToolArgs(raw: string, fallback?: Record<string, unknown>): Record<string, unknown> {
+  const trimmed = raw.trim();
+  if (!trimmed) return fallback ?? {};
+  try {
+    const parsed = JSON.parse(trimmed);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : { value: parsed };
+  } catch {
+    return { _raw: trimmed };
+  }
+}
+
+/**
+ * Accumulates streamed text, thinking, and incremental tool-call fragments across
+ * both OpenAI Chat Completions and Anthropic Messages SSE streams.
+ */
+export class StreamAccumulator {
+  private readonly pending = new Map<number, PendingToolCall>();
+  private finish: "stop" | "length" | "tool_calls" | null = null;
+
+  push(protocol: Protocol, data: string): StreamDelta {
+    if (data === "[DONE]") return { end: this.finish ?? (this.pending.size ? "tool_calls" : "stop") };
+    let event: Record<string, unknown>;
+    try {
+      event = JSON.parse(data) as Record<string, unknown>;
+    } catch {
+      return {};
+    }
+    if (event.error) throw serviceError(500, data);
+
+    if (protocol === "anthropic") {
+      if (event.type === "content_block_start") {
+        const idx = typeof event.index === "number" ? event.index : this.pending.size;
+        const block = event.content_block as { type?: string; id?: string; name?: string; input?: unknown } | undefined;
+        if (block?.type === "tool_use" && block.name) {
+          const initialInput = block.input && typeof block.input === "object" && !Array.isArray(block.input)
+            ? (block.input as Record<string, unknown>)
+            : undefined;
+          this.pending.set(idx, {
+            id: block.id || `tool_${idx}`,
+            name: block.name,
+            rawArgs: "",
+            ...(initialInput && Object.keys(initialInput).length ? { initialInput } : {}),
+          });
+        }
+        return {};
+      }
+      if (event.type === "content_block_delta") {
+        const idx = typeof event.index === "number" ? event.index : 0;
+        const delta = event.delta as { type?: string; text?: string; thinking?: string; partial_json?: string } | undefined;
+        if (delta?.type === "text_delta" && delta.text) return { text: delta.text };
+        if (delta?.type === "thinking_delta" && delta.thinking) return { thinking: delta.thinking };
+        if (delta?.type === "input_json_delta" && typeof delta.partial_json === "string") {
+          const entry = this.pending.get(idx);
+          if (entry) entry.rawArgs += delta.partial_json;
+        }
+        return {};
+      }
+      if (event.type === "message_delta") {
+        const stopReason = (event.delta as { stop_reason?: string } | undefined)?.stop_reason;
+        if (stopReason === "max_tokens") this.finish = "length";
+        else if (stopReason === "tool_use") this.finish = "tool_calls";
+        return this.finish === "length" ? { end: "length" } : {};
+      }
+      if (event.type === "message_stop") {
+        return { end: this.finish ?? (this.pending.size ? "tool_calls" : "stop") };
+      }
+      return {};
+    }
+
+    const [choice] = (event.choices ?? []) as Array<{
+      delta?: {
+        content?: unknown;
+        reasoning_content?: unknown;
+        reasoning?: unknown;
+        tool_calls?: Array<{ index?: number; id?: string; function?: { name?: string; arguments?: string } }>;
+      };
+      finish_reason?: string | null;
+    }>;
+    if (!choice) return {};
+    const delta = choice.delta;
+    if (Array.isArray(delta?.tool_calls)) {
+      for (const tc of delta.tool_calls) {
+        const idx = typeof tc.index === "number" ? tc.index : this.pending.size;
+        const existing = this.pending.get(idx) ?? { id: tc.id || `call_${idx}`, name: "", rawArgs: "" };
+        if (tc.id) existing.id = tc.id;
+        if (tc.function?.name) existing.name += tc.function.name;
+        if (typeof tc.function?.arguments === "string") existing.rawArgs += tc.function.arguments;
+        this.pending.set(idx, existing);
+      }
+    }
+    const out: StreamDelta = {};
+    if (typeof delta?.content === "string" && delta.content) out.text = delta.content;
+    const thought = typeof delta?.reasoning_content === "string"
+      ? delta.reasoning_content
+      : typeof delta?.reasoning === "string"
+        ? delta.reasoning
+        : "";
+    if (thought) out.thinking = thought;
+    if (choice.finish_reason === "length") {
+      this.finish = "length";
+      out.end = "length";
+    } else if (choice.finish_reason === "tool_calls" || choice.finish_reason === "function_call") {
+      this.finish = "tool_calls";
+    }
+    return out;
+  }
+
+  toolCalls(): ToolCall[] {
+    return [...this.pending.entries()]
+      .sort(([a], [b]) => a - b)
+      .filter(([, entry]) => entry.name.trim() !== "")
+      .map(([, entry]) => ({
+        id: entry.id,
+        name: entry.name.trim(),
+        arguments: parseToolArgs(entry.rawArgs, entry.initialInput),
+      }));
+  }
 }
 
 /** The `data:` payloads of a server-sent event stream, however its bytes are cut. */
