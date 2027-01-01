@@ -1,4 +1,7 @@
 import { t } from "@/i18n";
+import { sortByOrder } from "@/lib/place-order";
+import { readJson, writeJson } from "@/lib/storage";
+import { createStore } from "@/lib/store";
 import { useStore } from "@/lib/use-store";
 import { machines } from "@/machines/registry";
 import { useLinkStates } from "@/machines/use-links";
@@ -9,11 +12,29 @@ import type { Place } from "./Places";
 /** The phone runs conversations too, so it stands beside the computers. */
 export const PHONE = "phone";
 
+const ORDER_KEY = "placeOrder";
+const placeOrder = createStore<readonly string[]>(readJson<string[]>(ORDER_KEY, []));
+
+/** Persist the user's preferred order for the top machine/place strip. */
+export function reorderPlaces(ids: readonly string[]): void {
+  const seen = new Set<string>();
+  const next: string[] = [];
+  for (const id of ids) {
+    if (!seen.has(id)) {
+      seen.add(id);
+      next.push(id);
+    }
+  }
+  writeJson(ORDER_KEY, next);
+  placeOrder.set(next);
+}
+
 export function usePlaces(): Place[] {
   const list = useStore(machines);
   const states = useLinkStates();
   const local = useStore(chats);
-  return [
+  const order = useStore(placeOrder);
+  const raw: Place[] = [
     ...list.map(({ id, name, kind }): Place => {
       const state = states.get(id);
       const status = state?.status ?? "connecting";
@@ -24,4 +45,5 @@ export function usePlaces(): Place[] {
     }),
     { id: PHONE, name: t("phone"), icon: "phone", status: "online", waiting: 0, running: local.filter(({ busy }) => busy).length },
   ];
+  return sortByOrder(raw, order);
 }

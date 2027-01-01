@@ -28,6 +28,42 @@ export function appendPage(loaded: readonly LanSession[], page: LanPage<LanSessi
   return [...loaded, ...page.items.filter(({ id }) => !known.has(id))];
 }
 
+/**
+ * Reconcile a project-filtered catalog page against live global session state
+ * so pins, renames, running/waiting states, and newly created sessions stay fresh.
+ */
+export function reconcileProjectSessions(
+  projectSessions: readonly LanSession[],
+  liveSessions: readonly LanSession[],
+  projectKey: string,
+  temporaryKey: string,
+): LanSession[] {
+  const matchesProject = (session: LanSession) => (session.projectId ?? temporaryKey) === projectKey;
+  const liveById = new Map(liveSessions.map((session) => [session.id, session]));
+  const seen = new Set<string>();
+  const merged: LanSession[] = [];
+
+  for (const session of projectSessions) {
+    const live = liveById.get(session.id);
+    if (live) {
+      if (live.archived || !matchesProject(live)) continue;
+      merged.push(live);
+    } else {
+      merged.push(session);
+    }
+    seen.add(session.id);
+  }
+
+  for (const live of liveSessions) {
+    if (!seen.has(live.id) && !live.archived && matchesProject(live)) {
+      merged.push(live);
+      seen.add(live.id);
+    }
+  }
+
+  return merged;
+}
+
 export type Source = { machineId: string; sessions: readonly LanSession[]; hasMore: boolean };
 export type Row = { machineId: string; session: LanSession };
 

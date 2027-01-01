@@ -13,6 +13,7 @@ import type { MachineLink } from "@/machines/link";
 import type { RichMessage } from "@/machines/messages";
 import { links, machines } from "@/machines/registry";
 import { RemoteConversation, errorCode } from "@/machines/remote-conversation";
+import { checkRemoteSpeechAvailable, supportsRemoteSpeech, transcribeRemoteAudio } from "@/machines/speech";
 import { needsUser, type Machine } from "@/machines/types";
 import { makerOf } from "@/models/makers";
 import { LAN_TEMPORARY_PROJECT, type LanModelCatalog, type LanThinking } from "@/racp";
@@ -110,6 +111,7 @@ function Talk({ link, machine, sessionId }: { link: MachineLink; machine: Machin
     | null
   >(null);
   const [resendConfirmOpen, setResendConfirmOpen] = useState(false);
+  const [remoteSpeechReady, setRemoteSpeechReady] = useState(false);
   const otherWaiting = useOtherWaitingCount(machine.id, sessionId);
   useEffect(() => {
     const first = takeOver(sessionId);
@@ -139,6 +141,27 @@ function Talk({ link, machine, sessionId }: { link: MachineLink; machine: Machin
   const canDeriveTitle = online && link.supports("session/deriveTitle");
   const canStopSubagent = online && link.supports("subagentRun/stop");
   const canUsageCost = online && link.supports("session/usageCost");
+  const canRemoteSpeech = online && supportsRemoteSpeech(link);
+
+  useEffect(() => {
+    if (!canRemoteSpeech) {
+      setRemoteSpeechReady(false);
+      return;
+    }
+    let alive = true;
+    void checkRemoteSpeechAvailable(link).then((available) => {
+      if (alive) setRemoteSpeechReady(available);
+    });
+    return () => { alive = false; };
+  }, [canRemoteSpeech, link]);
+
+  const remoteTranscribe = useMemo(
+    () => (remoteSpeechReady && online
+      ? (recording: Parameters<typeof transcribeRemoteAudio>[2], language?: string) =>
+          transcribeRemoteAudio(link, sessionId, recording, language)
+      : undefined),
+    [link, online, remoteSpeechReady, sessionId],
+  );
   const sessionNote = [machine.name, known ? known.projectLabel ?? t("temporary") : ""].filter(Boolean).join(" · ");
 
   const archiveOrRestore = () => {
@@ -421,6 +444,7 @@ function Talk({ link, machine, sessionId }: { link: MachineLink; machine: Machin
             onSteer={view?.activeTurnId && canSteer ? (text, atts) => { void talk.steer(text, atts ? { attachments: atts } : undefined).catch(report); } : undefined}
             onStop={view?.activeTurnId && online ? handleStop : undefined}
             onAttach={canAttach ? pickDraftAttachment : undefined}
+            onTranscribe={remoteTranscribe}
             suggestions={online ? remoteSuggestions : undefined}
           >
             {(short) => (

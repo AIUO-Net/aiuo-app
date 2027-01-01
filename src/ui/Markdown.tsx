@@ -94,11 +94,11 @@ function Spans({ items }: { items: readonly Inline[] }) {
   });
 }
 
-export function CopyButton({ text, size = 17 }: { text: string; size?: number }) {
+export function CopyButton({ text, size = 17, box }: { text: string; size?: number; box?: number }) {
   const { c } = useTheme();
   const [copied, setCopied] = useState(false);
   return (
-    <IconButton name={copied ? "check" : "copy"} label={t(copied ? "copied" : "copy")} size={size} color={copied ? c.ink : c.ink2} onPress={() => {
+    <IconButton name={copied ? "check" : "copy"} label={t(copied ? "copied" : "copy")} size={size} {...(box !== undefined ? { box } : {})} color={copied ? c.ink : c.ink2} onPress={() => {
       feel.select();
       void Clipboard.setStringAsync(text).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1_500); });
     }} />

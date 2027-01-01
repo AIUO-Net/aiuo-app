@@ -37,6 +37,7 @@ export type HostedSearch = {
  * while staying structurally compatible with `LanMessage` for older hosts and local chats.
  */
 export type RichMessage = Omit<LanMessage, "attachments"> & {
+  turnId?: string;
   attachments?: RichAttachment[];
   thinking?: string;
   createdAt?: string;
@@ -218,6 +219,21 @@ export function richMessageFromItem(item: RacpItemLike): RichMessage | null {
   const msg = asRecord(item.content);
   if (!msg) return null;
   if (msg.modelSystem) return null;
+  if (msg.isCompaction === true) {
+    const summary = typeof msg.compactionSummary === "string"
+      ? msg.compactionSummary
+      : typeof msg.content === "string"
+        ? msg.content
+        : "";
+    return {
+      id: typeof msg.id === "string" && msg.id ? msg.id : item.id,
+      role: "assistant",
+      text: "",
+      createdAt: typeof msg.createdAt === "string" ? msg.createdAt : item.createdAt,
+      isCompaction: true,
+      ...(summary ? { compactionSummary: summary } : {}),
+    };
+  }
 
   const rawRole = msg.role;
   const isTool = item.itemType === "tool" || rawRole === "tool" || (typeof msg.toolName === "string" && !rawRole);
@@ -247,6 +263,8 @@ export function richMessageFromItem(item: RacpItemLike): RichMessage | null {
   const parentToolCallId = typeof msg.parentToolCallId === "string" ? msg.parentToolCallId : item.parentToolCallId;
   const nestedParentToolCallId = typeof msg.nestedParentToolCallId === "string" ? msg.nestedParentToolCallId : item.nestedParentToolCallId;
   const agentName = typeof msg.agentName === "string" ? msg.agentName : item.agentName;
+  const rawTurnId = typeof msg.turnId === "string" ? msg.turnId : item.turnId;
+  const turnId = typeof rawTurnId === "string" && rawTurnId.trim() ? rawTurnId.trim() : undefined;
   const status =
     msg.status === "streaming" || msg.status === "complete" || msg.status === "error" || msg.status === "aborted"
       ? msg.status
@@ -258,6 +276,7 @@ export function richMessageFromItem(item: RacpItemLike): RichMessage | null {
     id: typeof msg.id === "string" && msg.id ? msg.id : item.id,
     role,
     text,
+    ...(turnId ? { turnId } : {}),
     ...(attachments ? { attachments } : {}),
     ...(summary ? { summary } : {}),
     ...(isError ? { failed: true, isError: true } : {}),

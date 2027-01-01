@@ -636,6 +636,15 @@ function Steps({
   );
 }
 
+const ACTION_ICON = 16;
+const ACTION_BOX = 32;
+const ACTION_INSET = (ACTION_BOX - ACTION_ICON) / 2;
+
+function shortModelId(modelId: string): string {
+  const slash = modelId.lastIndexOf("/");
+  return slash >= 0 && slash < modelId.length - 1 ? modelId.slice(slash + 1) : modelId;
+}
+
 function AssistantMessage({
   message,
   note,
@@ -662,8 +671,10 @@ function AssistantMessage({
   const { c } = useTheme();
   const statusNote = note ?? (message.outputTruncated ? t("cutOff") : message.status === "aborted" ? t("stopped") : undefined);
   const complete = Boolean(copy && !message.errorMessage);
+  const hasActions = Boolean(copy || (complete && (onForkMessage || onRegenerateMessage)));
+  const rawModel = message.responseModelId ?? message.modelId ?? "";
   const metaParts = [
-    message.responseModelId ?? message.modelId ?? "",
+    rawModel ? shortModelId(rawModel) : "",
     message.usage?.totalTokens ? t("tokensUsed", { count: formatTokens(message.usage.totalTokens) }) : "",
     formatDuration(message.responseDurationMs),
   ].filter(Boolean);
@@ -683,24 +694,37 @@ function AssistantMessage({
         </View>
       ) : null}
       {statusNote ? <Text style={[type.note, { color: c.ink2 }]}>{statusNote}</Text> : null}
-      {(copy || metaParts.length > 0) ? (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs, marginLeft: copy ? -space.m : 0, marginBottom: copy ? -space.s : 0 }}>
-          {copy ? <CopyButton text={copy} /> : null}
-          {complete && onForkMessage ? (
-            <IconButton name="branch" label={t("forkResponse")} size={15} color={c.ink2} onPress={() => onForkMessage(message.id)} />
+      {(hasActions || metaParts.length > 0) ? (
+        <View style={{ flexDirection: "row", alignItems: "center", marginTop: -2, marginBottom: -4 }}>
+          {hasActions ? (
+            <View style={{ flexDirection: "row", alignItems: "center", marginLeft: -ACTION_INSET }}>
+              {copy ? <CopyButton text={copy} size={ACTION_ICON} box={ACTION_BOX} /> : null}
+              {complete && onForkMessage ? (
+                <IconButton name="branch" label={t("forkResponse")} size={ACTION_ICON} box={ACTION_BOX} color={c.ink2} onPress={() => onForkMessage(message.id)} />
+              ) : null}
+              {complete && onRegenerateMessage ? (
+                <IconButton name="retry" label={t("regenerate")} size={ACTION_ICON} box={ACTION_BOX} color={c.ink2} disabled={busy} onPress={() => onRegenerateMessage(message.id)} />
+              ) : null}
+            </View>
           ) : null}
-          {complete && onRegenerateMessage ? (
-            <IconButton name="retry" label={t("regenerate")} size={15} color={c.ink2} disabled={busy} onPress={() => onRegenerateMessage(message.id)} />
+          {hasActions && metaParts.length > 0 ? (
+            <View style={{ width: HAIR, height: 12, backgroundColor: c.line, marginRight: space.s }} />
           ) : null}
           {metaParts.length ? (
             <Pressable
               accessibilityRole={onInspectUsage ? "button" : "text"}
+              accessibilityLabel={joinLabel(...metaParts)}
               disabled={!onInspectUsage}
               onPress={() => onInspectUsage?.(message)}
-              hitSlop={6}
-              style={({ pressed }) => ({ flex: 1, marginLeft: copy ? space.xs : 0, opacity: pressed && onInspectUsage ? 0.6 : 1 })}
+              hitSlop={{ top: 6, bottom: 6, left: 4, right: 6 }}
+              style={({ pressed }) => ({
+                flexShrink: 1,
+                minHeight: ACTION_BOX,
+                justifyContent: "center",
+                opacity: pressed && onInspectUsage ? 0.55 : 1,
+              })}
             >
-              <Text numberOfLines={1} style={[type.caption, { color: c.ink3, fontWeight: "400", fontVariant: ["tabular-nums"] }]}>
+              <Text numberOfLines={1} ellipsizeMode="tail" style={[type.caption, { color: c.ink3, fontWeight: "400", fontVariant: ["tabular-nums"] }]}>
                 {metaParts.join(" · ")}
               </Text>
             </Pressable>
@@ -805,6 +829,9 @@ export function Transcript({
   const still = useReducedMotion();
   const list = useRef<FlatList<Entry>>(null);
   const from = useRef(0);
+  const viewportH = useRef(0);
+  const contentH = useRef(0);
+  const lastOlderAt = useRef(0);
   const returning = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dragged = useRef(false);
   /** What was already there when the conversation opened arrived with the screen, not after it. */
@@ -817,10 +844,32 @@ export function Transcript({
   const [folding, setFolding] = useState<number | null>(null);
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
 
+  const requestOlder = () => {
+    if (!onOlder) return;
+    const now = Date.now();
+    if (now - lastOlderAt.current < 250) return;
+    lastOlderAt.current = now;
+    onOlder();
+  };
+
+  const maybeLoadOlderAtTop = () => {
+    if (!onOlder) return;
+    const vh = viewportH.current;
+    const ch = contentH.current;
+    if (vh <= 0 || ch <= 0) return;
+    const distanceFromTop = ch - vh - from.current;
+    if (distanceFromTop < Math.max(260, vh * 0.6)) {
+      requestOlder();
+    }
+  };
+
   const scrolled = ({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) => {
     from.current = nativeEvent.contentOffset.y;
+    viewportH.current = nativeEvent.layoutMeasurement.height;
+    contentH.current = nativeEvent.contentSize.height;
     setReading(from.current > AT_END && returning.current === null);
     setAway(from.current > FAR);
+    maybeLoadOlderAtTop();
   };
   const toEnd = (animated: boolean) => list.current?.scrollToOffset({ offset: 0, animated });
   /** Android leaves out scroll events that follow each other closely, the last one too. After a jump the place is known without one. */
@@ -842,11 +891,21 @@ export function Transcript({
     if (returning.current) clearTimeout(returning.current);
     returning.current = null;
   };
-  const resized = () => {
+  const resized = (_w: number, h: number) => {
+    contentH.current = h;
     if (returning.current) return arrive();
     // Holding on to an entry while what is below it shrinks can leave the list beyond its end on iOS.
     setTimeout(() => { if (from.current < -1 && !dragged.current) toEnd(true); }, SETTLE * 2);
+    maybeLoadOlderAtTop();
   };
+
+  // When a tool-heavy turn collapses into a few short entries, contentHeight stays near viewportHeight
+  // and FlatList's built-in onEndReached won't re-fire after the previous page; re-check after entries settle.
+  useEffect(() => {
+    if (!onOlder || !entries.length) return;
+    const timer = setTimeout(() => maybeLoadOlderAtTop(), 120);
+    return () => clearTimeout(timer);
+  }, [entries.length, entries[0]?.id, onOlder]);
   useImperativeHandle(ref, () => ({ latest }), []);
   const toggle = (id: string, index: number) => {
     if (from.current < height * DRAWN) setFolding(index);
@@ -960,7 +1019,8 @@ export function Transcript({
           return <Animated.View entering={entering} style={{ paddingTop: gap }}>{draw(item, index)}</Animated.View>;
         }}
         // Upside down: the header is what the reader sees at the bottom. It also fills up what a short conversation leaves free.
-        ListHeaderComponent={<View style={{ height: bottom + space.l }} />} ListHeaderComponentStyle={{ flexGrow: 1 }} ListFooterComponent={footer ?? undefined} onEndReached={onOlder} onEndReachedThreshold={0.6} {...underBars(bottom, top)}
+        ListHeaderComponent={<View style={{ height: bottom + space.l }} />} ListHeaderComponentStyle={{ flexGrow: 1 }} ListFooterComponent={footer ? <Pressable disabled={!onOlder} onPress={requestOlder}>{footer}</Pressable> : undefined} onEndReached={requestOlder} onEndReachedThreshold={0.6} {...underBars(bottom, top)}
+        onLayout={({ nativeEvent: { layout } }) => { viewportH.current = layout.height; maybeLoadOlderAtTop(); }}
         keyboardDismissMode="interactive" keyboardShouldPersistTaps="handled" maintainVisibleContentPosition={{ minIndexForVisible: fixed }}
         onScroll={scrolled} onScrollBeginDrag={dragging} onScrollEndDrag={(event) => { dragged.current = false; scrolled(event); }} onMomentumScrollEnd={scrolled} onContentSizeChange={resized} scrollEventThrottle={32}
         contentContainerStyle={[column, { flexGrow: 1, paddingHorizontal: space.xl, paddingBottom: top + space.m }]}

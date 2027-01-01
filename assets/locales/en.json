@@ -2,6 +2,8 @@
   "ios": {
     "NSCameraUsageDescription": "Scans QR pairing codes shown on your computer. Images are not stored or uploaded.",
     "NSLocalNetworkUsageDescription": "Connects to the computers you paired on your local network.",
-    "NSPhotoLibraryAddUsageDescription": "Saves images from conversations to your photo library."
+    "NSMicrophoneUsageDescription": "Records your voice for speech-to-text input in conversations.",
+    "NSPhotoLibraryAddUsageDescription": "Saves images from conversations to your photo library.",
+    "NSSpeechRecognitionUsageDescription": "Transcribes your voice into text in conversations."
   }
 }

@@ -1,12 +1,15 @@
 import { feel } from "./feel";
 import { useFocusEffect, usePathname, useRouter } from "expo-router";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { BackHandler, FlatList, Linking, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { BackHandler, FlatList, Linking, Pressable, RefreshControl, Text, View } from "react-native";
+import { GestureDetector, ScrollView as GestureScrollView, usePanGesture } from "react-native-gesture-handler";
+import Animated, { LinearTransition, ZoomIn, ZoomOut, interpolate, runOnJS, useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
 
 import { errorText, joinLabel, t } from "@/i18n";
+import { stepScope } from "@/lib/place-order";
 import { timeBucket, when, type TimeBucket } from "@/lib/time";
 import { useStore } from "@/lib/use-store";
-import { mergeRecent, type Row as RecentRow } from "@/machines/catalog";
+import { appendPage, mergeRecent, reconcileProjectSessions, type Row as RecentRow } from "@/machines/catalog";
 import { links, machines } from "@/machines/registry";
 import { errorCode } from "@/machines/remote-conversation";
 import { needsUser, type Waiting } from "@/machines/types";
@@ -20,9 +23,7 @@ import { Foot, LINE } from "./Composer";
 import { Button, Empty, GlassButton, GlassGroup, HAIR, Row, Search, Tag } from "./controls";
 import { Fade, GLASS, Glass, Ground } from "./Glass";
 import { Icon, type IconName } from "./Icon";
-import Animated, { LinearTransition, ZoomIn, ZoomOut } from "react-native-reanimated";
-
-import { Breathe, CRISP_EASE, DURATION, PRESS_SPRING, ScalePressable, SoftEnter } from "./motion";
+import { Breathe, CRISP_EASE, DURATION, PRESS_SPRING, SLIDE_SPRING, ScalePressable, SoftEnter } from "./motion";
 import { Places, troubleText } from "./Places";
 import { ProjectPickerSheet } from "./ProjectPickerSheet";
 import { QuickComposeBar, QuickComposeSheets, useQuickCompose } from "./QuickCompose";
@@ -32,7 +33,7 @@ import { Confirm, Sheet } from "./Sheet";
 import { Needed, Running } from "./Signs";
 import { toast } from "./toast";
 import { toolIcon } from "./tool-copy";
-import { PHONE, usePlaces } from "./use-places";
+import { PHONE, reorderPlaces, usePlaces } from "./use-places";
 
 const DOCK_BUTTON_IN = ZoomIn.duration(DURATION.base).easing(CRISP_EASE);
 const DOCK_BUTTON_OUT = ZoomOut.duration(DURATION.quick);
@@ -86,6 +87,145 @@ function useSearch(query: string, scope: string | null, states: ReturnType<typeo
   }, [current, key, onlineIds, text]);
   if (!text || !onlineIds.length) return { rows: [], loading: false };
   return found?.key === key ? { rows: found.rows, loading: false } : { rows: [], loading: true };
+}
+
+type ProjectPageState = {
+  items: readonly LanSession[];
+  nextCursor: string | null;
+};
+
+/**
+ * Loads project-scoped session pages directly via `session/catalog({ projectId })`
+ * so filtering by a project gets accurate pagination (`nextCursor`) and never leaves
+ * a stale global loading skeleton when the project has fewer sessions than one screen.
+ */
+function useProjectCatalog(
+  projectId: string | null,
+  scope: string | null,
+  states: ReturnType<typeof useLinkStates>,
+  refreshVersion: number,
+  disabled: boolean,
+): {
+  ready: boolean;
+  loading: boolean;
+  rows: RecentRow[];
+  behind: string[];
+  cursorKey: string;
+  loadMore(): void;
+} {
+  const current = useStore(links);
+  const [loaded, setLoaded] = useState<{ key: string; pages: Record<string, ProjectPageState> } | null>(null);
+  const loadingMoreRef = useRef<Set<string>>(new Set());
+
+  const onlineKey = [...states]
+    .filter(([id, { status }]) => (!scope || scope === id) && status === "online")
+    .map(([id]) => id)
+    .join("\0");
+  const statesRef = useRef(states);
+  statesRef.current = states;
+  const key = projectId ? `${scope ?? ""}\n${projectId}\n${onlineKey}` : "";
+
+  useEffect(() => {
+    const ids = onlineKey ? onlineKey.split("\0") : [];
+    if (!projectId || disabled || !ids.length) return;
+    let alive = true;
+    loadingMoreRef.current.clear();
+    void Promise.all(
+      ids.map(async (machineId) => {
+        const link = current.get(machineId);
+        if (!link) return [machineId, { items: [], nextCursor: null }] as const;
+        try {
+          const page = await link.call("session/catalog", { projectId });
+          return [machineId, { items: page.items, nextCursor: page.nextCursor }] as const;
+        } catch {
+          const fallback = statesRef.current.get(machineId)?.sessions.filter((s) => projectKeyOf(s) === projectId) ?? [];
+          return [machineId, { items: fallback, nextCursor: null }] as const;
+        }
+      }),
+    ).then((entries) => {
+      if (!alive) return;
+      const pages: Record<string, ProjectPageState> = {};
+      for (const [machineId, page] of entries) pages[machineId] = page;
+      setLoaded({ key, pages });
+    });
+    return () => { alive = false; };
+  }, [current, disabled, key, onlineKey, projectId, refreshVersion]);
+
+  const ready = Boolean(projectId && !disabled && loaded?.key === key);
+  const loading = Boolean(projectId && !disabled && onlineKey.length > 0 && loaded?.key !== key);
+
+  const merged = useMemo(() => {
+    if (!ready || !projectId || !loaded) return { rows: [] as RecentRow[], behind: [] as string[] };
+    return mergeRecent(
+      Object.entries(loaded.pages).map(([machineId, page]) => ({
+        machineId,
+        sessions: reconcileProjectSessions(
+          page.items,
+          states.get(machineId)?.sessions ?? [],
+          projectId,
+          LAN_TEMPORARY_PROJECT,
+        ),
+        hasMore: page.nextCursor !== null,
+      })),
+    );
+  }, [loaded, projectId, ready, states]);
+
+  const cursorKey = useMemo(() => {
+    if (!ready || !loaded) return "";
+    return merged.behind.map((id) => `${id}:${loaded.pages[id]?.nextCursor ?? ""}`).join("|");
+  }, [loaded, merged.behind, ready]);
+
+  const loadMore = useCallback(() => {
+    if (!projectId || !ready || !loaded) return;
+    for (const machineId of merged.behind) {
+      const page = loaded.pages[machineId];
+      const cursor = page?.nextCursor;
+      if (!cursor) continue;
+      const lock = `${key}\n${machineId}\n${cursor}`;
+      if (loadingMoreRef.current.has(lock)) continue;
+      const link = current.get(machineId);
+      if (!link) continue;
+      loadingMoreRef.current.add(lock);
+      void link.call("session/catalog", { projectId, cursor })
+        .then((nextPage) => {
+          setLoaded((prev) => {
+            if (!prev || prev.key !== key) return prev;
+            const existing = prev.pages[machineId];
+            if (!existing || existing.nextCursor !== cursor) return prev;
+            return {
+              key,
+              pages: {
+                ...prev.pages,
+                [machineId]: {
+                  items: appendPage(existing.items, nextPage),
+                  nextCursor: nextPage.nextCursor,
+                },
+              },
+            };
+          });
+        })
+        .catch(() => {
+          // Stop spinning if this cursor cannot be loaded further.
+          setLoaded((prev) => {
+            if (!prev || prev.key !== key) return prev;
+            const existing = prev.pages[machineId];
+            if (!existing || existing.nextCursor !== cursor) return prev;
+            return {
+              key,
+              pages: {
+                ...prev.pages,
+                [machineId]: { ...existing, nextCursor: null },
+              },
+            };
+          });
+        })
+        .finally(() => {
+          loadingMoreRef.current.delete(lock);
+        });
+    }
+  }, [current, key, loaded, merged.behind, projectId, ready]);
+
+  return { ready, loading, rows: merged.rows, behind: merged.behind, cursorKey, loadMore };
 }
 
 const WAIT_COPY = { tool: "waitTool", question: "waitQuestion", plan: "waitPlan", confirm: "waitConfirm" } as const;
@@ -354,7 +494,7 @@ function ProjectStrip({
     );
   };
   return (
-    <ScrollView
+    <GestureScrollView
       horizontal
       directionalLockEnabled
       showsHorizontalScrollIndicator={false}
@@ -387,7 +527,7 @@ function ProjectStrip({
       ) : null}
       {projects.length >= 2 ? pill(null, t("allProjects")) : null}
       {projects.length >= 2 ? projects.map((p) => pill(p.id, p.label, p.isTemp)) : null}
-    </ScrollView>
+    </GestureScrollView>
   );
 }
 
@@ -433,6 +573,11 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
   const [query, setQuery] = useState("");
   const [pulling, setPulling] = useState(false);
   const [foot, setFoot] = useState(LINE + space.xxl);
+  const [projectRefresh, setProjectRefresh] = useState(0);
+  const listRef = useRef<FlatList<ListEntry>>(null);
+  const [listViewportH, setListViewportH] = useState(0);
+  const [listContentH, setListContentH] = useState(0);
+  const autoLoadKeyRef = useRef("");
 
   // Session management states
   const [selecting, setSelecting] = useState(false);
@@ -446,6 +591,96 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
   // A removed computer cannot stay selected.
   const scope = places.some(({ id }) => id === chosen) ? chosen : null;
   const search = useSearch(query, scope, states);
+  const still = useReducedMotion();
+
+  const scopes = useMemo<(string | null)[]>(() => [null, ...places.map(({ id }) => id)], [places]);
+  const scopeIndex = Math.max(0, scopes.indexOf(scope));
+  const hasPrevScope = scopeIndex > 0;
+  const hasNextScope = scopeIndex < scopes.length - 1;
+  const swipeX = useSharedValue(0);
+  const swipeAlpha = useSharedValue(1);
+  const swipeArmed = useSharedValue(0);
+  const hasPrevSV = useSharedValue(hasPrevScope);
+  const hasNextSV = useSharedValue(hasNextScope);
+  const stillSV = useSharedValue(still);
+  useLayoutEffect(() => {
+    hasPrevSV.value = hasPrevScope;
+    hasNextSV.value = hasNextScope;
+    stillSV.value = still;
+  }, [hasNextSV, hasNextScope, hasPrevSV, hasPrevScope, still, stillSV]);
+
+  const edgeHaptic = useCallback(() => feel.edge(), []);
+  const commitScopeStep = useCallback((delta: -1 | 1) => {
+    const next = stepScope(scopes, scope, delta);
+    if (next === undefined) return;
+    feel.select();
+    setScope(next);
+    setProjectFilter(null);
+  }, [scope, scopes]);
+
+  // Horizontal swipe switches machines along the top strip; failOffsetY yields immediately to vertical scrolling and pull-to-refresh.
+  const switchPlace = usePanGesture({
+    enabled: !selecting && !searching && scopes.length > 1,
+    activeOffsetX: [-24, 24],
+    failOffsetY: [-12, 12],
+    onBegin: () => {
+      "worklet";
+      swipeArmed.value = 0;
+    },
+    onUpdate: ({ translationX }) => {
+      "worklet";
+      const goingNext = translationX < 0;
+      const canMove = goingNext ? hasNextSV.value : hasPrevSV.value;
+      if (!canMove) {
+        swipeX.value = Math.max(-18, Math.min(18, translationX * 0.14));
+        swipeAlpha.value = 1;
+        swipeArmed.value = 0;
+        return;
+      }
+      const damped = Math.max(-72, Math.min(72, translationX * 0.45));
+      swipeX.value = damped;
+      swipeAlpha.value = interpolate(Math.abs(damped), [0, 72], [1, 0.72]);
+      const nextArmed = Math.abs(translationX) >= 56 ? (goingNext ? -1 : 1) : 0;
+      if (nextArmed !== 0 && nextArmed !== swipeArmed.value) {
+        swipeArmed.value = nextArmed;
+        runOnJS(edgeHaptic)();
+      } else if (nextArmed === 0) {
+        swipeArmed.value = 0;
+      }
+    },
+    onDeactivate: ({ translationX, velocityX, canceled }) => {
+      "worklet";
+      swipeArmed.value = 0;
+      const goingNext = translationX < 0 || (translationX === 0 && velocityX < 0);
+      const canMove = goingNext ? hasNextSV.value : hasPrevSV.value;
+      const shouldSwitch = !canceled && canMove && (Math.abs(translationX) >= 56 || Math.abs(velocityX) >= 500);
+      const reduce = stillSV.value;
+      if (shouldSwitch) {
+        const delta: -1 | 1 = goingNext ? 1 : -1;
+        runOnJS(commitScopeStep)(delta);
+        if (reduce) {
+          swipeX.value = 0;
+          swipeAlpha.value = 1;
+        } else {
+          swipeX.value = delta * 28;
+          swipeAlpha.value = 0.65;
+          swipeX.value = withSpring(0, SLIDE_SPRING);
+          swipeAlpha.value = withTiming(1, { duration: 180, easing: CRISP_EASE });
+        }
+      } else if (reduce) {
+        swipeX.value = 0;
+        swipeAlpha.value = 1;
+      } else {
+        swipeX.value = withSpring(0, PRESS_SPRING);
+        swipeAlpha.value = withTiming(1, { duration: 150, easing: CRISP_EASE });
+      }
+    },
+  });
+
+  const listMotion = useAnimatedStyle(() => ({
+    transform: [{ translateX: swipeX.value }],
+    opacity: swipeAlpha.value,
+  }));
 
   const watch = useCallback(() => {
     for (const link of current.values()) link.watchWaiting(true);
@@ -495,6 +730,9 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
     if (projectFilter && !projects.some((p) => p.id === projectFilter)) setProjectFilter(null);
   }, [projectFilter, projects]);
 
+  const text = query.trim().toLowerCase();
+  const projectCatalog = useProjectCatalog(activeProject, scope, states, projectRefresh, Boolean(text));
+
   const placeOf = (id: string) => places.find((place) => place.id === id);
   /** Beside it, the list replaces what is open; on a phone it stays underneath. */
   const show = (path: string) => {
@@ -508,11 +746,12 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
     }
   };
 
-  const text = query.trim().toLowerCase();
-  const shown: SearchRow[] = !text ? rows : [
-    ...search.rows,
-    ...(inScope(PHONE) ? searchLocalChats(query).map(({ chat, snippet }) => ({ machineId: PHONE, session: localSession(chat), ...(snippet ? { snippet } : {}) })) : []),
-  ].sort((a, b) => Number(b.session.pinned) - Number(a.session.pinned) || (Date.parse(b.session.updatedAt) || 0) - (Date.parse(a.session.updatedAt) || 0));
+  const shown: SearchRow[] = !text
+    ? (activeProject && projectCatalog.ready ? projectCatalog.rows : rows)
+    : [
+        ...search.rows,
+        ...(inScope(PHONE) ? searchLocalChats(query).map(({ chat, snippet }) => ({ machineId: PHONE, session: localSession(chat), ...(snippet ? { snippet } : {}) })) : []),
+      ].sort((a, b) => Number(b.session.pinned) - Number(a.session.pinned) || (Date.parse(b.session.updatedAt) || 0) - (Date.parse(a.session.updatedAt) || 0));
 
   const waiting = text ? [] : [...states].filter(([id, { status }]) => inScope(id) && status === "online").flatMap(([machineId, state]) =>
     Object.entries(state.waiting).map(([sessionId, what]) => ({ machineId, what, sessionId, session: state.sessions.find(({ id }) => id === sessionId) })))
@@ -524,6 +763,28 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
     if (activeProject) return machineId !== PHONE && projectKeyOf(session) === activeProject;
     return true;
   });
+
+  const activeBehind = activeProject ? (projectCatalog.ready ? projectCatalog.behind : []) : behind;
+  const activeCursorKey = activeProject
+    ? `p:${activeProject}:${projectCatalog.cursorKey}`
+    : `g:${scope ?? ""}:${behind.map((id) => `${id}:${states.get(id)?.nextCursor ?? ""}`).join("|")}`;
+  const loadMoreActive = useCallback(() => {
+    if (text) return;
+    if (activeProject) {
+      projectCatalog.loadMore();
+      return;
+    }
+    for (const id of behind) void current.get(id)?.loadMore();
+  }, [activeProject, behind, current, projectCatalog, text]);
+
+  // If a paginated list has more pages but doesn't fill the viewport yet, FlatList won't fire onEndReached on its own.
+  useEffect(() => {
+    if (text || !activeBehind.length || !activeCursorKey) return;
+    if (listViewportH <= 0 || listContentH <= 0 || listContentH > listViewportH + 48) return;
+    if (autoLoadKeyRef.current === activeCursorKey) return;
+    autoLoadKeyRef.current = activeCursorKey;
+    loadMoreActive();
+  }, [activeBehind.length, activeCursorKey, listContentH, listViewportH, loadMoreActive, text]);
 
   const loading = text ? search.loading && shown.length === 0 : [...states].some(([id, { status, loaded }]) => inScope(id) && !loaded && (status === "connecting" || status === "online"));
   const several = !scope && places.length > 1;
@@ -678,13 +939,17 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
     feel.tap();
     try {
       await link.organizeSession(row.session.id, row.session.revision, { archived: true });
+      if (activeProject) setProjectRefresh((n) => n + 1);
       toast(t("archivedToast"), {
         action: {
           label: t("undo"),
           onPress: () => {
             void link.call("session/conversation", { sessionId: row.session.id })
               .then(({ session }) => link.organizeSession(session.id, session.revision, { archived: false }))
-              .then(() => toast(t("restoredToast")))
+              .then(() => {
+                if (activeProject) setProjectRefresh((n) => n + 1);
+                toast(t("restoredToast"));
+              })
               .catch((error) => toast(errorText(errorCode(error))));
           },
         },
@@ -707,6 +972,7 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
     try {
       await link.deleteSession(row.session.id);
       leaveIfActive(row.machineId, row.session.id);
+      if (activeProject) setProjectRefresh((n) => n + 1);
       toast(t("deletedToast"));
     } catch (error) {
       toast(errorText(errorCode(error)));
@@ -718,6 +984,7 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
     if (!link) return;
     try {
       await link.moveSessionProject(row.session.id, projectId, projectId ? label : null);
+      if (activeProject) setProjectRefresh((n) => n + 1);
       toast(t("movedProjectToast", { name: label }));
     } catch (error) {
       toast(errorText(errorCode(error)));
@@ -786,6 +1053,7 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
     setBatchBusy(false);
     exitSelect();
     if (archived.length) {
+      if (activeProject) setProjectRefresh((n) => n + 1);
       toast(t("archivedManyToast", { count: archived.length }), {
         action: {
           label: t("undo"),
@@ -829,7 +1097,10 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
     }));
     setBatchBusy(false);
     exitSelect();
-    if (deleted) toast(t("deletedManyToast", { count: deleted }));
+    if (deleted) {
+      if (activeProject) setProjectRefresh((n) => n + 1);
+      toast(t("deletedManyToast", { count: deleted }));
+    }
     else if (failed) toast(t("err_FAILED"));
   };
 
@@ -837,6 +1108,7 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
     setPulling(true);
     for (const link of current.values()) link.wake();
     await Promise.all([...current.values()].map((link) => link.refresh()));
+    if (activeProject) setProjectRefresh((n) => n + 1);
     setPulling(false);
   };
 
@@ -925,6 +1197,7 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
                 onSelect={(id) => setScope(id === scope ? null : id)}
                 onOpen={(id) => { if (id !== PHONE) router.push(`/machine/${encodeURIComponent(id)}`); }}
                 onAdd={() => router.push("/pair")}
+                onReorder={reorderPlaces}
               />
               <View pointerEvents="box-none" style={{ position: "absolute", right: 0, top: 0, bottom: 0, width: TAP * rightControls.length + space.xxl, alignItems: "flex-end", justifyContent: "center", paddingRight: GUTTER }}>
                 <Fade edge="right" size={TAP * rightControls.length + space.xxl} solid={0.6} />
@@ -934,7 +1207,10 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
           )}
         </TopEdge>
         <Body>
-          <FlatList<ListEntry>
+          <GestureDetector gesture={switchPlace}>
+            <Animated.View style={[{ flex: 1 }, listMotion]}>
+              <FlatList<ListEntry>
+            ref={listRef}
             data={entries}
             keyExtractor={(entry) => entry.id}
             extraData={selecting ? pickedKeys : undefined}
@@ -942,8 +1218,10 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
             keyboardDismissMode="on-drag"
             {...underBars(top, foot)}
             refreshControl={<RefreshControl refreshing={pulling} onRefresh={() => void refresh()} progressViewOffset={top} tintColor={c.ink3} colors={[c.ink]} progressBackgroundColor={c.surface} />}
+            onLayout={({ nativeEvent: { layout } }) => setListViewportH(layout.height)}
+            onContentSizeChange={(_, h) => setListContentH(h)}
             onEndReachedThreshold={0.5}
-            onEndReached={() => { if (!text) for (const id of behind) void current.get(id)?.loadMore(); }}
+            onEndReached={loadMoreActive}
             style={{ flex: 1 }}
             contentContainerStyle={[column, { paddingTop: top + space.xs, paddingBottom: foot + space.l }]}
             ListHeaderComponent={(
@@ -952,7 +1230,10 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
                   <ProjectStrip
                     projects={projects}
                     selected={activeProject}
-                    onSelect={(id) => setProjectFilter(id)}
+                    onSelect={(id) => {
+                      setProjectFilter(id);
+                      listRef.current?.scrollToOffset({ offset: 0, animated: false });
+                    }}
                     consoleTarget={target && target.id !== PHONE ? { id: target.id, name: target.name } : null}
                     onOpenConsole={(id) => router.push(`/machine/${encodeURIComponent(id)}`)}
                     aside={aside}
@@ -975,7 +1256,7 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
               </>
             )}
             ListEmptyComponent={empty ?? undefined}
-            ListFooterComponent={list.length && !text && behind.length ? (
+            ListFooterComponent={list.length && !text && (activeBehind.length > 0 || (activeProject !== null && projectCatalog.loading)) ? (
               <Breathe style={{ paddingHorizontal: aside ? space.m : space.xl, paddingVertical: space.l, gap: space.s }}>
                 <View accessibilityLabel={t("loading")} accessible style={{ height: 12, width: "58%", borderRadius: 6, backgroundColor: c.fill }} />
                 <View style={{ height: 10, width: "36%", borderRadius: 5, backgroundColor: c.fill }} />
@@ -1032,6 +1313,8 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
               );
             }}
           />
+            </Animated.View>
+          </GestureDetector>
           <Foot onSize={setFoot}>
             {selecting ? (
               <SoftEnter key="batch-foot" style={{ flexDirection: "row", gap: space.s }}>

@@ -14,6 +14,38 @@ const REFRESH_MS = 120;
 const AGAIN_MS = 2_000;
 /** How long a delivered message may be missing from the record before its copy goes. */
 const DELIVERED_MS = 30_000;
+/** Default number of rich items requested per `session/history` page. */
+const INITIAL_HISTORY_LIMIT = 50;
+/** Maximum consecutive pages without a new visible user/assistant turn in a single `loadOlder()` call. */
+const MAX_COLLAPSED_HISTORY_PAGES = 4;
+/** Cooldown after a failed `loadOlder()` call so `FlatList` cannot tight-loop retries. */
+const OLDER_RETRY_COOLDOWN_MS = 1_200;
+
+function hasNewVisibleBlockBoundary(messages: readonly RichMessage[], existingTurnId: string | undefined): boolean {
+  return messages.some((m) =>
+    !m.parentToolCallId && (
+      m.role === "user" ||
+      m.isCompaction ||
+      Boolean(existingTurnId && m.turnId && m.turnId !== existingTurnId)
+    ),
+  );
+}
+
+function prependUnique(incoming: readonly RichMessage[], existing: readonly RichMessage[]): RichMessage[] {
+  const seen = new Set<string>();
+  const out: RichMessage[] = [];
+  for (const item of incoming) {
+    if (seen.has(item.id)) continue;
+    seen.add(item.id);
+    out.push(item);
+  }
+  for (const item of existing) {
+    if (seen.has(item.id)) continue;
+    seen.add(item.id);
+    out.push(item);
+  }
+  return out;
+}
 
 export type Pending = {
   id: string;
@@ -58,6 +90,14 @@ export class RemoteConversation {
   /** Whether the host provided full `UiMessage` items via `session/attach`. */
   private richMode = false;
   private richHasMore = false;
+  /** Earliest raw RACP item ID seen so hidden `modelSystem` items never stall pagination. */
+  private oldestRawItemId: string | null = null;
+  private seenHistoryAnchors = new Set<string>();
+  private seenTranscriptCursors = new Set<string>();
+  private historyLimit = INITIAL_HISTORY_LIMIT;
+  private historyFailures = 0;
+  private historyDisabled = false;
+  private olderCooldownUntil = 0;
   private leave: (() => void) | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private reading = false;
@@ -120,16 +160,19 @@ export class RemoteConversation {
       ]);
       const view = stillWaiting(rawView, this.link.state.get().roles);
       const snapshot = attachResult?.snapshot;
-      const merged = snapshot
-        ? mergeSnapshotItems(snapshot.items as RacpItemLike[], (snapshot.activeItems ?? []) as RacpItemLike[])
+      const rawSnapshotItems = snapshot ? (snapshot.items as RacpItemLike[]) : null;
+      const merged = snapshot && rawSnapshotItems
+        ? mergeSnapshotItems(rawSnapshotItems, (snapshot.activeItems ?? []) as RacpItemLike[])
         : null;
       const pageItems: RichMessage[] = merged ? merged.messages : view.messages.items;
+      const rawOldestId = rawSnapshotItems?.[0]?.id ?? null;
       const liveText = view.liveText ?? merged?.liveAssistant?.text ?? null;
       const liveThinkingSeen = merged?.liveAssistant?.thinking ?? null;
 
       this.richMode = Boolean(snapshot);
       if (snapshot && this.olderCursor === undefined) {
         this.richHasMore = Boolean(snapshot.hasMoreHistory);
+        this.oldestRawItemId = rawOldestId;
       }
 
       this.live.settle(mark, liveText);
@@ -137,9 +180,14 @@ export class RemoteConversation {
       this.link.noteWaiting(this.sessionId, waitingOf(view));
       let latestMessages: RichMessage[] = [];
       this.state.set((state) => {
-        const messages = this.follow(state, pageItems, snapshot ? snapshot.hasMoreHistory : view.messages.nextCursor !== null);
+        const messages = this.follow(
+          state,
+          pageItems,
+          snapshot ? Boolean(snapshot.hasMoreHistory) : view.messages.nextCursor !== null,
+          rawOldestId,
+        );
         latestMessages = messages;
-        const hasOlder = this.richMode
+        const hasOlder = this.richMode && !this.historyDisabled
           ? this.richHasMore
           : (this.olderCursor === undefined ? view.messages.nextCursor : this.olderCursor) !== null;
         return {
@@ -183,26 +231,72 @@ export class RemoteConversation {
   }
 
   async loadOlder(): Promise<void> {
-    if (this.loadingOlder) return;
-    if (this.richMode && typeof this.link.supports === "function" && this.link.supports("session/history")) {
+    if (this.loadingOlder || Date.now() < this.olderCooldownUntil) return;
+    if (this.richMode && !this.historyDisabled && typeof this.link.supports === "function" && this.link.supports("session/history")) {
       if (!this.richHasMore) return;
-      const oldest = this.state.get().messages[0]?.id;
-      if (!oldest) return;
       this.loadingOlder = true;
       const { gaps } = this;
       try {
-        const page = await this.link.call("session/history", { sessionId: this.sessionId, beforeItemId: oldest, limit: 50 });
-        if (gaps !== this.gaps) return;
-        const incoming = (page.items as RacpItemLike[]).map(richMessageFromItem).filter((item): item is RichMessage => item !== null);
-        this.older = [...incoming, ...this.older];
-        this.richHasMore = Boolean(page.hasMore);
-        this.olderCursor = page.hasMore ? incoming[0]?.id ?? null : null;
-        this.state.set((state) => {
-          const tail = state.messages.filter((m) => !this.older.some((o) => o.id === m.id));
-          return { ...state, messages: this.merge(tail), hasOlder: this.richHasMore };
-        });
+        for (let step = 0; step < MAX_COLLAPSED_HISTORY_PAGES; step += 1) {
+          const anchor = this.oldestRawItemId ?? this.state.get().messages[0]?.id ?? null;
+          if (!anchor || this.seenHistoryAnchors.has(anchor)) {
+            this.richHasMore = false;
+            this.olderCursor = null;
+            this.state.set((state) => (state.hasOlder ? { ...state, hasOlder: false } : state));
+            return;
+          }
+          const page = await this.link.call("session/history", {
+            sessionId: this.sessionId,
+            beforeItemId: anchor,
+            limit: this.historyLimit,
+          });
+          const rawItems = page.items as RacpItemLike[];
+          if (gaps !== this.gaps) return;
+          this.historyFailures = 0;
+          this.seenHistoryAnchors.add(anchor);
+
+          const nextRawOldest = rawItems[0]?.id ?? null;
+          if (!rawItems.length || !nextRawOldest || nextRawOldest === anchor || this.seenHistoryAnchors.has(nextRawOldest)) {
+            this.richHasMore = false;
+            this.olderCursor = null;
+            this.state.set((state) => (state.hasOlder ? { ...state, hasOlder: false } : state));
+            return;
+          }
+
+          this.oldestRawItemId = nextRawOldest;
+          const prevMessages = this.state.get().messages;
+          const prevOldestTurnId = prevMessages[0]?.turnId;
+          const existingIds = new Set(prevMessages.map((m) => m.id));
+          const incoming = rawItems
+            .map(richMessageFromItem)
+            .filter((item): item is RichMessage => item !== null && !existingIds.has(item.id));
+          this.older = prependUnique(incoming, this.older);
+          this.richHasMore = Boolean(page.hasMore);
+          this.olderCursor = this.richHasMore ? nextRawOldest : null;
+          this.state.set((state) => {
+            const olderIds = new Set(this.older.map((o) => o.id));
+            const tail = state.messages.filter((m) => !olderIds.has(m.id));
+            return { ...state, messages: this.merge(tail), hasOlder: this.richHasMore };
+          });
+          // Keep walking back if this page only added collapsed tool calls within the same turn so the list visibly grows.
+          if (hasNewVisibleBlockBoundary(incoming, prevOldestTurnId) || !this.richHasMore) return;
+        }
       } catch {
-        // Scrolling on asks again.
+        if (gaps !== this.gaps) return;
+        this.historyFailures += 1;
+        if (this.historyLimit > 1 && this.historyFailures < 3) {
+          // Halve page size in case rich tool payloads pushed this page over transport limits.
+          this.historyLimit = Math.max(1, Math.floor(this.historyLimit / 2));
+          this.olderCooldownUntil = Date.now() + OLDER_RETRY_COOLDOWN_MS;
+        } else {
+          // Fall back to compact `session/transcript` pagination if rich history keeps failing.
+          this.historyDisabled = true;
+          this.richHasMore = false;
+          const fallbackCursor = this.state.get().view?.messages.nextCursor ?? null;
+          this.olderCursor = fallbackCursor;
+          this.olderCooldownUntil = Date.now() + (fallbackCursor ? 400 : OLDER_RETRY_COOLDOWN_MS);
+          this.state.set((state) => ({ ...state, hasOlder: fallbackCursor !== null }));
+        }
       } finally {
         this.loadingOlder = false;
       }
@@ -211,17 +305,28 @@ export class RemoteConversation {
 
     const { view } = this.state.get();
     const cursor = this.olderCursor === undefined ? view?.messages.nextCursor ?? null : this.olderCursor;
-    if (!cursor) return;
+    if (!cursor || this.seenTranscriptCursors.has(cursor)) {
+      this.olderCursor = null;
+      this.state.set((state) => (state.hasOlder ? { ...state, hasOlder: false } : state));
+      return;
+    }
     this.loadingOlder = true;
     const { gaps } = this;
     try {
       const page = await this.link.call("session/transcript", { sessionId: this.sessionId, cursor });
       if (gaps !== this.gaps) return;
-      this.older = [...page.items, ...this.older];
-      this.olderCursor = page.nextCursor;
-      this.state.set((state) => ({ ...state, messages: this.merge(state.view?.messages.items ?? []), hasOlder: page.nextCursor !== null }));
+      this.seenTranscriptCursors.add(cursor);
+      const nextCursor = page.nextCursor && page.nextCursor !== cursor && !this.seenTranscriptCursors.has(page.nextCursor) && page.items.length > 0
+        ? page.nextCursor
+        : null;
+      this.older = prependUnique(page.items, this.older);
+      this.olderCursor = nextCursor;
+      this.state.set((state) => {
+        const base = this.historyDisabled ? state.messages : (state.view?.messages.items ?? []);
+        return { ...state, messages: this.merge(base), hasOlder: nextCursor !== null };
+      });
     } catch {
-      // Scrolling on asks again.
+      this.olderCooldownUntil = Date.now() + OLDER_RETRY_COOLDOWN_MS;
     } finally {
       this.loadingOlder = false;
     }
@@ -627,23 +732,41 @@ export class RemoteConversation {
   }
 
   private merge(current: readonly RichMessage[]): RichMessage[] {
-    const known = new Set(current.map(({ id }) => id));
-    return [...this.older.filter(({ id }) => !known.has(id)), ...current];
+    const tailIds = new Set(current.map(({ id }) => id));
+    const seen = new Set<string>();
+    const out: RichMessage[] = [];
+    for (const item of this.older) {
+      if (tailIds.has(item.id) || seen.has(item.id)) continue;
+      seen.add(item.id);
+      out.push(item);
+    }
+    for (const item of current) {
+      if (seen.has(item.id)) continue;
+      seen.add(item.id);
+      out.push(item);
+    }
+    return out;
   }
 
   /** The Host sends the newest page only, and that moves on with every message. What it leaves behind stays known. */
-  private follow(state: ConversationState, pageItems: readonly RichMessage[], hasMore: boolean): RichMessage[] {
+  private follow(state: ConversationState, pageItems: readonly RichMessage[], hasMore: boolean, rawOldestId: string | null): RichMessage[] {
     const before = passed(state.messages, pageItems);
     if (!before) {
       this.older = [];
       this.olderCursor = undefined;
       this.richHasMore = hasMore;
+      this.oldestRawItemId = rawOldestId;
+      this.seenHistoryAnchors.clear();
+      this.seenTranscriptCursors.clear();
       this.gaps += 1;
     } else if (before.length) {
       this.older = before;
       if (this.olderCursor === undefined) {
         this.olderCursor = state.view?.messages.nextCursor ?? null;
         this.richHasMore = state.hasOlder;
+      }
+      if (!this.oldestRawItemId && rawOldestId) {
+        this.oldestRawItemId = rawOldestId;
       }
     }
     return this.merge(pageItems);
