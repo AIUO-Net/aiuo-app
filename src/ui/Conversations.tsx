@@ -23,6 +23,7 @@ import { Foot, LINE } from "./Composer";
 import { Button, Empty, GlassButton, GlassGroup, HAIR, Row, Search, Tag } from "./controls";
 import { Fade, GLASS, Glass, Ground } from "./Glass";
 import { Icon, type IconName } from "./Icon";
+import Animated, { LinearTransition, useReducedMotion, ZoomIn, ZoomOut } from "react-native-reanimated";
 import { Breathe, CRISP_EASE, DURATION, PRESS_SPRING, SLIDE_SPRING, ScalePressable, SoftEnter } from "./motion";
 import { Places, troubleText } from "./Places";
 import { ProjectPickerSheet } from "./ProjectPickerSheet";
@@ -487,7 +488,7 @@ function ProjectStrip({
         })}
       >
         {id !== null ? <Icon name={isTemp ? "temporary" : "folder"} size={13} color={active ? c.onInk : c.ink2} /> : null}
-        <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={[type.note, { fontSize: 13, fontWeight: active ? "600" : "500", color: active ? c.onInk : c.ink2, maxWidth: 150 }]}>
+        <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={[type.note, { fontWeight: active ? "600" : "500", color: active ? c.onInk : c.ink2, maxWidth: 150 }]}>
           {label}
         </Text>
       </ScalePressable>
@@ -520,7 +521,7 @@ function ProjectStrip({
           })}
         >
           <Icon name="sliders" size={13} color={c.ink} />
-          <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={[type.note, { fontSize: 13, fontWeight: "600", color: c.ink }]}>
+          <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={[type.note, { fontWeight: "600", color: c.ink }]}>
             {t("desktopConsole")}
           </Text>
         </ScalePressable>
@@ -557,6 +558,7 @@ export function useStarted(): boolean {
 /** Every conversation of every place. It is the first screen of a phone, and stands beside the open one where there is room (`aside`). */
 export function Conversations({ aside = false }: { aside?: boolean }) {
   const { c } = useTheme();
+  const still = useReducedMotion();
   const router = useRouter();
   const pathname = decodeURIComponent(usePathname());
   const { left, right } = useSides(aside);
@@ -1363,11 +1365,11 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
                 ) : (
                   <>
                     {!quickCompose.active && quickCompose.sheet === null ? (
-                      <Animated.View key="dock-search-button" entering={DOCK_BUTTON_IN} exiting={DOCK_BUTTON_OUT}>
+                      <Animated.View key="dock-search-button" entering={still ? undefined : DOCK_BUTTON_IN} exiting={still ? undefined : DOCK_BUTTON_OUT}>
                         <GlassButton size={LINE} name="search" label={t("search")} onPress={() => { feel.tap(); setSearching(true); }} />
                       </Animated.View>
                     ) : null}
-                    <Animated.View layout={DOCK_GLIDE} style={{ flex: 1, flexDirection: "row" }}>
+                    <Animated.View layout={still ? undefined : DOCK_GLIDE} style={{ flex: 1, flexDirection: "row" }}>
                       <QuickComposeBar state={quickCompose} />
                     </Animated.View>
                   </>

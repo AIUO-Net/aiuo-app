@@ -64,7 +64,7 @@ function Spans({ items }: { items: readonly Inline[] }) {
     }
     if (item.kind === "footnote") {
       return (
-        <Text key={index} style={{ fontSize: 11, fontWeight: "600", color: c.ink2 }}>
+        <Text key={index} style={[type.count, { fontWeight: "600", color: c.ink2 }]}>
           {`[${item.id}]`}
         </Text>
       );
@@ -151,7 +151,7 @@ function Code({ lang, text }: { lang: string; text: string }) {
   return (
     <View style={{ backgroundColor: c.fill, borderRadius: radius.m, borderCurve: "continuous", borderWidth: HAIR, borderColor: c.line, overflow: "hidden" }}>
       <View style={{ flexDirection: "row", alignItems: "center", paddingLeft: space.l, paddingRight: space.xs, height: 38, borderBottomWidth: HAIR, borderBottomColor: c.line }}>
-        <Text style={[type.note, { color: c.ink2, flex: 1, fontFamily: mono, fontSize: 12 }]}>{lang || "text"}</Text>
+        <Text style={[type.codeSmall, { color: c.ink2, flex: 1 }]}>{lang || "text"}</Text>
         <CopyButton text={text} size={15} />
       </View>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: space.l, paddingVertical: space.m }}>

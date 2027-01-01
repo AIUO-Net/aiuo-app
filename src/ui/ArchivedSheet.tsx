@@ -11,7 +11,7 @@ import { errorCode } from "@/machines/remote-conversation";
 import { archiveChat, archivedChats, removeChat } from "@/models/registry";
 import { space, type, useTheme } from "@/theme";
 
-import { Empty, HAIR, IconButton, Search } from "./controls";
+import { Empty, HAIR, IconButton, Search, Skeleton } from "./controls";
 import { Confirm, Sheet } from "./Sheet";
 import { toast } from "./toast";
 import { PHONE } from "./use-places";
@@ -153,7 +153,7 @@ export function ArchivedSheet({
           </View>
         ) : null}
         {rows === null ? (
-          <ActivityIndicator accessibilityLabel={t("loading")} color={c.ink3} style={{ padding: space.xxl }} />
+          <Skeleton />
         ) : (
           <FlatList
             data={rows}

@@ -49,4 +49,8 @@ export const type = text({
   /** Inside a tag only. */
   micro: { fontSize: 11, lineHeight: 14, fontWeight: "600", letterSpacing: 0.1 },
   code: { fontSize: 13, lineHeight: 20, fontFamily: mono },
+  /** Paths, output and diffs inside tool cards, where space is tight. */
+  codeSmall: { fontSize: 12, lineHeight: 18, fontFamily: mono },
+  /** Counts beside things: sizes, durations, line numbers, +/− tallies. */
+  count: { fontSize: 11, lineHeight: 14, fontVariant: ["tabular-nums"] },
 });

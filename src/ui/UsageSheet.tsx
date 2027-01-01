@@ -32,7 +32,7 @@ function MetricRow({ label, value, last }: { label: string; value: string; last?
       }}
     >
       <Text style={[type.note, { color: c.ink2 }]}>{label}</Text>
-      <Text style={{ fontFamily: mono, fontSize: 13, color: c.ink, fontVariant: ["tabular-nums"] }}>{value}</Text>
+      <Text style={[type.code, { color: c.ink, fontVariant: ["tabular-nums"] }]}>{value}</Text>
     </View>
   );
 }
