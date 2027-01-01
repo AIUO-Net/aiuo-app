@@ -2,7 +2,7 @@ import { feel } from "./feel";
 import { useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
 import { Image, Keyboard, LayoutAnimation, Platform, Pressable, ScrollView, Text, TextInput, View, type TextInputInstance } from "react-native";
 import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
-import Animated, { interpolate, useAnimatedStyle } from "react-native-reanimated";
+import Animated, { FadeIn, FadeOut, LinearTransition, ZoomIn, ZoomOut, interpolate, useAnimatedStyle, useReducedMotion, useSharedValue, withSpring } from "react-native-reanimated";
 
 import { joinLabel, t } from "@/i18n";
 import type { DraftAttachment } from "@/machines/attachments";
@@ -11,7 +11,7 @@ import { mono, radius, space, type, useTheme } from "@/theme";
 import { HAIR, useFieldLook } from "./controls";
 import { Fade, GLASS, GlassPanel } from "./Glass";
 import { Icon, type IconName } from "./Icon";
-import { usePressScale } from "./motion";
+import { DURATION, PRESS_SPRING, usePressScale } from "./motion";
 import { GUTTER, column, useBarInset, useLow, useRest } from "./Screen";
 
 /** The height of one line at the bottom, whatever it holds: a composer at rest, a search field, the way to a new conversation. */
@@ -72,9 +72,9 @@ export function Choice({ mark, label, badge, name, onPress, disabled, readOnly, 
           borderRadius: 17, flexShrink: 1, backgroundColor: c.fill, opacity: disabled && !readOnly ? 0.45 : pressed && !inactive ? 0.78 : 1,
         })}>
         {mark}
-        {short && mark ? null : <Text numberOfLines={1} ellipsizeMode="middle" maxFontSizeMultiplier={1.35} style={[type.note, { color: c.ink, fontSize: 13, lineHeight: 18, fontWeight: "500", flexShrink: 1 }]}>{label}</Text>}
+        {short && mark ? null : <Text numberOfLines={1} ellipsizeMode="middle" maxFontSizeMultiplier={1.35} style={[type.note, { color: c.ink, fontWeight: "500", flexShrink: 1 }]}>{label}</Text>}
         {badge ? (
-          <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={{ fontSize: 12, lineHeight: 17, color: c.ink2, fontWeight: "500" }}>{`· ${badge}`}</Text>
+          <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={[type.caption, { color: c.ink2 }]}>{`· ${badge}`}</Text>
         ) : null}
         {readOnly ? null : <Icon name="down" size={13} color={c.ink3} />}
       </Pressable>
@@ -82,15 +82,44 @@ export function Choice({ mark, label, badge, name, onPress, disabled, readOnly, 
   );
 }
 
+/**
+ * A round key. When a solid key becomes usable it does not just change colour:
+ * the ink fills it from the centre while it settles from a slightly smaller
+ * size, so the eye catches the moment a message can go.
+ */
 function RoundButton({ icon, label, onPress, disabled, quiet }: { icon: IconName | "stop"; label: string; onPress(): void; disabled?: boolean; quiet?: boolean }) {
   const { c } = useTheme();
-  const ink = disabled ? c.ink3 : quiet ? c.ink : c.onInk;
+  const still = useReducedMotion();
+  const solid = !quiet && !disabled;
+  const lit = useSharedValue(solid ? 1 : 0);
+  useEffect(() => {
+    lit.value = still ? (solid ? 1 : 0) : withSpring(solid ? 1 : 0, PRESS_SPRING);
+  }, [lit, solid, still]);
   const { animatedStyle, onPressIn, onPressOut } = usePressScale(0.88, Boolean(disabled));
+  const body = useAnimatedStyle(() => ({ transform: [{ scale: interpolate(lit.value, [0, 1], [0.94, 1]) }] }));
+  const fillStyle = useAnimatedStyle(() => ({ opacity: lit.value, transform: [{ scale: interpolate(lit.value, [0, 1], [0.4, 1]) }] }));
+  const ink = solid ? c.onInk : disabled ? c.ink3 : c.ink;
+  return (
+    <Animated.View style={[animatedStyle, body]}>
+      <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: Boolean(disabled) }} disabled={disabled} onPress={onPress} onPressIn={onPressIn} onPressOut={onPressOut} hitSlop={6}
+        style={({ pressed }) => ({ width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center", backgroundColor: c.fill, overflow: "hidden", opacity: pressed ? 0.82 : 1 })}>
+        <Animated.View pointerEvents="none" style={[{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, borderRadius: 17, backgroundColor: c.ink }, fillStyle]} />
+        {icon === "stop" ? <View style={{ width: 11, height: 11, borderRadius: 3, backgroundColor: ink }} /> : <Icon name={icon} size={19} color={ink} weight={2.3} />}
+      </Pressable>
+    </Animated.View>
+  );
+}
+
+/** One way to add something to the next message. */
+function AttachOption({ icon, label, onPress }: { icon: IconName; label: string; onPress(): void }) {
+  const { c } = useTheme();
+  const { animatedStyle, onPressIn, onPressOut } = usePressScale(0.95);
   return (
     <Animated.View style={animatedStyle}>
-      <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: Boolean(disabled) }} disabled={disabled} onPress={onPress} onPressIn={onPressIn} onPressOut={onPressOut} hitSlop={6}
-        style={({ pressed }) => ({ width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center", backgroundColor: quiet || disabled ? c.fill : c.ink, opacity: pressed ? 0.8 : 1 })}>
-        {icon === "stop" ? <View style={{ width: 11, height: 11, borderRadius: 2.5, backgroundColor: ink }} /> : <Icon name={icon} size={19} color={ink} weight={2.3} />}
+      <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} onPressIn={onPressIn} onPressOut={onPressOut}
+        style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: space.m, height: 32, borderRadius: 16, backgroundColor: pressed ? c.pressed : c.fill })}>
+        <Icon name={icon} size={14} color={c.ink} />
+        <Text style={[type.label, { color: c.ink }]}>{label}</Text>
       </Pressable>
     </Animated.View>
   );
@@ -227,6 +256,7 @@ export function Composer({
 
   const removeAttachment = (attId: string) => {
     feel.select();
+    if (attachments.length === 1) LayoutAnimation.configureNext(EXPAND_ANIM);
     changeAttachments(attachments.filter((a) => a.id !== attId));
   };
 
@@ -262,39 +292,43 @@ export function Composer({
   return (
     <View>
       {matches.length > 0 && trigger ? (
-        <View style={{ borderBottomWidth: HAIR, borderBottomColor: c.line, maxHeight: 184 }}>
-          <View style={{ paddingHorizontal: space.l, paddingTop: space.s, paddingBottom: 2 }}>
-            <Text style={[type.note, { color: c.ink3, fontSize: 11 }]}>
-              {t(trigger.trigger === "/" ? "slashCommands" : "mentions")}
-            </Text>
-          </View>
-          <ScrollView keyboardShouldPersistTaps="always" style={{ maxHeight: 156 }}>
-            {matches.map((item) => (
+        <Animated.View entering={FadeIn.duration(DURATION.quick)} exiting={FadeOut.duration(DURATION.instant)} style={{ borderBottomWidth: HAIR, borderBottomColor: c.line, maxHeight: 200 }}>
+          <Text style={[type.caption, { color: c.ink3, paddingHorizontal: space.l, paddingTop: space.m, paddingBottom: space.xs }]}>
+            {t(trigger.trigger === "/" ? "slashCommands" : "mentions")}
+          </Text>
+          <ScrollView keyboardShouldPersistTaps="always" style={{ maxHeight: 168 }} contentContainerStyle={{ paddingHorizontal: space.s, paddingBottom: space.xs }}>
+            {matches.map((item, index) => (
               <Pressable
                 key={item.id}
+                accessibilityRole="button"
+                accessibilityLabel={joinLabel(item.label, item.description)}
                 onPress={() => pickSuggestion(item)}
                 style={({ pressed }) => ({
                   flexDirection: "row",
                   alignItems: "center",
-                  gap: space.s,
-                  paddingHorizontal: space.l,
-                  paddingVertical: space.s,
-                  backgroundColor: pressed ? c.fill : undefined,
+                  gap: space.m,
+                  minHeight: 40,
+                  paddingHorizontal: space.s,
+                  borderRadius: radius.m,
+                  borderCurve: "continuous",
+                  backgroundColor: pressed ? c.pressed : index === 0 ? c.fill : undefined,
                 })}
               >
-                <Icon name={item.icon} size={15} color={c.ink2} />
-                <Text numberOfLines={1} style={[type.label, { color: c.ink, fontFamily: trigger.trigger === "@" ? mono : undefined, fontSize: 13 }]}>
+                <View style={{ width: 26, height: 26, borderRadius: radius.s, alignItems: "center", justifyContent: "center", backgroundColor: index === 0 ? c.surface : c.fill }}>
+                  <Icon name={item.icon} size={14} color={c.ink2} />
+                </View>
+                <Text numberOfLines={1} style={[type.label, { color: c.ink, flexShrink: 0, maxWidth: "55%", fontFamily: trigger.trigger === "@" ? mono : undefined }]}>
                   {item.label}
                 </Text>
                 {item.description ? (
-                  <Text numberOfLines={1} style={[type.note, { color: c.ink3, flex: 1, fontSize: 12 }]}>
+                  <Text numberOfLines={1} style={[type.caption, { color: c.ink3, flex: 1, fontWeight: "400" }]}>
                     {item.description}
                   </Text>
                 ) : null}
               </Pressable>
             ))}
           </ScrollView>
-        </View>
+        </Animated.View>
       ) : null}
 
       {attachments.length > 0 ? (
@@ -305,8 +339,11 @@ export function Composer({
           contentContainerStyle={{ paddingHorizontal: space.m, paddingTop: space.s + 2, gap: space.s }}
         >
           {attachments.map((att) => (
-            <View
+            <Animated.View
               key={att.id}
+              entering={ZoomIn.duration(DURATION.base).withInitialValues({ transform: [{ scale: 0.85 }] })}
+              exiting={ZoomOut.duration(DURATION.quick)}
+              layout={LinearTransition.duration(DURATION.base)}
               style={{
                 flexDirection: "row",
                 alignItems: "center",
@@ -315,6 +352,7 @@ export function Composer({
                 paddingRight: 4,
                 paddingVertical: 4,
                 borderRadius: radius.m,
+                borderCurve: "continuous",
                 backgroundColor: c.fill,
                 borderWidth: HAIR,
                 borderColor: c.line,
@@ -322,11 +360,11 @@ export function Composer({
               }}
             >
               {att.kind === "image" && att.ref ? (
-                <Image source={{ uri: att.ref }} style={{ width: 28, height: 28, borderRadius: radius.s }} resizeMode="cover" />
+                <Image source={{ uri: att.ref }} accessibilityIgnoresInvertColors style={{ width: 28, height: 28, borderRadius: radius.s }} resizeMode="cover" />
               ) : (
                 <Icon name={att.kind === "image" ? "image" : "file"} size={14} color={c.ink2} />
               )}
-              <Text numberOfLines={1} ellipsizeMode="middle" style={[type.note, { color: c.ink, fontSize: 12, maxWidth: 112 }]}>
+              <Text numberOfLines={1} ellipsizeMode="middle" style={[type.caption, { color: c.ink, maxWidth: 112 }]}>
                 {att.name}
               </Text>
               <Pressable
@@ -338,50 +376,16 @@ export function Composer({
               >
                 <Icon name="close" size={12} color={c.ink3} />
               </Pressable>
-            </View>
+            </Animated.View>
           ))}
         </ScrollView>
       ) : null}
 
       {attachMenuOpen && onAttach ? (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space.s, paddingHorizontal: space.m, paddingTop: space.s }}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={t("attachImage")}
-            onPress={() => void handleAttach("image")}
-            style={({ pressed }) => ({
-              flexDirection: "row",
-              alignItems: "center",
-              gap: 6,
-              paddingHorizontal: space.m,
-              height: 32,
-              borderRadius: 16,
-              backgroundColor: c.fill,
-              opacity: pressed ? 0.72 : 1,
-            })}
-          >
-            <Icon name="image" size={14} color={c.ink} />
-            <Text style={[type.label, { color: c.ink, fontSize: 13 }]}>{t("attachImage")}</Text>
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={t("attachFile")}
-            onPress={() => void handleAttach("file")}
-            style={({ pressed }) => ({
-              flexDirection: "row",
-              alignItems: "center",
-              gap: 6,
-              paddingHorizontal: space.m,
-              height: 32,
-              borderRadius: 16,
-              backgroundColor: c.fill,
-              opacity: pressed ? 0.72 : 1,
-            })}
-          >
-            <Icon name="file" size={14} color={c.ink} />
-            <Text style={[type.label, { color: c.ink, fontSize: 13 }]}>{t("attachFile")}</Text>
-          </Pressable>
-        </View>
+        <Animated.View entering={FadeIn.duration(DURATION.quick)} exiting={FadeOut.duration(DURATION.instant)} style={{ flexDirection: "row", alignItems: "center", gap: space.s, paddingHorizontal: space.m, paddingTop: space.m }}>
+          <AttachOption icon="image" label={t("attachImage")} onPress={() => void handleAttach("image")} />
+          <AttachOption icon="file" label={t("attachFile")} onPress={() => void handleAttach("file")} />
+        </Animated.View>
       ) : null}
 
       <View style={twoRows ? { paddingBottom: 9 } : { flexDirection: "row", alignItems: "center", minHeight: LINE, paddingRight: 9 }}>
@@ -412,7 +416,8 @@ export function Composer({
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={t("attach")}
-                  onPress={() => { feel.select(); setAttachMenuOpen((v) => !v); }}
+                  accessibilityState={{ expanded: attachMenuOpen }}
+                  onPress={() => { feel.select(); LayoutAnimation.configureNext(EXPAND_ANIM); setAttachMenuOpen((v) => !v); }}
                   hitSlop={6}
                   style={({ pressed }) => ({
                     width: 34,
@@ -424,7 +429,7 @@ export function Composer({
                     opacity: pressed ? 0.78 : 1,
                   })}
                 >
-                  <Icon name="paperclip" size={16} color={attachMenuOpen ? c.onInk : c.ink2} />
+                  <Icon name={attachMenuOpen ? "close" : "paperclip"} size={16} color={attachMenuOpen ? c.onInk : c.ink2} />
                 </Pressable>
               ) : null}
               {extra}
