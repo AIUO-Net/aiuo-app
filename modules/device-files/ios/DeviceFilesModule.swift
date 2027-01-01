@@ -1,4 +1,5 @@
 import ExpoModulesCore
+import Photos
 import UIKit
 import UniformTypeIdentifiers
 
@@ -336,6 +337,83 @@ public class DeviceFilesModule: Module {
         }
       } catch {
         return ["ok": false, "error": error.localizedDescription]
+      }
+    }
+
+    AsyncFunction("saveImageToPhotos") { (base64Data: String, mimeType: String?, fileName: String?, promise: Promise) in
+      guard let data = Data(base64Encoded: base64Data, options: .ignoreUnknownCharacters), !data.isEmpty else {
+        promise.resolve(["ok": false, "error": "Invalid image data"])
+        return
+      }
+      PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
+        guard status == .authorized || status == .limited else {
+          promise.resolve(["ok": false, "denied": true, "error": "Photo library access denied"])
+          return
+        }
+        PHPhotoLibrary.shared().performChanges({
+          let request = PHAssetCreationRequest.forAsset()
+          let options = PHAssetResourceCreationOptions()
+          if let name = fileName, !name.isEmpty {
+            options.originalFilename = name
+          }
+          if let mime = mimeType, let uti = UTType(mimeType: mime)?.identifier {
+            options.uniformTypeIdentifier = uti
+          }
+          request.addResource(with: .photo, data: data, options: options)
+        }) { success, error in
+          if success {
+            promise.resolve(["ok": true])
+          } else {
+            promise.resolve(["ok": false, "error": error?.localizedDescription ?? "Failed to save image"])
+          }
+        }
+      }
+    }
+
+    AsyncFunction("pickAttachment") { (kind: String?, promise: Promise) in
+      DispatchQueue.main.async {
+        guard let root = self.topViewController() else {
+          promise.resolve(["ok": false, "error": "No active view controller"])
+          return
+        }
+        let types: [UTType] = kind == "image" ? [.image] : [.item]
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
+        picker.allowsMultipleSelection = false
+        let delegate = FolderPickerDelegate { url in
+          self.activePickerDelegate = nil
+          guard let url = url else {
+            promise.resolve(["ok": false, "cancelled": true])
+            return
+          }
+          do {
+            let data = try Data(contentsOf: url)
+            if data.count > 12 * 1024 * 1024 {
+              promise.resolve(["ok": false, "error": "File exceeds 12 MB limit"])
+              return
+            }
+            let uti = UTType(filenameExtension: url.pathExtension)
+            let mime = uti?.preferredMIMEType ?? (kind == "image" ? "image/jpeg" : "application/octet-stream")
+            let isImage = mime.lowercased().hasPrefix("image/")
+            var result: [String: Any] = [
+              "ok": true,
+              "kind": isImage ? "image" : "file",
+              "name": url.lastPathComponent,
+              "mimeType": mime,
+              "size": data.count,
+              "base64": data.base64EncodedString(),
+            ]
+            if !isImage && data.count <= 256 * 1024 && !self.isBinary(data),
+               let text = String(data: data, encoding: .utf8) {
+              result["textContent"] = text
+            }
+            promise.resolve(result)
+          } catch {
+            promise.resolve(["ok": false, "error": error.localizedDescription])
+          }
+        }
+        self.activePickerDelegate = delegate
+        picker.delegate = delegate
+        root.present(picker, animated: true)
       }
     }
   }

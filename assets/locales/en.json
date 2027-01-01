@@ -1,6 +1,7 @@
 {
   "ios": {
     "NSCameraUsageDescription": "Scans QR pairing codes shown on your computer. Images are not stored or uploaded.",
-    "NSLocalNetworkUsageDescription": "Connects to the computers you paired on your local network."
+    "NSLocalNetworkUsageDescription": "Connects to the computers you paired on your local network.",
+    "NSPhotoLibraryAddUsageDescription": "Saves images from conversations to your photo library."
   }
 }

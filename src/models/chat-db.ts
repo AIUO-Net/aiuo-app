@@ -8,6 +8,7 @@ import type { ModelsDevCacheStore, ModelsDevSnapshot } from "./models-dev";
 import type {
   ApprovalPolicy,
   Chat,
+  ChatAttachment,
   ChatMessage,
   ChatStore,
   CompactionMeta,
@@ -52,6 +53,7 @@ type RemoteCacheRow = {
 };
 
 type MessageMeta = {
+  attachments?: ChatAttachment[];
   thinking?: string;
   usage?: TokenUsage;
   toolCalls?: ToolCall[];
@@ -112,6 +114,7 @@ function parseMeta(raw: string | null | undefined): MessageMeta {
 
 function packMeta(message: ChatMessage): string | null {
   const meta: MessageMeta = {};
+  if (message.attachments?.length) meta.attachments = message.attachments;
   if (message.thinking) meta.thinking = message.thinking;
   if (message.usage) meta.usage = message.usage;
   if (message.toolCalls?.length) meta.toolCalls = message.toolCalls;

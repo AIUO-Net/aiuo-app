@@ -10,6 +10,26 @@ import type {
   DeviceWriteResult,
 } from "./device-files";
 
+export type SaveImageResult = {
+  ok: boolean;
+  denied?: boolean;
+  uri?: string;
+  path?: string;
+  error?: string;
+};
+
+export type PickAttachmentResult = {
+  ok: boolean;
+  cancelled?: boolean;
+  kind?: "image" | "file";
+  name?: string;
+  mimeType?: string;
+  size?: number;
+  base64?: string;
+  textContent?: string;
+  error?: string;
+};
+
 type NativeDeviceFiles = {
   getStatus(): Promise<DeviceFilesStatus>;
   requestAllFilesPermission(): Promise<boolean>;
@@ -20,6 +40,8 @@ type NativeDeviceFiles = {
   writeFile(path: string, content: string): Promise<DeviceWriteResult>;
   deleteFile(path: string): Promise<{ ok: boolean; path?: string; error?: string }>;
   mkdir(path: string): Promise<{ ok: boolean; path?: string; error?: string }>;
+  saveImageToPhotos?(base64Data: string, mimeType?: string, fileName?: string): Promise<SaveImageResult>;
+  pickAttachment?(kind?: "image" | "file"): Promise<PickAttachmentResult>;
 };
 
 let cachedNative: NativeDeviceFiles | null | undefined;
@@ -80,3 +102,21 @@ export const nativeDeviceFiles: DeviceFilesExecutor = {
     return mod.mkdir(path);
   },
 };
+
+/** Save base64-encoded image bytes directly to the system Photos / Gallery album. */
+export async function saveImageToPhotos(base64Data: string, mimeType?: string, fileName?: string): Promise<SaveImageResult> {
+  const mod = getNative();
+  if (!mod?.saveImageToPhotos) {
+    return { ok: false, error: "unavailable" };
+  }
+  return mod.saveImageToPhotos(base64Data, mimeType, fileName);
+}
+
+/** Pick an image or file attachment from the device using the native OS document/photo picker. */
+export async function pickDeviceAttachment(kind: "image" | "file" = "file"): Promise<PickAttachmentResult> {
+  const mod = getNative();
+  if (!mod?.pickAttachment) {
+    return { ok: false, error: "unavailable" };
+  }
+  return mod.pickAttachment(kind);
+}

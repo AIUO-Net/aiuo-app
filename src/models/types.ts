@@ -68,11 +68,28 @@ export type CompactionMeta = {
   modifiedFiles?: string[];
 };
 
+export type ChatAttachment = {
+  kind: "image" | "file";
+  name: string;
+  mimeType?: string;
+  size?: number;
+  /** Raw base64 (without data: prefix) or data URL for images; UTF-8 text excerpt for files. */
+  data?: string;
+  ref?: string;
+};
+
+export type QueuedLocalPrompt = {
+  id: string;
+  text: string;
+  attachments?: ChatAttachment[];
+};
+
 export type ChatRole = "user" | "assistant" | "tool";
 export type ChatMessage = {
   id: string;
   role: ChatRole;
   text: string;
+  attachments?: ChatAttachment[];
   /** `stopped` by the user, or cut off by the model's `length` limit. */
   end?: "stopped" | "length";
   createdAt: number;

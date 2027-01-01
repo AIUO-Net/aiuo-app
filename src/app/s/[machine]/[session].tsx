@@ -1,21 +1,24 @@
+import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Linking, Text, View } from "react-native";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ActivityIndicator, Linking, View } from "react-native";
 
 import { errorText, t } from "@/i18n";
 import { takeOver } from "@/lib/handoff";
 import { useStore, useStoreInSteps } from "@/lib/use-store";
+import { formatConversationForCopy } from "@/machines/attachments";
 import { remoteEntries } from "@/machines/entries";
 import type { MachineLink } from "@/machines/link";
+import type { RichMessage } from "@/machines/messages";
 import { links, machines } from "@/machines/registry";
 import { RemoteConversation, errorCode } from "@/machines/remote-conversation";
 import { needsUser, type Machine } from "@/machines/types";
 import { makerOf } from "@/models/makers";
 import { LAN_TEMPORARY_PROJECT, type LanModelCatalog, type LanThinking } from "@/racp";
-import { space, type, useTheme } from "@/theme";
-import { Choice, Composer, Dock, LINE } from "@/ui/Composer";
-import { Button, Empty, GlassGroup, HAIR, IconButton, Row } from "@/ui/controls";
+import { space, useTheme } from "@/theme";
+import { Choice, Composer, Dock, LINE, type ComposerHandle, type ComposerSuggestion } from "@/ui/Composer";
+import { Button, Empty, GlassGroup, Row } from "@/ui/controls";
 import { Decision, canDecide } from "@/ui/Decision";
 import { Icon } from "@/ui/Icon";
 import { MediaProvider } from "@/ui/ImageViewer";
@@ -24,6 +27,7 @@ import { ScalePressable } from "@/ui/motion";
 import { Notice } from "@/ui/Notice";
 import { troubleText } from "@/ui/Places";
 import { ProjectPickerSheet } from "@/ui/ProjectPickerSheet";
+import { QueueBar, pickDraftAttachment } from "@/ui/QueueBar";
 import { QuickSwitchSheet, useOtherWaitingCount } from "@/ui/QuickSwitchSheet";
 import { RenameSheet } from "@/ui/RenameSheet";
 import { Bar, Body, Screen, useBarInset, useLeave, useWide } from "@/ui/Screen";
@@ -31,6 +35,7 @@ import { ServiceMark } from "@/ui/ServiceMark";
 import { Confirm, Sheet } from "@/ui/Sheet";
 import { toast } from "@/ui/toast";
 import { Transcript, type TranscriptHandle } from "@/ui/Transcript";
+import { UsageSheet } from "@/ui/UsageSheet";
 import { WorkspaceSheet } from "@/ui/WorkspaceSheet";
 
 const report = (error: unknown) => toast(errorText(errorCode(error)));
@@ -85,18 +90,6 @@ function Models({ talk, thinking, open, onClose }: { talk: RemoteConversation; t
   );
 }
 
-/** Said while the agent was busy. It goes out by itself, and can be taken back until then. */
-function Queue({ talk, items }: { talk: RemoteConversation; items: ReadonlyArray<{ id: string; text: string }> }) {
-  const { c } = useTheme();
-  return items.map(({ id, text }) => (
-    <View key={id} style={{ flexDirection: "row", alignItems: "center", gap: space.s, minHeight: 44, paddingLeft: space.l, paddingRight: space.xs, borderBottomWidth: HAIR, borderBottomColor: c.line }}>
-      <Text style={[type.label, { color: c.ink2 }]}>{t("queued")}</Text>
-      <Text numberOfLines={1} style={[type.note, { color: c.ink, flex: 1, fontSize: 14, lineHeight: 20 }]}>{text}</Text>
-      <IconButton name="close" label={t("cancelQueued")} size={16} color={c.ink2} onPress={() => void talk.cancelQueued(id).catch(report)} />
-    </View>
-  ));
-}
-
 function Talk({ link, machine, sessionId }: { link: MachineLink; machine: Machine; sessionId: string }) {
   const { c } = useTheme();
   const router = useRouter();
@@ -105,8 +98,12 @@ function Talk({ link, machine, sessionId }: { link: MachineLink; machine: Machin
   const top = useBarInset();
   const wide = useWide();
   const list = useRef<TranscriptHandle>(null);
+  const composer = useRef<ComposerHandle>(null);
   const [foot, setFoot] = useState(LINE);
   const [sheet, setSheet] = useState<"more" | "rename" | "model" | "moveProject" | "switch" | "workspace" | "remove" | null>(null);
+  const [usageMessage, setUsageMessage] = useState<RichMessage | null>(null);
+  const commandsCacheRef = useRef<Array<{ name: string; title: string; description?: string; kind: string }> | null>(null);
+  const subagentsCacheRef = useRef<Array<{ name: string; description?: string }> | null>(null);
   const pendingResendRef = useRef<
     | { kind: "edit"; messageId: string; text: string; done(confirmed: boolean): void }
     | { kind: "regenerate"; messageId: string }
@@ -135,6 +132,13 @@ function Talk({ link, machine, sessionId }: { link: MachineLink; machine: Machin
   const canFork = online && link.supports("session/fork");
   const canCompact = online && link.supports("session/compact");
   const canEditMessages = online && link.supports("session/deleteMessage");
+  const canReorderQueue = online && link.supports("turn/reorder");
+  const canPrioritizeQueue = online && link.supports("turn/prioritize");
+  const canSteer = online && link.supports("turn/steer");
+  const canAttach = online && link.supports("attachment/create") && link.supports("attachment/append") && link.supports("attachment/complete");
+  const canDeriveTitle = online && link.supports("session/deriveTitle");
+  const canStopSubagent = online && link.supports("subagentRun/stop");
+  const canUsageCost = online && link.supports("session/usageCost");
   const sessionNote = [machine.name, known ? known.projectLabel ?? t("temporary") : ""].filter(Boolean).join(" · ");
 
   const archiveOrRestore = () => {
@@ -231,6 +235,92 @@ function Talk({ link, machine, sessionId }: { link: MachineLink; machine: Machin
     }, report);
   };
 
+  const handleStop = () => {
+    void talk.stop().then((res) => {
+      if (res) {
+        composer.current?.setText(res.retractedText);
+        toast(t("retractedToast"));
+      }
+    }, report);
+  };
+
+  const copyWholeConversation = async () => {
+    close();
+    const formatted = formatConversationForCopy(
+      state.messages,
+      { user: t("roleUser"), assistant: t("roleAssistant") },
+    );
+    if (!formatted) return;
+    await Clipboard.setStringAsync(formatted);
+    toast(t("conversationCopied"));
+  };
+
+  const deriveTitle = () => {
+    close();
+    void Haptics.selectionAsync();
+    void talk.deriveTitle().then(() => {
+      toast(t("derivedTitleToast"));
+      void talk.refresh();
+    }, report);
+  };
+
+  const remoteSuggestions = useCallback(async (trigger: "/" | "@", query: string): Promise<ComposerSuggestion[]> => {
+    if (!online) return [];
+    const needle = query.trim().toLowerCase();
+    if (trigger === "/") {
+      if (!link.supports("composer/commands")) return [];
+      if (!commandsCacheRef.current) {
+        const res = await link.call("composer/commands", { sessionId }).catch(() => null);
+        commandsCacheRef.current = res?.commands ?? [];
+      }
+      return commandsCacheRef.current
+        .filter((cmd) => !needle || cmd.name.toLowerCase().includes(needle) || (cmd.description ?? "").toLowerCase().includes(needle))
+        .map((cmd) => ({
+          id: `cmd:${cmd.name}`,
+          label: `/${cmd.name}`,
+          ...(cmd.description ? { description: cmd.description } : {}),
+          insertText: `/${cmd.name} `,
+          icon: cmd.kind === "skill" ? ("sparkles" as const) : ("terminal" as const),
+        }));
+    }
+    const items: ComposerSuggestion[] = [];
+    if (link.supports("subagent/list")) {
+      if (!subagentsCacheRef.current) {
+        const res = await link.call("subagent/list", {}).catch(() => null);
+        const listRaw = (res as { subagents?: Array<{ name?: string; description?: string; enabled?: boolean }> } | null)?.subagents ?? [];
+        subagentsCacheRef.current = listRaw
+          .filter((a) => a.name && a.enabled !== false)
+          .map((a) => ({ name: a.name!, ...(a.description ? { description: a.description } : {}) }));
+      }
+      for (const ag of subagentsCacheRef.current) {
+        if (!needle || ag.name.toLowerCase().includes(needle)) {
+          items.push({
+            id: `agent:${ag.name}`,
+            label: `@${ag.name}`,
+            ...(ag.description ? { description: ag.description } : {}),
+            insertText: `@${ag.name} `,
+            icon: "agent",
+          });
+        }
+      }
+    }
+    if (link.supports("workspace/search") && needle) {
+      const res = await link.call("workspace/search", { sessionId, query: needle }).catch(() => null);
+      for (const entry of (res?.entries ?? []).slice(0, 6)) {
+        const path = (entry as { path?: string }).path;
+        if (path) {
+          items.push({
+            id: `file:${path}`,
+            label: `@${path}`,
+            insertText: `@${path} `,
+            icon: "file",
+          });
+        }
+      }
+    }
+    return items;
+  }, [link, online, sessionId]);
+
   const compactCurrent = () => {
     close();
     void Haptics.selectionAsync();
@@ -296,16 +386,40 @@ function Talk({ link, machine, sessionId }: { link: MachineLink; machine: Machin
               onDeleteMessage={!closed && canEditMessages && view ? handleDeleteMessage : undefined}
               onRegenerateMessage={!closed && canEditMessages && view ? requestRegenerate : undefined}
               onForkMessage={canFork && view ? (messageId) => forkCurrent(messageId) : undefined}
+              onOpenReview={online ? () => setSheet("workspace") : undefined}
+              onInspectUsage={(msg) => setUsageMessage(msg)}
+              onStopSubagent={canStopSubagent ? () => void talk.stopSubagent().then(() => toast(t("subagentStoppedToast")), report) : undefined}
             />
           </MediaProvider>
         )}
       <Dock dense={decision !== null} onSize={setFoot}>
         {state.offlineCache && !online ? <Notice icon="clock" text={t("offlineCachedNotice")} /> : null}
         {online ? null : <Notice icon={status === "connecting" ? "retry" : needsUser(status) ? "warning" : "unplug"} text={troubleText(status, machine.name)} {...repair} />}
-        {view?.queue.length ? <Queue talk={talk} items={view.queue} /> : null}
+        {view?.queue.length ? (
+          <QueueBar
+            items={view.queue}
+            canReorder={canReorderQueue}
+            canPrioritize={canPrioritizeQueue}
+            onMove={(id, dir) => void talk.reorderQueued(id, dir).catch(report)}
+            onPrioritize={(id) => void talk.prioritizeQueued(id).catch(report)}
+            onEdit={(id) => void talk.editQueued(id).then((text) => { if (text !== null) composer.current?.setText(text); }, report)}
+            onCancel={(id) => void talk.cancelQueued(id).catch(report)}
+          />
+        ) : null}
         {view?.waiting && !decision && !closed ? <Notice icon="lock" text={t("needApprover")} /> : null}
         {closed ? <Notice {...closed} /> : decision ?? (
-          <Composer id={sessionId} expanded={sheet === "model"} placeholder={view?.activeTurnId ? t("followUp") : t("message")} disabled={!online || !view} onSend={(text) => { list.current?.latest(); void talk.send(text); }} onStop={view?.activeTurnId && online ? () => void talk.stop().catch(report) : undefined}>
+          <Composer
+            ref={composer}
+            id={sessionId}
+            expanded={sheet === "model"}
+            placeholder={view?.activeTurnId ? t("steerPlaceholder") : t("message")}
+            disabled={!online || !view}
+            onSend={(text, atts) => { list.current?.latest(); void talk.send(text, atts ? { attachments: atts } : undefined); }}
+            onSteer={view?.activeTurnId && canSteer ? (text, atts) => { void talk.steer(text, atts ? { attachments: atts } : undefined).catch(report); } : undefined}
+            onStop={view?.activeTurnId && online ? handleStop : undefined}
+            onAttach={canAttach ? pickDraftAttachment : undefined}
+            suggestions={online ? remoteSuggestions : undefined}
+          >
             {(short) => (
               <>
                 {view?.canSelectModel ? (
@@ -368,7 +482,9 @@ function Talk({ link, machine, sessionId }: { link: MachineLink; machine: Machin
         <>
           <Sheet open={sheet === "more"} title={session.title || t("untitled")} note={sessionNote} onClose={close}>
             <Row icon="sliders" title={t("workspaceTitle")} onPress={() => setSheet("workspace")} />
+            <Row icon="copy" title={t("copyConversation")} onPress={() => void copyWholeConversation()} />
             <Row icon="rename" title={t("rename")} onPress={() => setSheet("rename")} />
+            {canDeriveTitle && !closed ? <Row icon="sparkles" title={t("deriveTitle")} onPress={deriveTitle} /> : null}
             <Row icon={session.pinned ? "unpin" : "pin"} title={t(session.pinned ? "unpin" : "pin")} onPress={() => { close(); const next = !session.pinned; void talk.organize({ pinned: next }).then(() => toast(t(next ? "pinnedToast" : "unpinnedToast")), report); }} />
             {canMoveProject && !closed ? <Row icon="folderMove" title={t("moveProject")} onPress={() => setSheet("moveProject")} /> : null}
             {canFork ? <Row icon="branch" title={t("forkSession")} onPress={() => forkCurrent()} /> : null}
@@ -394,6 +510,7 @@ function Talk({ link, machine, sessionId }: { link: MachineLink; machine: Machin
           />
           <Confirm open={sheet === "remove"} title={t("deleteChat")} text={t("deleteChatConfirm")} action={t("deleteIt")} onClose={close} onConfirm={removeSession} />
           <Confirm open={resendConfirmOpen} title={t("resendConfirmTitle")} text={t("resendConfirmBody")} action={t("resendConfirmAction")} onClose={closeResendConfirm} onConfirm={confirmResend} />
+          <UsageSheet message={usageMessage} onClose={() => setUsageMessage(null)} loadSessionCost={canUsageCost ? () => talk.usageCost() : undefined} />
           <RenameSheet open={sheet === "rename"} value={session.title} onClose={close} onSave={(name) => void talk.organize({ name }).then(() => toast(t("renamedToast")), report)} />
         </>
       ) : null}

@@ -1,13 +1,14 @@
 import * as Haptics from "expo-haptics";
 import { useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
-import { Keyboard, LayoutAnimation, Platform, Pressable, Text, TextInput, View, type TextInputInstance } from "react-native";
+import { Image, Keyboard, LayoutAnimation, Platform, Pressable, ScrollView, Text, TextInput, View, type TextInputInstance } from "react-native";
 import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import Animated, { interpolate, useAnimatedStyle } from "react-native-reanimated";
 
 import { joinLabel, t } from "@/i18n";
-import { radius, space, type, useTheme } from "@/theme";
+import type { DraftAttachment } from "@/machines/attachments";
+import { mono, radius, space, type, useTheme } from "@/theme";
 
-import { useFieldLook } from "./controls";
+import { HAIR, useFieldLook } from "./controls";
 import { Fade, GLASS, GlassPanel } from "./Glass";
 import { Icon, type IconName } from "./Icon";
 import { usePressScale } from "./motion";
@@ -21,6 +22,14 @@ const EXPAND_ANIM = {
   create: { type: LayoutAnimation.Types.easeInEaseOut, property: LayoutAnimation.Properties.opacity },
   update: { type: LayoutAnimation.Types.easeInEaseOut },
   delete: { type: LayoutAnimation.Types.easeInEaseOut, property: LayoutAnimation.Properties.opacity },
+};
+
+export type ComposerSuggestion = {
+  id: string;
+  label: string;
+  description?: string;
+  insertText: string;
+  icon: IconName;
 };
 
 /**
@@ -87,23 +96,71 @@ function RoundButton({ icon, label, onPress, disabled, quiet }: { icon: IconName
   );
 }
 
+function detectTrigger(text: string): { trigger: "/" | "@"; query: string; start: number } | null {
+  const slash = /(?:^|\s)(\/([^\s]*))$/.exec(text);
+  if (slash) {
+    const token = slash[1]!;
+    return { trigger: "/", query: slash[2] ?? "", start: text.length - token.length };
+  }
+  const mention = /(?:^|\s)(@([^\s]*))$/.exec(text);
+  if (mention) {
+    const token = mention[1]!;
+    return { trigger: "@", query: mention[2] ?? "", start: text.length - token.length };
+  }
+  return null;
+}
+
 /** Unsent text outlives its screen, not the app. */
 const drafts = new Map<string, string>();
+const draftAttachments = new Map<string, DraftAttachment[]>();
 
-export type ComposerHandle = { setText(text: string): void; focus(): void };
+export type ComposerHandle = { setText(text: string, attachments?: readonly DraftAttachment[]): void; focus(): void };
 
 /**
- * ChatGPT-style floating composer:
- * - At rest (unfocused, empty): a single clean pill with placeholder + send/stop button; model controls stay hidden.
- * - On focus / draft / active picker: smoothly unfolds a second toolbar row below the input for model & reasoning controls.
+ * ChatGPT-style floating composer with desktop-parity capabilities:
+ * - At rest (unfocused, empty): a single clean pill with placeholder + send/stop button.
+ * - On focus / draft / attachments / active picker: smoothly unfolds toolbar row with attachments, model & controls.
+ * - Supports `/` command & `@` mention autocomplete, image/file attachments, and running-state steer.
  */
-export function Composer({ ref, id, placeholder, onSend, onStop, onOpenChange, disabled, autoFocus, expanded, children }: {
-  ref?: Ref<ComposerHandle>; id: string; placeholder: string; /** Resolve with `false` to give the text back. */
-  onSend(text: string): unknown; onStop?: (() => void) | undefined; onOpenChange?(open: boolean): void; disabled?: boolean; autoFocus?: boolean; expanded?: boolean; children?(short: boolean): ReactNode;
+export function Composer({
+  ref,
+  id,
+  placeholder,
+  onSend,
+  onSteer,
+  onStop,
+  onAttach,
+  suggestions,
+  onOpenChange,
+  disabled,
+  autoFocus,
+  expanded,
+  children,
+}: {
+  ref?: Ref<ComposerHandle>;
+  id: string;
+  placeholder: string;
+  /** Resolve with `false` to give the text back. */
+  onSend(text: string, attachments?: readonly DraftAttachment[]): unknown;
+  /** Mid-turn steering while a turn is running. */
+  onSteer?: ((text: string, attachments?: readonly DraftAttachment[]) => unknown) | undefined;
+  onStop?: (() => void) | undefined;
+  /** Pick an image or file attachment from the device. */
+  onAttach?: ((kind: "image" | "file") => Promise<DraftAttachment | null>) | undefined;
+  /** Provide `/` command or `@` file/subagent suggestions. */
+  suggestions?: ((trigger: "/" | "@", query: string) => Promise<ComposerSuggestion[]> | ComposerSuggestion[]) | undefined;
+  onOpenChange?(open: boolean): void;
+  disabled?: boolean;
+  autoFocus?: boolean;
+  expanded?: boolean;
+  children?(short: boolean): ReactNode;
 }) {
   const { c } = useTheme();
   const look = useFieldLook();
   const [text, setText] = useState(drafts.get(id) ?? "");
+  const [attachments, setAttachments] = useState<DraftAttachment[]>(() => draftAttachments.get(id) ?? []);
+  const [attachMenuOpen, setAttachMenuOpen] = useState(false);
+  const [matches, setMatches] = useState<ComposerSuggestion[]>([]);
   const [focused, setFocused] = useState(Boolean(autoFocus));
   const input = useRef<TextInputInstance>(null);
   // Android puts the keyboard away and leaves the caret. Without a keyboard nobody is writing.
@@ -113,70 +170,273 @@ export function Composer({ ref, id, placeholder, onSend, onStop, onOpenChange, d
     return () => hidden.remove();
   }, []);
   const low = useLow();
-  const open = focused || text !== "" || Boolean(expanded);
+  const open = focused || text !== "" || attachments.length > 0 || attachMenuOpen || Boolean(expanded);
   const change = (next: string) => { setText(next); if (next) drafts.set(id, next); else drafts.delete(id); };
+  const changeAttachments = (next: DraftAttachment[]) => {
+    setAttachments(next);
+    if (next.length) draftAttachments.set(id, next);
+    else draftAttachments.delete(id);
+  };
   useEffect(() => { onOpenChange?.(open); }, [onOpenChange, open]);
   useImperativeHandle(ref, () => ({
-    setText(next: string) {
+    setText(next: string, nextAttachments?: readonly DraftAttachment[]) {
       LayoutAnimation.configureNext(EXPAND_ANIM);
       change(next);
+      if (nextAttachments) changeAttachments([...nextAttachments]);
       input.current?.focus();
     },
     focus() {
       input.current?.focus();
     },
   }), [id]);
-  const ready = text.trim() !== "" && !disabled;
+
+  // Live `/` and `@` autocomplete suggestions.
+  const trigger = suggestions && focused ? detectTrigger(text) : null;
+  const triggerKey = trigger ? `${trigger.trigger}:${trigger.query}` : "";
+  useEffect(() => {
+    if (!trigger || !suggestions) {
+      setMatches([]);
+      return;
+    }
+    let alive = true;
+    const timer = setTimeout(() => {
+      void Promise.resolve(suggestions(trigger.trigger, trigger.query))
+        .then((items) => { if (alive) setMatches(items.slice(0, 8)); })
+        .catch(() => { if (alive) setMatches([]); });
+    }, 90);
+    return () => { alive = false; clearTimeout(timer); };
+  }, [suggestions, triggerKey]);
+
+  const pickSuggestion = (item: ComposerSuggestion) => {
+    if (!trigger) return;
+    void Haptics.selectionAsync();
+    const next = `${text.slice(0, trigger.start)}${item.insertText}`;
+    change(next);
+    setMatches([]);
+  };
+
+  const handleAttach = async (kind: "image" | "file") => {
+    setAttachMenuOpen(false);
+    if (!onAttach) return;
+    const picked = await onAttach(kind);
+    if (!picked) return;
+    void Haptics.selectionAsync();
+    LayoutAnimation.configureNext(EXPAND_ANIM);
+    changeAttachments([...attachments, picked]);
+  };
+
+  const removeAttachment = (attId: string) => {
+    void Haptics.selectionAsync();
+    changeAttachments(attachments.filter((a) => a.id !== attId));
+  };
+
+  const hasContent = text.trim() !== "" || attachments.length > 0;
+  const ready = hasContent && !disabled;
   const toolbar = children?.(false);
-  const hasExtra = Boolean(toolbar);
+  const hasExtra = Boolean(toolbar || onAttach);
   const extra = open ? toolbar : null;
-  const twoRows = open && (hasExtra || text !== "");
+  const twoRows = open && (hasExtra || hasContent);
   const animateIfChanging = (nextFocused: boolean) => {
-    const nextOpen = nextFocused || text !== "" || Boolean(expanded);
-    const nextTwoRows = nextOpen && (hasExtra || text !== "");
+    const nextOpen = nextFocused || text !== "" || attachments.length > 0 || attachMenuOpen || Boolean(expanded);
+    const nextTwoRows = nextOpen && (hasExtra || hasContent);
     if (nextTwoRows !== twoRows) LayoutAnimation.configureNext(EXPAND_ANIM);
   };
-  const send = async () => {
+  const submit = async (mode: "send" | "steer") => {
     const message = text.trim();
-    if (!message || disabled) return;
+    const currentAttachments = attachments;
+    if ((!message && !currentAttachments.length) || disabled) return;
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    setAttachMenuOpen(false);
+    setMatches([]);
     if (!hasExtra && !focused && !expanded) LayoutAnimation.configureNext(EXPAND_ANIM);
     change("");
-    if (await onSend(message) === false) change(message);
+    changeAttachments([]);
+    const runner = mode === "steer" && onSteer ? onSteer : onSend;
+    if (await runner(message, currentAttachments.length ? currentAttachments : undefined) === false) {
+      change(message);
+      changeAttachments(currentAttachments);
+    }
   };
   const stop = onStop ? () => { void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium); onStop(); } : undefined;
 
   return (
-    <View style={twoRows ? { paddingBottom: 9 } : { flexDirection: "row", alignItems: "center", minHeight: LINE, paddingRight: 9 }}>
-      <TextInput
-        ref={input}
-        accessibilityLabel={placeholder}
-        placeholder={placeholder}
-        {...look}
-        value={text}
-        onChangeText={change}
-        multiline
-        autoFocus={autoFocus}
-        onFocus={() => { animateIfChanging(true); setFocused(true); }}
-        onBlur={() => { animateIfChanging(false); setFocused(false); }}
-        textAlignVertical={twoRows ? "top" : "center"}
-        style={twoRows
-          ? { width: "100%", minWidth: 0, minHeight: 44, maxHeight: low ? 84 : 172, paddingLeft: 18, paddingRight: 16, paddingTop: 14, paddingBottom: 8, color: c.ink, fontSize: 16, lineHeight: 22 }
-          : { flex: 1, minWidth: 0, minHeight: LINE, maxHeight: LINE, paddingLeft: 18, paddingRight: space.s, paddingTop: 15, paddingBottom: 15, color: c.ink, fontSize: 16, lineHeight: 22 }}
-      />
-      <View
-        style={twoRows
-          ? { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.s, paddingLeft: 10, paddingRight: 9, paddingTop: 2 }
-          : { flexDirection: "row", alignItems: "center", gap: space.s }}
-      >
-        {twoRows ? (
-          <View style={{ flexDirection: "row", alignItems: "center", flexShrink: 1, gap: space.s }}>
-            {extra}
+    <View>
+      {matches.length > 0 && trigger ? (
+        <View style={{ borderBottomWidth: HAIR, borderBottomColor: c.line, maxHeight: 184 }}>
+          <View style={{ paddingHorizontal: space.l, paddingTop: space.s, paddingBottom: 2 }}>
+            <Text style={[type.note, { color: c.ink3, fontSize: 11 }]}>
+              {t(trigger.trigger === "/" ? "slashCommands" : "mentions")}
+            </Text>
           </View>
-        ) : null}
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space.s }}>
-          {stop ? <RoundButton icon="stop" label={t("stop")} onPress={stop} quiet={text.trim() !== ""} /> : null}
-          {stop && !text.trim() ? null : <RoundButton icon="send" label={t("send")} disabled={!ready} onPress={() => void send()} />}
+          <ScrollView keyboardShouldPersistTaps="always" style={{ maxHeight: 156 }}>
+            {matches.map((item) => (
+              <Pressable
+                key={item.id}
+                onPress={() => pickSuggestion(item)}
+                style={({ pressed }) => ({
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: space.s,
+                  paddingHorizontal: space.l,
+                  paddingVertical: space.s,
+                  backgroundColor: pressed ? c.fill : undefined,
+                })}
+              >
+                <Icon name={item.icon} size={15} color={c.ink2} />
+                <Text numberOfLines={1} style={[type.label, { color: c.ink, fontFamily: trigger.trigger === "@" ? mono : undefined, fontSize: 13 }]}>
+                  {item.label}
+                </Text>
+                {item.description ? (
+                  <Text numberOfLines={1} style={[type.note, { color: c.ink3, flex: 1, fontSize: 12 }]}>
+                    {item.description}
+                  </Text>
+                ) : null}
+              </Pressable>
+            ))}
+          </ScrollView>
+        </View>
+      ) : null}
+
+      {attachments.length > 0 ? (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={{ paddingHorizontal: space.m, paddingTop: space.s + 2, gap: space.s }}
+        >
+          {attachments.map((att) => (
+            <View
+              key={att.id}
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 6,
+                paddingLeft: att.kind === "image" && att.ref ? 4 : space.s + 2,
+                paddingRight: 4,
+                paddingVertical: 4,
+                borderRadius: radius.m,
+                backgroundColor: c.fill,
+                borderWidth: HAIR,
+                borderColor: c.line,
+                maxWidth: 190,
+              }}
+            >
+              {att.kind === "image" && att.ref ? (
+                <Image source={{ uri: att.ref }} style={{ width: 28, height: 28, borderRadius: radius.s }} resizeMode="cover" />
+              ) : (
+                <Icon name={att.kind === "image" ? "image" : "file"} size={14} color={c.ink2} />
+              )}
+              <Text numberOfLines={1} ellipsizeMode="middle" style={[type.note, { color: c.ink, fontSize: 12, maxWidth: 112 }]}>
+                {att.name}
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={t("removeAttachment")}
+                hitSlop={6}
+                onPress={() => removeAttachment(att.id)}
+                style={{ width: 22, height: 22, borderRadius: 11, alignItems: "center", justifyContent: "center" }}
+              >
+                <Icon name="close" size={12} color={c.ink3} />
+              </Pressable>
+            </View>
+          ))}
+        </ScrollView>
+      ) : null}
+
+      {attachMenuOpen && onAttach ? (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space.s, paddingHorizontal: space.m, paddingTop: space.s }}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t("attachImage")}
+            onPress={() => void handleAttach("image")}
+            style={({ pressed }) => ({
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 6,
+              paddingHorizontal: space.m,
+              height: 32,
+              borderRadius: 16,
+              backgroundColor: c.fill,
+              opacity: pressed ? 0.72 : 1,
+            })}
+          >
+            <Icon name="image" size={14} color={c.ink} />
+            <Text style={[type.label, { color: c.ink, fontSize: 13 }]}>{t("attachImage")}</Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t("attachFile")}
+            onPress={() => void handleAttach("file")}
+            style={({ pressed }) => ({
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 6,
+              paddingHorizontal: space.m,
+              height: 32,
+              borderRadius: 16,
+              backgroundColor: c.fill,
+              opacity: pressed ? 0.72 : 1,
+            })}
+          >
+            <Icon name="file" size={14} color={c.ink} />
+            <Text style={[type.label, { color: c.ink, fontSize: 13 }]}>{t("attachFile")}</Text>
+          </Pressable>
+        </View>
+      ) : null}
+
+      <View style={twoRows ? { paddingBottom: 9 } : { flexDirection: "row", alignItems: "center", minHeight: LINE, paddingRight: 9 }}>
+        <TextInput
+          ref={input}
+          accessibilityLabel={placeholder}
+          placeholder={placeholder}
+          {...look}
+          value={text}
+          onChangeText={change}
+          multiline
+          autoFocus={autoFocus}
+          onFocus={() => { animateIfChanging(true); setFocused(true); }}
+          onBlur={() => { animateIfChanging(false); setFocused(false); }}
+          textAlignVertical={twoRows ? "top" : "center"}
+          style={twoRows
+            ? { width: "100%", minWidth: 0, minHeight: 44, maxHeight: low ? 84 : 172, paddingLeft: 18, paddingRight: 16, paddingTop: 14, paddingBottom: 8, color: c.ink, fontSize: 16, lineHeight: 22 }
+            : { flex: 1, minWidth: 0, minHeight: LINE, maxHeight: LINE, paddingLeft: 18, paddingRight: space.s, paddingTop: 15, paddingBottom: 15, color: c.ink, fontSize: 16, lineHeight: 22 }}
+        />
+        <View
+          style={twoRows
+            ? { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.s, paddingLeft: 10, paddingRight: 9, paddingTop: 2 }
+            : { flexDirection: "row", alignItems: "center", gap: space.s }}
+        >
+          {twoRows ? (
+            <View style={{ flexDirection: "row", alignItems: "center", flexShrink: 1, gap: space.s }}>
+              {onAttach ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={t("attach")}
+                  onPress={() => { void Haptics.selectionAsync(); setAttachMenuOpen((v) => !v); }}
+                  hitSlop={6}
+                  style={({ pressed }) => ({
+                    width: 34,
+                    height: 34,
+                    borderRadius: 17,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    backgroundColor: attachMenuOpen ? c.ink : c.fill,
+                    opacity: pressed ? 0.78 : 1,
+                  })}
+                >
+                  <Icon name="paperclip" size={16} color={attachMenuOpen ? c.onInk : c.ink2} />
+                </Pressable>
+              ) : null}
+              {extra}
+            </View>
+          ) : null}
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space.s }}>
+            {stop ? <RoundButton icon="stop" label={t("stop")} onPress={stop} quiet={hasContent} /> : null}
+            {stop && onSteer && hasContent ? (
+              <RoundButton icon="zap" label={t("steer")} disabled={!ready} quiet onPress={() => void submit("steer")} />
+            ) : null}
+            {stop && !hasContent ? null : <RoundButton icon="send" label={t("send")} disabled={!ready} onPress={() => void submit("send")} />}
+          </View>
         </View>
       </View>
     </View>

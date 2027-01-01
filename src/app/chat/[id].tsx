@@ -1,13 +1,15 @@
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Share, Text, View } from "react-native";
 
 import { errorText, t } from "@/i18n";
+import { newId } from "@/lib/id";
 import { useStore, useStoreInSteps } from "@/lib/use-store";
+import { formatConversationForCopy, type DraftAttachment } from "@/machines/attachments";
 import { withCopy } from "@/machines/entries";
-import type { RichMessage } from "@/machines/messages";
+import type { RichAttachment, RichMessage } from "@/machines/messages";
 import { layoutTranscript } from "@/machines/transcript";
 import type { LocalConversation, LocalState } from "@/models/local-conversation";
 import { makerOf } from "@/models/makers";
@@ -28,15 +30,18 @@ import {
   rememberModel,
   removeChat,
   renameChat,
+  skills,
+  workspaceFiles,
 } from "@/models/registry";
-import type { ApprovalPolicy, ChatMessage } from "@/models/types";
+import type { ApprovalPolicy, ChatAttachment, ChatMessage } from "@/models/types";
 import { radius, space, type, useTheme } from "@/theme";
-import { Choice, Composer, Dock, LINE } from "@/ui/Composer";
+import { Choice, Composer, Dock, LINE, type ComposerHandle, type ComposerSuggestion } from "@/ui/Composer";
 import { Empty, GlassGroup, Row, Segmented } from "@/ui/controls";
 import { MediaProvider } from "@/ui/ImageViewer";
 import { LocalDecision } from "@/ui/LocalDecision";
 import { ModelSheet } from "@/ui/ModelSheet";
 import { Notice } from "@/ui/Notice";
+import { QueueBar, pickDraftAttachment } from "@/ui/QueueBar";
 import { QuickSwitchSheet, useOtherWaitingCount } from "@/ui/QuickSwitchSheet";
 import { RenameSheet } from "@/ui/RenameSheet";
 import { Bar, Body, Screen, useBarInset, useLeave, useWide } from "@/ui/Screen";
@@ -44,16 +49,68 @@ import { ServiceMark } from "@/ui/ServiceMark";
 import { Confirm, Sheet } from "@/ui/Sheet";
 import { toast } from "@/ui/toast";
 import { Transcript, type Entry, type TranscriptHandle } from "@/ui/Transcript";
+import { UsageSheet } from "@/ui/UsageSheet";
 import { PHONE } from "@/ui/use-places";
 
 const POLICIES: readonly ApprovalPolicy[] = ["ask", "tiered", "auto"];
 
+function toChatAttachments(atts?: readonly DraftAttachment[]): ChatAttachment[] | undefined {
+  if (!atts?.length) return undefined;
+  return atts.map((att) => ({
+    kind: att.kind,
+    name: att.name,
+    mimeType: att.mimeType,
+    size: att.size,
+    ...(att.kind === "image" && att.base64 ? { data: att.base64 } : att.textContent !== undefined ? { data: att.textContent } : {}),
+    ...(att.ref ? { ref: att.ref } : {}),
+  }));
+}
+
+function fromChatAttachments(atts?: readonly ChatAttachment[]): DraftAttachment[] | undefined {
+  if (!atts?.length) return undefined;
+  return atts.map((att) => ({
+    id: newId(),
+    kind: att.kind,
+    name: att.name,
+    mimeType: att.mimeType ?? (att.kind === "image" ? "image/jpeg" : "application/octet-stream"),
+    size: att.size ?? 0,
+    ...(att.kind === "image" && att.data ? { base64: att.data } : att.data !== undefined ? { textContent: att.data } : {}),
+    ...(att.ref ? { ref: att.ref } : att.kind === "image" && att.data ? { ref: att.data.startsWith("data:") ? att.data : `data:${att.mimeType ?? "image/jpeg"};base64,${att.data}` } : {}),
+  }));
+}
+
+function toRichAttachments(atts?: readonly ChatAttachment[]): RichAttachment[] | undefined {
+  if (!atts?.length) return undefined;
+  return atts.map((att) => {
+    const ref = att.ref ?? (att.kind === "image" && att.data
+      ? (att.data.startsWith("data:") ? att.data : `data:${att.mimeType ?? "image/jpeg"};base64,${att.data}`)
+      : undefined);
+    return {
+      kind: att.kind,
+      name: att.name,
+      ...(att.mimeType ? { mimeType: att.mimeType } : {}),
+      ...(att.size !== undefined ? { size: att.size } : {}),
+      ...(ref ? { ref } : {}),
+    };
+  });
+}
+
 function toRichMessage(message: ChatMessage): RichMessage {
+  const attachments = toRichAttachments(message.attachments);
   return {
     id: message.id,
     role: message.role,
     text: message.text,
+    ...(attachments ? { attachments } : {}),
     ...(message.thinking ? { thinking: message.thinking } : {}),
+    ...(message.usage ? {
+      usage: {
+        inputTokens: message.usage.input,
+        outputTokens: message.usage.output,
+        ...(message.usage.cacheRead !== undefined ? { cacheReadTokens: message.usage.cacheRead } : {}),
+        totalTokens: message.usage.total,
+      },
+    } : {}),
     ...(message.toolCallId ? { toolCallId: message.toolCallId } : {}),
     ...(message.toolName ? { toolName: message.toolName } : {}),
     ...(message.toolArgs !== undefined ? { toolArgs: message.toolArgs } : {}),
@@ -97,14 +154,19 @@ function Talk({ talk }: { talk: LocalConversation }) {
   const catalog = useStore(modelsDevStatus);
   useEffect(() => { ensureModelsDevCatalog(); }, []);
   const fallbackPolicy = useStore(defaultApprovalPolicy);
+  const localSkills = useStore(skills);
+  const localWorkspaceFiles = useStore(workspaceFiles);
   const top = useBarInset();
   const wide = useWide();
   const list = useRef<TranscriptHandle>(null);
+  const composer = useRef<ComposerHandle>(null);
   const [foot, setFoot] = useState(LINE);
   const [sheet, setSheet] = useState<"more" | "rename" | "model" | "switch" | "remove" | null>(null);
+  const [usageMessage, setUsageMessage] = useState<RichMessage | null>(null);
   const pendingResendRef = useRef<
     | { kind: "edit"; messageId: string; text: string; done(confirmed: boolean): void }
     | { kind: "regenerate"; messageId: string }
+    | { kind: "retryLast" }
     | null
   >(null);
   const [resendConfirmOpen, setResendConfirmOpen] = useState(false);
@@ -178,6 +240,12 @@ function Talk({ talk }: { talk: LocalConversation }) {
     setResendConfirmOpen(true);
   };
 
+  const requestRetryLast = () => {
+    if (pendingResendRef.current?.kind === "edit") pendingResendRef.current.done(false);
+    pendingResendRef.current = { kind: "retryLast" };
+    setResendConfirmOpen(true);
+  };
+
   const closeResendConfirm = () => {
     const current = pendingResendRef.current;
     setResendConfirmOpen(false);
@@ -197,8 +265,10 @@ function Talk({ talk }: { talk: LocalConversation }) {
     list.current?.latest();
     if (current.kind === "edit") {
       void talk.editMessage(current.messageId, current.text).then((ok) => current.done(ok), () => current.done(false));
-    } else {
+    } else if (current.kind === "regenerate") {
       void talk.regenerate(current.messageId);
+    } else {
+      void talk.retryLastPrompt();
     }
   };
 
@@ -206,6 +276,48 @@ function Talk({ talk }: { talk: LocalConversation }) {
     void Haptics.selectionAsync();
     if (talk.deleteMessage(messageId)) toast(t("deletedToast"));
   };
+
+  const handleStop = () => {
+    const res = talk.stop();
+    if (res) {
+      composer.current?.setText(res.retractedText, fromChatAttachments(res.retractedAttachments));
+      toast(t("retractedToast"));
+    }
+  };
+
+  const copyWholeConversation = async () => {
+    close();
+    const formatted = formatConversationForCopy(
+      state.messages.map(toRichMessage),
+      { user: t("roleUser"), assistant: t("roleAssistant") },
+    );
+    if (!formatted) return;
+    await Clipboard.setStringAsync(formatted);
+    toast(t("conversationCopied"));
+  };
+
+  const localSuggestions = useCallback((trigger: "/" | "@", query: string): ComposerSuggestion[] => {
+    const needle = query.trim().toLowerCase();
+    if (trigger === "/") {
+      return localSkills
+        .filter((s) => s.enabled && (!needle || s.name.toLowerCase().includes(needle) || s.description.toLowerCase().includes(needle)))
+        .map((s) => ({
+          id: `skill:${s.id}`,
+          label: `/${s.name}`,
+          ...(s.description ? { description: s.description } : {}),
+          insertText: `/${s.name} `,
+          icon: "sparkles" as const,
+        }));
+    }
+    return localWorkspaceFiles
+      .filter((f) => !needle || f.path.toLowerCase().includes(needle))
+      .map((f) => ({
+        id: `file:${f.path}`,
+        label: `@${f.path}`,
+        insertText: `@${f.path} `,
+        icon: "file" as const,
+      }));
+  }, [localSkills, localWorkspaceFiles]);
 
   const doCompact = () => {
     close();
@@ -249,20 +361,44 @@ function Talk({ talk }: { talk: LocalConversation }) {
               bottom={foot}
               onOlder={hasOlder ? () => talk.loadOlder() : undefined}
               footer={hasOlder ? <ActivityIndicator accessibilityLabel={t("older")} color={c.ink3} style={{ padding: space.l }} /> : null}
-              onRetry={() => void talk.retry()}
+              onRetry={requestRetryLast}
               onEditMessage={!archived ? requestEditMessage : undefined}
               onDeleteMessage={!archived ? handleDeleteMessage : undefined}
               onRegenerateMessage={!archived ? requestRegenerate : undefined}
               onForkMessage={(messageId) => doFork(messageId)}
+              onOpenReview={() => router.push("/workspace")}
+              onInspectUsage={(msg) => setUsageMessage(msg)}
             />
           </MediaProvider>
           <Dock onSize={setFoot}>
+            {!archived && state.queue.length ? (
+              <QueueBar
+                items={state.queue.map((q) => ({ id: q.id, text: q.text || q.attachments?.map((a) => a.name).join(", ") || "" }))}
+                onMove={(id, dir) => { talk.moveQueued(id, dir); }}
+                onPrioritize={(id) => { talk.prioritizeQueued(id); }}
+                onEdit={(id) => {
+                  const edited = talk.editQueued(id);
+                  if (edited) composer.current?.setText(edited.text, fromChatAttachments(edited.attachments));
+                }}
+                onCancel={(id) => { talk.removeQueued(id); }}
+              />
+            ) : null}
             {archived ? (
               <Notice icon="archive" text={t("archivedNotice")} action={t("restore")} onAction={() => { archiveChat(chat.id, false); toast(t("restoredToast")); }} />
             ) : approval ? (
               <LocalDecision approval={approval} onDecide={(decision) => talk.decide(approval.requestId, decision)} />
             ) : (
-              <Composer id={chat.id} expanded={sheet === "model"} placeholder={t("message")} disabled={busy} onSend={(text) => { list.current?.latest(); void talk.send(text); }} onStop={busy ? () => talk.stop() : undefined}>
+              <Composer
+                ref={composer}
+                id={chat.id}
+                expanded={sheet === "model"}
+                placeholder={busy ? t("steerPlaceholder") : t("message")}
+                onSend={(text, atts) => { list.current?.latest(); void talk.send(text, toChatAttachments(atts)); }}
+                onSteer={busy ? (text, atts) => { void talk.steer(text, toChatAttachments(atts)); } : undefined}
+                onStop={busy ? handleStop : undefined}
+                onAttach={pickDraftAttachment}
+                suggestions={localSuggestions}
+              >
                 {(short) => <Choice short={short} mark={maker ? <ServiceMark id={maker} size={15} color={c.ink2} /> : null} name={t("model")} label={chat.model.modelId} disabled={busy} onPress={() => setSheet("model")} />}
               </Composer>
             )}
@@ -302,6 +438,7 @@ function Talk({ talk }: { talk: LocalConversation }) {
           />
         </View>
         <Row icon="folder" more title={t("localWorkspace")} onPress={() => { close(); router.push("/workspace"); }} />
+        <Row icon="copy" title={t("copyConversation")} onPress={() => void copyWholeConversation()} />
         <Row icon="compact" title={t("compactContext")} onPress={doCompact} />
         <Row icon="branch" title={t("forkSession")} onPress={() => doFork()} />
         <Row icon="download" title={t("exportMarkdown")} onPress={() => void doExport("md")} />
@@ -313,6 +450,7 @@ function Talk({ talk }: { talk: LocalConversation }) {
       </Sheet>
       <Confirm open={sheet === "remove"} title={t("deleteChat")} text={t("deleteChatConfirm")} action={t("deleteIt")} onClose={close} onConfirm={() => { if (wide) router.replace("/"); else router.dismissTo("/"); removeChat(chat.id); toast(t("deletedToast")); }} />
       <Confirm open={resendConfirmOpen} title={t("resendConfirmTitle")} text={t("resendConfirmBody")} action={t("resendConfirmAction")} onClose={closeResendConfirm} onConfirm={confirmResend} />
+      <UsageSheet message={usageMessage} onClose={() => setUsageMessage(null)} />
       <RenameSheet open={sheet === "rename"} value={chat.title} onClose={close} onSave={(name) => { renameChat(chat.id, name); toast(t("renamedToast")); }} />
     </View>
   );

@@ -26,6 +26,7 @@
         "UIFileSharingEnabled": true,
         "LSSupportsOpeningDocumentsInPlace": true,
         "NSLocalNetworkUsageDescription": "Connects to the computers you paired on your local network.",
+        "NSPhotoLibraryAddUsageDescription": "Saves images from conversations to your photo library.",
         "NSAppTransportSecurity": {
           "NSAllowsLocalNetworking": true
         }

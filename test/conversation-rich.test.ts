@@ -3,8 +3,9 @@ import { describe, expect, it } from "vitest";
 import { parseInline, parseMarkdown } from "@/lib/markdown";
 import { colorizeMathSvg, renderTexToSvg } from "@/lib/math";
 import {
-  clearMediaCache, decodeBase64, decodeSvgDataUrl, encodeBase64, extractBlobRef,
-  isLikelySvgUri, resolveImageUri, sniffImageMime, svgDimensions, toWorkspaceRelativePath,
+  buildImageFileName, clearMediaCache, decodeBase64, decodeSvgDataUrl, encodeBase64, extensionForImageMime,
+  extractBlobRef, isLikelySvgUri, parseDataImageUri, resolveImageUri, sniffImageMime, svgDimensions,
+  toWorkspaceRelativePath,
   type MediaCaller,
 } from "@/machines/media";
 import { mergeSnapshotItems, richMessageFromItem } from "@/machines/messages";
@@ -76,6 +77,13 @@ describe("markdown images, math, details, footnotes, autolinks", () => {
     expect(decodeSvgDataUrl(encoded)).toBe(rawSvg);
     expect(svgDimensions(rawSvg)).toEqual({ width: 200, height: 100 });
     expect(toWorkspaceRelativePath("/Users/lan/Project/me/img/a.png", "/Users/lan/Project/me")).toBe("img/a.png");
+
+    expect(parseDataImageUri("data:image/jpeg;base64, /9j/4AAQ \n")).toEqual({ mimeType: "image/jpeg", base64: "/9j/4AAQ" });
+    expect(parseDataImageUri("https://example.com/a.png")).toBeNull();
+    expect(extensionForImageMime("image/jpeg")).toBe("jpg");
+    expect(extensionForImageMime("image/webp")).toBe("webp");
+    expect(buildImageFileName("Architecture Diagram.png", "image/png", 123)).toBe("Architecture-Diagram.png");
+    expect(buildImageFileName(undefined, "image/jpeg", 456)).toBe("AIUO-456.jpg");
   });
 });
 

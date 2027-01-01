@@ -84,6 +84,45 @@ export function decodeSvgDataUrl(uri: string): string | null {
   }
 }
 
+/** Extract MIME type and base64 payload from a `data:image/...;base64,...` URI. */
+export function parseDataImageUri(uri: string): { mimeType: string; base64: string } | null {
+  const m = /^data:(image\/[a-z0-9.+-]+)(?:;[^,]*)?;base64,([\s\S]+)$/i.exec(uri.trim());
+  if (!m) return null;
+  const mimeType = m[1]!.toLowerCase();
+  const base64 = m[2]!.replace(/[\r\n\s]/g, "");
+  return base64 ? { mimeType, base64 } : null;
+}
+
+/** Canonical file extension for an image MIME type. */
+export function extensionForImageMime(mimeType: string): string {
+  switch (mimeType.toLowerCase()) {
+    case "image/jpeg":
+    case "image/jpg":
+      return "jpg";
+    case "image/webp":
+      return "webp";
+    case "image/gif":
+      return "gif";
+    case "image/svg+xml":
+      return "svg";
+    default:
+      return "png";
+  }
+}
+
+/** Build a safe filename for saving an image from conversation metadata. */
+export function buildImageFileName(alt: string | undefined, mimeType: string, now = Date.now()): string {
+  const ext = extensionForImageMime(mimeType);
+  const rawBase = (alt ?? "")
+    .trim()
+    .replace(/\.[a-z0-9]{2,5}$/i, "")
+    .replace(/[^a-zA-Z0-9\u4e00-\u9fff_-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 40);
+  const base = rawBase || `AIUO-${now}`;
+  return `${base}.${ext}`;
+}
+
 /** True when a URI is known to return SVG (which React Native `<Image>` cannot render directly). */
 export function isLikelySvgUri(uri: string, mimeType?: string): boolean {
   if (mimeType && /svg/i.test(mimeType)) return true;

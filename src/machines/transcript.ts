@@ -1,9 +1,15 @@
 import type { RichMessage } from "./messages";
 import { extractToolImages, type ToolImage } from "./tool-presentation";
 
+export type TurnChangedFile = {
+  path: string;
+  additions: number;
+  deletions: number;
+};
+
 export type Block =
   | { kind: "user"; id: string; message: RichMessage }
-  | { kind: "text"; id: string; message: RichMessage; generatedImages?: ToolImage[] }
+  | { kind: "text"; id: string; message: RichMessage; generatedImages?: ToolImage[]; turnChanges?: TurnChangedFile[] }
   | { kind: "compaction"; id: string; summary?: string }
   | {
     kind: "steps";
@@ -15,7 +21,54 @@ export type Block =
     durationMs: number;
     childrenByToolCallId: Readonly<Record<string, RichMessage[]>>;
     generatedImages?: ToolImage[];
+    turnChanges?: TurnChangedFile[];
   };
+
+const CHANGE_TOOLS = new Set(["write", "edit", "multiedit", "write_file", "edit_file", "deletefile", "create_file", "apply_patch"]);
+
+function countLines(text: string): number {
+  if (!text) return 0;
+  return text.split("\n").length;
+}
+
+function summarizeChangedFiles(steps: readonly RichMessage[]): TurnChangedFile[] {
+  const byPath = new Map<string, { additions: number; deletions: number }>();
+  for (const step of steps) {
+    if (step.role !== "tool" || step.failed || step.toolStatus === "error" || step.toolStatus === "denied") continue;
+    const toolName = (step.toolName ?? step.text ?? "").toLowerCase();
+    if (!CHANGE_TOOLS.has(toolName)) continue;
+    const args = step.toolArgs && typeof step.toolArgs === "object" ? (step.toolArgs as Record<string, unknown>) : {};
+    const details = step.toolResult && typeof step.toolResult === "object" && "details" in step.toolResult
+      ? ((step.toolResult as { details?: Record<string, unknown> }).details ?? {})
+      : {};
+    const path = String(details.path ?? args.path ?? args.file_path ?? args.filePath ?? "").trim();
+    if (!path) continue;
+    const review = details.review && typeof details.review === "object"
+      ? (details.review as { before?: unknown; after?: unknown })
+      : null;
+    const before = typeof review?.before === "string"
+      ? review.before
+      : typeof args.old_string === "string"
+        ? args.old_string
+        : typeof args.oldText === "string"
+          ? args.oldText
+          : "";
+    const after = typeof review?.after === "string"
+      ? review.after
+      : typeof args.new_string === "string"
+        ? args.new_string
+        : typeof args.newText === "string"
+          ? args.newText
+          : typeof args.content === "string"
+            ? args.content
+            : "";
+    const entry = byPath.get(path) ?? { additions: 0, deletions: 0 };
+    entry.additions += countLines(after);
+    entry.deletions += countLines(before);
+    byPath.set(path, entry);
+  }
+  return [...byPath.entries()].map(([path, counts]) => ({ path, ...counts }));
+}
 
 function hasVisibleAssistantContent(message: RichMessage): boolean {
   return Boolean(
@@ -98,9 +151,11 @@ export function layoutTranscript(messages: readonly RichMessage[]): Block[] {
       else foldThrough = lastTool;
     }
     let carriedImages: ToolImage[] = [];
+    let carriedChanges: TurnChangedFile[] = [];
     if (foldThrough >= index) {
       const folded = topLevel.slice(index, foldThrough + 1);
       carriedImages = generatedIn(folded);
+      carriedChanges = summarizeChangedFiles(folded);
       fold(folded, []);
       index = foldThrough + 1;
     }
@@ -108,8 +163,14 @@ export function layoutTranscript(messages: readonly RichMessage[]): Block[] {
       const message = topLevel[index]!;
       if (message.role === "tool") {
         const tail = topLevel.slice(index, end);
+        const tailChanges = summarizeChangedFiles(tail);
         fold(tail, [...carriedImages, ...generatedIn(tail)]);
+        if (carriedChanges.length || tailChanges.length) {
+          const last = blocks.at(-1);
+          if (last?.kind === "steps") last.turnChanges = [...carriedChanges, ...tailChanges];
+        }
         carriedImages = [];
+        carriedChanges = [];
         index = end;
       } else {
         if (hasVisibleAssistantContent(message)) {
@@ -119,16 +180,23 @@ export function layoutTranscript(messages: readonly RichMessage[]): Block[] {
             id: message.id,
             message,
             ...(isLastAssistant && carriedImages.length ? { generatedImages: carriedImages } : {}),
+            ...(isLastAssistant && carriedChanges.length ? { turnChanges: carriedChanges } : {}),
           });
-          if (isLastAssistant) carriedImages = [];
+          if (isLastAssistant) {
+            carriedImages = [];
+            carriedChanges = [];
+          }
         }
         index += 1;
       }
     }
-    // If generated images were produced in a turn with no trailing assistant prose, attach them to the steps block.
-    if (carriedImages.length) {
+    // If generated images or file changes were produced in a turn with no trailing assistant prose, attach them to the steps block.
+    if (carriedImages.length || carriedChanges.length) {
       const last = blocks.at(-1);
-      if (last?.kind === "steps") last.generatedImages = [...(last.generatedImages ?? []), ...carriedImages];
+      if (last?.kind === "steps") {
+        if (carriedImages.length) last.generatedImages = [...(last.generatedImages ?? []), ...carriedImages];
+        if (carriedChanges.length) last.turnChanges = [...(last.turnChanges ?? []), ...carriedChanges];
+      }
     }
   }
   return blocks;

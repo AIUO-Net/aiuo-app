@@ -1,6 +1,6 @@
 import { typedAddress } from "@/lib/address";
 
-import type { ChatRole, Protocol, Provider, TokenUsage, ToolCall, ToolDef } from "./types";
+import type { ChatAttachment, ChatRole, Protocol, Provider, TokenUsage, ToolCall, ToolDef } from "./types";
 
 const ANTHROPIC_VERSION = "2023-06-01";
 const MAX_OUTPUT_TOKENS = 8_192;
@@ -19,6 +19,7 @@ type Service = Pick<Provider, "protocol" | "baseUrl">;
 export type Turn = {
   role: ChatRole;
   text: string;
+  attachments?: ChatAttachment[];
   toolCalls?: ToolCall[];
   toolCallId?: string;
   toolName?: string;
@@ -74,12 +75,45 @@ export function readModels(body: unknown): string[] {
   return [...new Set(ids)];
 }
 
+function parseImagePayload(att: ChatAttachment): { mimeType: string; base64: string; dataUrl: string } | null {
+  const raw = att.data?.trim() || (att.ref?.startsWith("data:image/") ? att.ref.trim() : "");
+  if (!raw) return null;
+  const match = /^data:(image\/[a-z0-9.+-]+);base64,(.+)$/i.exec(raw);
+  if (match) {
+    return { mimeType: match[1]!, base64: match[2]!, dataUrl: raw };
+  }
+  const mimeType = att.mimeType && att.mimeType.startsWith("image/") ? att.mimeType : "image/jpeg";
+  return { mimeType, base64: raw, dataUrl: `data:${mimeType};base64,${raw}` };
+}
+
+function fileAttachmentText(att: ChatAttachment): string {
+  if (att.data) return `[Attached file: ${att.name}]\n${att.data}`;
+  if (att.ref) return `[Attached file: ${att.name} (${att.ref})]`;
+  return `[Attached file: ${att.name}]`;
+}
+
 function serializeOpenAiMessages(turns: readonly Turn[], system?: string): Array<Record<string, unknown>> {
   const out: Array<Record<string, unknown>> = [];
   if (system?.trim()) out.push({ role: "system", content: system });
   for (const turn of turns) {
     if (turn.role === "user") {
-      out.push({ role: "user", content: turn.text });
+      if (turn.attachments?.length) {
+        const parts: Array<Record<string, unknown>> = [];
+        const fileTexts: string[] = [];
+        for (const att of turn.attachments) {
+          if (att.kind === "image") {
+            const img = parseImagePayload(att);
+            if (img) parts.push({ type: "image_url", image_url: { url: img.dataUrl } });
+          } else {
+            fileTexts.push(fileAttachmentText(att));
+          }
+        }
+        const combinedText = [turn.text, ...fileTexts].filter(Boolean).join("\n\n");
+        if (combinedText) parts.unshift({ type: "text", text: combinedText });
+        out.push({ role: "user", content: parts.length ? parts : turn.text });
+      } else {
+        out.push({ role: "user", content: turn.text });
+      }
     } else if (turn.role === "assistant") {
       if (turn.toolCalls?.length) {
         out.push({
@@ -123,7 +157,26 @@ function serializeAnthropicMessages(turns: readonly Turn[]): Array<Record<string
       if (blocks.length) out.push({ role: "user", content: blocks });
       continue;
     }
-    if (turn.role === "assistant" && turn.toolCalls?.length) {
+    if (turn.role === "user" && turn.attachments?.length) {
+      const blocks: Array<Record<string, unknown>> = [];
+      const fileTexts: string[] = [];
+      for (const att of turn.attachments) {
+        if (att.kind === "image") {
+          const img = parseImagePayload(att);
+          if (img) {
+            blocks.push({
+              type: "image",
+              source: { type: "base64", media_type: img.mimeType, data: img.base64 },
+            });
+          }
+        } else {
+          fileTexts.push(fileAttachmentText(att));
+        }
+      }
+      const combinedText = [turn.text, ...fileTexts].filter(Boolean).join("\n\n");
+      if (combinedText) blocks.push({ type: "text", text: combinedText });
+      out.push({ role: "user", content: blocks.length ? blocks : turn.text });
+    } else if (turn.role === "assistant" && turn.toolCalls?.length) {
       const blocks: Array<Record<string, unknown>> = [];
       if (turn.text) blocks.push({ type: "text", text: turn.text });
       for (const call of turn.toolCalls) {

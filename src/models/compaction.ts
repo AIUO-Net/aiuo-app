@@ -283,6 +283,7 @@ export function buildTurnsForModel(messages: readonly ChatMessage[]): Turn[] {
     turns.push({
       role: m.role,
       text: m.text,
+      ...(m.attachments?.length ? { attachments: m.attachments } : {}),
       ...(m.toolCalls?.length ? { toolCalls: m.toolCalls } : {}),
     });
   }

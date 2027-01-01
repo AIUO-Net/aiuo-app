@@ -29,6 +29,7 @@ import { activeBuiltinTools } from "./tools";
 import type {
   ApprovalPolicy,
   Chat,
+  ChatAttachment,
   ChatMessage,
   ChatStore,
   LocalToolApproval,
@@ -36,6 +37,7 @@ import type {
   McpServerConfig,
   ModelRef,
   Provider,
+  QueuedLocalPrompt,
   SkillRecord,
   WorkspaceStore,
 } from "./types";
@@ -46,6 +48,7 @@ const OLDER_PAGE_SIZE = 50;
 
 export type LocalError = { code: ServiceErrorCode | "NO_MODEL"; message: string };
 export type LocalStep = { name: string; detail: string; args?: unknown };
+export type LocalStopResult = { retractedText: string; retractedAttachments?: ChatAttachment[] } | null;
 export type LocalState = {
   chat: Chat;
   messages: readonly ChatMessage[];
@@ -54,6 +57,7 @@ export type LocalState = {
   liveThinking: string | null;
   step: LocalStep | null;
   approval: LocalToolApproval | null;
+  queue: readonly QueuedLocalPrompt[];
   error: LocalError | null;
 };
 
@@ -107,6 +111,9 @@ export class LocalConversation {
   private oldestSeq: number | null = null;
   private readonly breaker = new CompactionCircuitBreaker();
   private removed = false;
+  private activeTurnUserMessageId: string | null = null;
+  private activeTurnHasOutput = false;
+  private pendingSteers: Array<{ text: string; attachments?: ChatAttachment[] }> = [];
 
   constructor(chat: Chat, private readonly deps: LocalDeps) {
     const initial = deps.store.messagesPage
@@ -121,6 +128,7 @@ export class LocalConversation {
       liveThinking: null,
       step: null,
       approval: null,
+      queue: [],
       error: null,
     });
   }
@@ -159,38 +167,152 @@ export class LocalConversation {
     }));
   }
 
-  async send(text: string): Promise<void> {
-    if (this.running) return;
+  async send(text: string, attachments?: readonly ChatAttachment[]): Promise<void> {
+    const trimmed = text.trim();
+    if (!trimmed && !attachments?.length) return;
+    if (this.running) {
+      this.enqueue(trimmed, attachments);
+      return;
+    }
+    await this.dispatchTurn(trimmed, attachments);
+  }
+
+  private async dispatchTurn(text: string, attachments?: readonly ChatAttachment[]): Promise<void> {
     this.breaker.noteUserPrompt();
-    const message: ChatMessage = { id: newId(), role: "user", text, createdAt: Date.now() };
+    const message: ChatMessage = {
+      id: newId(),
+      role: "user",
+      text,
+      ...(attachments?.length ? { attachments: [...attachments] } : {}),
+      createdAt: Date.now(),
+    };
     this.deps.store.append(this.state.get().chat.id, message);
     this.state.set((state) => ({ ...state, messages: [...state.messages, message] }));
     const userCount = this.state.get().messages.filter((m) => m.role === "user").length;
-    this.touch(!this.state.get().hasOlder && userCount === 1 ? { title: titleOf(text) } : {});
+    const titleSeed = text || attachments?.[0]?.name || "";
+    this.touch(!this.state.get().hasOlder && userCount === 1 && titleSeed ? { title: titleOf(titleSeed) } : {});
+    this.activeTurnUserMessageId = message.id;
+    this.activeTurnHasOutput = false;
     await this.runLoop(text);
   }
 
-  /** Ask again for the answer that failed. */
-  async retry(): Promise<void> {
-    if (this.running) return;
-    const last = this.state.get().messages.at(-1);
-    if (last && (last.role === "user" || last.role === "tool")) {
-      await this.runLoop(last.role === "user" ? last.text : "");
+  /** Queue a follow-up prompt while a turn is running (1:1 with Desktop composer queue). */
+  enqueue(text: string, attachments?: readonly ChatAttachment[]): string {
+    const id = newId();
+    const entry: QueuedLocalPrompt = {
+      id,
+      text,
+      ...(attachments?.length ? { attachments: [...attachments] } : {}),
+    };
+    this.state.set((state) => ({ ...state, queue: [...state.queue, entry] }));
+    this.deps.changed();
+    return id;
+  }
+
+  moveQueued(id: string, direction: "up" | "down"): boolean {
+    const list = [...this.state.get().queue];
+    const index = list.findIndex((item) => item.id === id);
+    if (index < 0) return false;
+    const target = direction === "up" ? index - 1 : index + 1;
+    if (target < 0 || target >= list.length) return false;
+    const [item] = list.splice(index, 1);
+    list.splice(target, 0, item!);
+    this.state.set((state) => ({ ...state, queue: list }));
+    return true;
+  }
+
+  prioritizeQueued(id: string): boolean {
+    const list = [...this.state.get().queue];
+    const index = list.findIndex((item) => item.id === id);
+    if (index < 0) return false;
+    const [item] = list.splice(index, 1);
+    list.unshift(item!);
+    this.state.set((state) => ({ ...state, queue: list }));
+    if (!this.running && !this.removed) {
+      void this.drainNextQueued();
     }
+    return true;
+  }
+
+  removeQueued(id: string): boolean {
+    const before = this.state.get().queue.length;
+    const next = this.state.get().queue.filter((item) => item.id !== id);
+    if (next.length === before) return false;
+    this.state.set((state) => ({ ...state, queue: next }));
+    this.deps.changed();
+    return true;
+  }
+
+  editQueued(id: string): { text: string; attachments?: ChatAttachment[] } | null {
+    const found = this.state.get().queue.find((item) => item.id === id);
+    if (!found) return null;
+    this.removeQueued(id);
+    return { text: found.text, ...(found.attachments?.length ? { attachments: found.attachments } : {}) };
+  }
+
+  /** Inject mid-turn guidance while the local agent is running (1:1 with Desktop `turn/steer`). */
+  async steer(text: string, attachments?: readonly ChatAttachment[]): Promise<void> {
+    const trimmed = text.trim();
+    if (!trimmed && !attachments?.length) return;
+    if (!this.running) {
+      await this.dispatchTurn(trimmed, attachments);
+      return;
+    }
+    this.pendingSteers.push({
+      text: trimmed,
+      ...(attachments?.length ? { attachments: [...attachments] } : {}),
+    });
+  }
+
+  private async drainNextQueued(): Promise<void> {
+    if (this.running || this.removed) return;
+    const [next, ...rest] = this.state.get().queue;
+    if (!next) return;
+    this.state.set((state) => ({ ...state, queue: rest }));
+    this.deps.changed();
+    await this.dispatchTurn(next.text, next.attachments);
+  }
+
+  /** Ask again for the answer that failed (1:1 with Desktop `retryLastPrompt`: truncates from last user message and resends). */
+  async retry(): Promise<void> {
+    await this.retryLastPrompt();
+  }
+
+  async retryLastPrompt(): Promise<boolean> {
+    if (this.running || this.removed) return false;
+    const all = this.allMessages();
+    let rootIndex = -1;
+    for (let i = all.length - 1; i >= 0; i -= 1) {
+      const candidate = all[i]!;
+      if (candidate.role === "user" && (candidate.text.trim() || candidate.attachments?.length)) {
+        rootIndex = i;
+        break;
+      }
+    }
+    if (rootIndex < 0) return false;
+    const root = all[rootIndex]!;
+    if (rootIndex === all.length - 1) {
+      this.activeTurnUserMessageId = root.id;
+      this.activeTurnHasOutput = false;
+      await this.runLoop(root.text);
+      return true;
+    }
+    return this.editMessage(root.id, root.text, root.attachments);
   }
 
   /**
    * Edit a user message and resend from that point (1:1 with PI-Desktop `editUserMessage`):
    * truncates the target user message and all following messages, then submits the edited prompt.
    */
-  async editMessage(messageId: string, text: string): Promise<boolean> {
+  async editMessage(messageId: string, text: string, attachments?: readonly ChatAttachment[]): Promise<boolean> {
     if (this.running || this.removed) return false;
     const trimmed = text.trim();
-    if (!trimmed) return false;
     const chatId = this.state.get().chat.id;
     const all = this.allMessages();
     const index = all.findIndex((m) => m.id === messageId);
     if (index < 0 || all[index]!.role !== "user") return false;
+    const preservedAttachments = attachments ?? all[index]!.attachments;
+    if (!trimmed && !preservedAttachments?.length) return false;
     if (this.deps.store.truncateFrom && !this.deps.store.truncateFrom(chatId, messageId)) {
       return false;
     }
@@ -204,13 +326,7 @@ export class LocalConversation {
       this.state.set((state) => ({ ...state, messages: all.slice(0, index), hasOlder: false, error: null }));
     }
 
-    this.breaker.noteUserPrompt();
-    const message: ChatMessage = { id: newId(), role: "user", text: trimmed, createdAt: Date.now() };
-    this.deps.store.append(chatId, message);
-    this.state.set((state) => ({ ...state, messages: [...state.messages, message] }));
-    const userCount = this.state.get().messages.filter((m) => m.role === "user").length;
-    this.touch(!this.state.get().hasOlder && userCount === 1 ? { title: titleOf(trimmed) } : {});
-    await this.runLoop(trimmed);
+    await this.dispatchTurn(trimmed, preservedAttachments);
     return true;
   }
 
@@ -226,13 +342,13 @@ export class LocalConversation {
     let root: ChatMessage | undefined;
     for (let i = index - 1; i >= 0; i -= 1) {
       const candidate = all[i]!;
-      if (candidate.role === "user" && candidate.text.trim()) {
+      if (candidate.role === "user" && (candidate.text.trim() || candidate.attachments?.length)) {
         root = candidate;
         break;
       }
     }
     if (!root) return false;
-    return this.editMessage(root.id, root.text);
+    return this.editMessage(root.id, root.text, root.attachments);
   }
 
   /**
@@ -285,13 +401,36 @@ export class LocalConversation {
     }
   }
 
-  stop(): void {
+  /**
+   * Stop the current turn. Matches Desktop Smart Stop: if stopped before any
+   * substantive assistant output or tool call arrived for the pending user turn,
+   * retracts that user prompt and returns it so the composer can restore it.
+   */
+  stop(): LocalStopResult {
+    const canRetract = Boolean(this.running && this.activeTurnUserMessageId && !this.activeTurnHasOutput);
+    const retractId = this.activeTurnUserMessageId;
+    this.activeTurnUserMessageId = null;
+    this.pendingSteers = [];
     this.running?.abort();
     if (this.pendingDecision) {
       const { resolve } = this.pendingDecision;
       this.pendingDecision = null;
       resolve("deny");
     }
+    if (!canRetract || !retractId || this.removed) return null;
+    const target = this.state.get().messages.find((m) => m.id === retractId && m.role === "user");
+    if (!target) return null;
+    const chatId = this.state.get().chat.id;
+    this.deps.store.deleteMessage?.(chatId, retractId);
+    this.state.set((state) => ({
+      ...state,
+      messages: state.messages.filter((m) => m.id !== retractId),
+    }));
+    this.touch({});
+    return {
+      retractedText: target.text,
+      ...(target.attachments?.length ? { retractedAttachments: target.attachments } : {}),
+    };
   }
 
   /** Settle a pending local tool approval card. */
@@ -548,15 +687,18 @@ export class LocalConversation {
               ...(meta?.maxOutputTokens ? { maxOutputTokens: meta.maxOutputTokens } : {}),
               onText: (piece) => {
                 text += piece;
+                if (piece.trim()) this.activeTurnHasOutput = true;
                 if (!controller.signal.aborted) this.state.set((state) => ({ ...state, live: text }));
               },
               onThinking: (piece) => {
                 thinking += piece;
+                if (piece.trim()) this.activeTurnHasOutput = true;
                 if (!controller.signal.aborted) this.state.set((state) => ({ ...state, liveThinking: thinking }));
               },
             },
           );
           toolCalls = res.toolCalls;
+          if (toolCalls.length) this.activeTurnHasOutput = true;
           usage = res.usage;
           if (res.end === "length") end = "length";
           this.breaker.noteModelRound();
@@ -601,7 +743,24 @@ export class LocalConversation {
           });
         }
 
-        if (error || controller.signal.aborted || !agent || !toolCalls.length) break;
+        if (error || controller.signal.aborted) break;
+
+        // Flush any mid-turn steering inputs injected while the previous model step ran.
+        if (this.pendingSteers.length && !toolCalls.length) {
+          const steers = this.pendingSteers.splice(0);
+          for (const steer of steers) {
+            this.appendMessage({
+              id: newId(),
+              role: "user",
+              text: steer.text,
+              ...(steer.attachments?.length ? { attachments: steer.attachments } : {}),
+              createdAt: Date.now(),
+            });
+          }
+          continue;
+        }
+
+        if (!agent || !toolCalls.length) break;
 
         for (const call of toolCalls) {
           if (controller.signal.aborted || this.removed) break;
@@ -702,13 +861,33 @@ export class LocalConversation {
             ...(outcome.failed ? { failed: true } : {}),
           });
         }
+
+        if (this.pendingSteers.length && !controller.signal.aborted && !this.removed) {
+          const steers = this.pendingSteers.splice(0);
+          for (const steer of steers) {
+            this.appendMessage({
+              id: newId(),
+              role: "user",
+              text: steer.text,
+              ...(steer.attachments?.length ? { attachments: steer.attachments } : {}),
+              createdAt: Date.now(),
+            });
+          }
+        }
       }
     } finally {
+      const wasAborted = controller.signal.aborted;
       this.running = null;
       this.pendingDecision = null;
+      this.activeTurnUserMessageId = null;
+      this.activeTurnHasOutput = false;
+      this.pendingSteers = [];
       if (!this.removed) {
         this.state.set((state) => ({ ...state, live: null, liveThinking: null, step: null, approval: null, error }));
         this.touch({});
+        if (!wasAborted && !error && this.state.get().queue.length) {
+          void this.drainNextQueued();
+        }
       }
     }
   }

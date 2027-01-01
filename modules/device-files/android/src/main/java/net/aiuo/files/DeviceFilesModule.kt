@@ -1,16 +1,27 @@
 package net.aiuo.files
 
+import android.app.Activity
+import android.content.ContentValues
 import android.content.Intent
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.provider.Settings
+import android.util.Base64
+import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import java.io.ByteArrayOutputStream
 import java.io.File
 
 private const val DEFAULT_MAX_READ_BYTES = 512 * 1024
 private const val DEFAULT_MAX_ENTRIES = 200
+private const val MAX_ATTACHMENT_BYTES = 12 * 1024 * 1024
+private const val MAX_TEXT_ATTACHMENT_BYTES = 256 * 1024
+private const val REQ_PICK_ATTACHMENT = 48129
 
 private fun isBinaryPrefix(bytes: ByteArray): Boolean {
   val limit = minOf(bytes.size, 4096)
@@ -21,6 +32,8 @@ private fun isBinaryPrefix(bytes: ByteArray): Boolean {
 }
 
 class DeviceFilesModule : Module() {
+  private var pendingPickPromise: Promise? = null
+  private var pendingPickKind: String = "file"
 
   private fun documentsDir(): File {
     val ctx = appContext.reactContext
@@ -207,6 +220,154 @@ class DeviceFilesModule : Module() {
         mapOf("ok" to ok, "path" to dir.absolutePath)
       } catch (e: Throwable) {
         mapOf("ok" to false, "error" to (e.message ?: "Failed to create directory"))
+      }
+    }
+
+    AsyncFunction("saveImageToPhotos") { base64Data: String, mimeType: String?, fileName: String? ->
+      try {
+        val ctx = appContext.reactContext
+          ?: return@AsyncFunction mapOf("ok" to false, "error" to "React context unavailable")
+        val bytes = Base64.decode(base64Data, Base64.DEFAULT)
+        if (bytes.isEmpty()) {
+          return@AsyncFunction mapOf("ok" to false, "error" to "Invalid image data")
+        }
+        val mime = if (!mimeType.isNullOrBlank() && mimeType.startsWith("image/", ignoreCase = true)) {
+          mimeType
+        } else {
+          "image/png"
+        }
+        val ext = when (mime.lowercase()) {
+          "image/jpeg", "image/jpg" -> "jpg"
+          "image/webp" -> "webp"
+          "image/gif" -> "gif"
+          else -> "png"
+        }
+        val displayName = if (!fileName.isNullOrBlank()) fileName else "AIUO_${System.currentTimeMillis()}.$ext"
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+          val resolver = ctx.contentResolver
+          val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
+            put(MediaStore.Images.Media.MIME_TYPE, mime)
+            put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/AIUO")
+            put(MediaStore.Images.Media.IS_PENDING, 1)
+          }
+          val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+            ?: return@AsyncFunction mapOf("ok" to false, "error" to "Failed to create MediaStore entry")
+          try {
+            resolver.openOutputStream(uri)?.use { stream ->
+              stream.write(bytes)
+              stream.flush()
+            } ?: throw IllegalStateException("Could not open MediaStore output stream")
+            val done = ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }
+            resolver.update(uri, done, null, null)
+            mapOf("ok" to true, "uri" to uri.toString())
+          } catch (e: Throwable) {
+            resolver.delete(uri, null, null)
+            throw e
+          }
+        } else {
+          @Suppress("DEPRECATION")
+          val pictures = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES)
+          val dir = File(pictures, "AIUO")
+          if (!dir.exists() && !dir.mkdirs()) {
+            return@AsyncFunction mapOf("ok" to false, "denied" to true, "error" to "Cannot create Pictures/AIUO directory")
+          }
+          val target = File(dir, displayName)
+          target.writeBytes(bytes)
+          MediaScannerConnection.scanFile(ctx, arrayOf(target.absolutePath), arrayOf(mime), null)
+          mapOf("ok" to true, "path" to target.absolutePath)
+        }
+      } catch (e: SecurityException) {
+        mapOf("ok" to false, "denied" to true, "error" to (e.message ?: "Storage permission denied"))
+      } catch (e: Throwable) {
+        mapOf("ok" to false, "error" to (e.message ?: "Failed to save image"))
+      }
+    }
+
+    AsyncFunction("pickAttachment") { kind: String?, promise: Promise ->
+      val activity = appContext.currentActivity
+      if (activity == null) {
+        promise.resolve(mapOf("ok" to false, "error" to "No active activity"))
+        return@AsyncFunction
+      }
+      pendingPickPromise?.resolve(mapOf("ok" to false, "cancelled" to true))
+      pendingPickPromise = promise
+      pendingPickKind = if (kind == "image") "image" else "file"
+      val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+        addCategory(Intent.CATEGORY_OPENABLE)
+        type = if (pendingPickKind == "image") "image/*" else "*/*"
+      }
+      try {
+        activity.startActivityForResult(intent, REQ_PICK_ATTACHMENT)
+      } catch (e: Throwable) {
+        pendingPickPromise = null
+        promise.resolve(mapOf("ok" to false, "error" to (e.message ?: "Failed to open picker")))
+      }
+    }
+
+    OnActivityResult { _, payload ->
+      if (payload.requestCode != REQ_PICK_ATTACHMENT) return@OnActivityResult
+      val promise = pendingPickPromise ?: return@OnActivityResult
+      pendingPickPromise = null
+      val ctx = appContext.reactContext
+      val uri = payload.data?.data
+      if (payload.resultCode != Activity.RESULT_OK || uri == null || ctx == null) {
+        promise.resolve(mapOf("ok" to false, "cancelled" to true))
+        return@OnActivityResult
+      }
+      try {
+        val resolver = ctx.contentResolver
+        var displayName = "attachment"
+        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+          if (cursor.moveToFirst()) {
+            val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (idx >= 0) {
+              val found = cursor.getString(idx)
+              if (!found.isNullOrBlank()) displayName = found
+            }
+          }
+        }
+        val mimeType = resolver.getType(uri) ?: if (pendingPickKind == "image") "image/jpeg" else "application/octet-stream"
+        val out = ByteArrayOutputStream()
+        var tooLarge = false
+        resolver.openInputStream(uri)?.use { input ->
+          val buf = ByteArray(16 * 1024)
+          var total = 0
+          while (true) {
+            val n = input.read(buf)
+            if (n <= 0) break
+            total += n
+            if (total > MAX_ATTACHMENT_BYTES) {
+              tooLarge = true
+              break
+            }
+            out.write(buf, 0, n)
+          }
+        } ?: run {
+          promise.resolve(mapOf("ok" to false, "error" to "Cannot read selected file"))
+          return@OnActivityResult
+        }
+        if (tooLarge) {
+          promise.resolve(mapOf("ok" to false, "error" to "File exceeds 12 MB limit"))
+          return@OnActivityResult
+        }
+        val bytes = out.toByteArray()
+        val isImage = mimeType.startsWith("image/", ignoreCase = true)
+        val result = mutableMapOf<String, Any>(
+          "ok" to true,
+          "kind" to if (isImage) "image" else "file",
+          "name" to displayName,
+          "mimeType" to mimeType,
+          "size" to bytes.size,
+          "base64" to Base64.encodeToString(bytes, Base64.NO_WRAP),
+        )
+        if (!isImage && bytes.size <= MAX_TEXT_ATTACHMENT_BYTES && !isBinaryPrefix(bytes)) {
+          result["textContent"] = String(bytes, Charsets.UTF_8)
+        }
+        promise.resolve(result)
+      } catch (e: Throwable) {
+        promise.resolve(mapOf("ok" to false, "error" to (e.message ?: "Failed to read attachment")))
       }
     }
   }

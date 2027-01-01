@@ -1,11 +1,12 @@
-import { isRacpError, mayApprove, type LanConversation, type LanModelCatalog, type RacpEventEnvelope, type RacpPermissionMode, type RacpRole } from "@/racp";
+import { isRacpError, mayApprove, type LanConversation, type LanModelCatalog, type RacpEventEnvelope, type RacpPermissionMode, type RacpResult, type RacpRole } from "@/racp";
 import { newId } from "@/lib/id";
 import { createStore } from "@/lib/store";
 
+import { uploadRacpAttachment, type DraftAttachment } from "./attachments";
 import type { MachineLink } from "./link";
 import { waitingOf } from "./link";
 import { LiveText, type TextUpdate } from "./live-text";
-import { mergeSnapshotItems, richMessageFromItem, summarizeToolArgs, type RacpItemLike, type RichMessage } from "./messages";
+import { mergeSnapshotItems, richMessageFromItem, summarizeToolArgs, type RacpItemLike, type RichAttachment, type RichMessage } from "./messages";
 import { getRemoteCacheStore, type RemoteCacheStore } from "./offline-cache";
 
 const REFRESH_MS = 120;
@@ -14,7 +15,16 @@ const AGAIN_MS = 2_000;
 /** How long a delivered message may be missing from the record before its copy goes. */
 const DELIVERED_MS = 30_000;
 
-export type Pending = { id: string; text: string; state: "sending" | "sent" | "failed"; error?: string; turnId?: string; sentAt?: number };
+export type Pending = {
+  id: string;
+  text: string;
+  state: "sending" | "sent" | "failed";
+  error?: string;
+  turnId?: string;
+  sentAt?: number;
+  attachmentIds?: readonly string[];
+};
+export type RemoteStopResult = { retractedText: string } | null;
 export type LiveStep = { id: string; name: string; detail: string; args?: unknown; partialResult?: unknown };
 export type ConversationState = {
   phase: "loading" | "ready" | "gone";
@@ -55,6 +65,7 @@ export class RemoteConversation {
   private loadingOlder = false;
   /** How often the newest page had lost touch with what was known. */
   private gaps = 0;
+  private lastSubmittedUser: { id: string; text: string; turnId?: string } | null = null;
 
   constructor(private readonly link: MachineLink, readonly sessionId: string, private readonly cacheOverride?: RemoteCacheStore | null) {}
 
@@ -216,10 +227,44 @@ export class RemoteConversation {
     }
   }
 
-  send(text: string): Promise<void> {
+  async send(text: string, options?: { attachments?: readonly DraftAttachment[]; attachmentIds?: readonly string[] }): Promise<void> {
     const id = newId();
-    this.state.set((state) => ({ ...state, pending: [...state.pending, { id, text, state: "sending" }] }));
-    return this.deliver(id, text);
+    const label = text.trim() || options?.attachments?.map((a) => a.name).join(", ") || "";
+    this.state.set((state) => ({ ...state, pending: [...state.pending, { id, text: label, state: "sending" }] }));
+    let attachmentIds: string[] = [...(options?.attachmentIds ?? [])];
+    if (options?.attachments?.length) {
+      try {
+        for (const att of options.attachments) {
+          const uploadedId = await uploadRacpAttachment(this.link, this.sessionId, att);
+          if (uploadedId) attachmentIds.push(uploadedId);
+        }
+      } catch (error) {
+        this.patchPending(id, { state: "failed", error: errorCode(error) });
+        return;
+      }
+    }
+    this.patchPending(id, { ...(attachmentIds.length ? { attachmentIds } : {}) });
+    this.lastSubmittedUser = { id, text };
+    return this.deliver(id, text, attachmentIds);
+  }
+
+  /** Mid-turn steering via `turn/steer` when a turn is active (falls back to `send`). */
+  async steer(text: string, options?: { attachments?: readonly DraftAttachment[] }): Promise<void> {
+    const turnId = this.state.get().view?.activeTurnId;
+    if (!turnId || typeof this.link.supports !== "function" || !this.link.supports("turn/steer")) {
+      return this.send(text, options);
+    }
+    const attachmentIds: string[] = [];
+    if (options?.attachments?.length) {
+      for (const att of options.attachments) {
+        const uploadedId = await uploadRacpAttachment(this.link, this.sessionId, att);
+        if (uploadedId) attachmentIds.push(uploadedId);
+      }
+    }
+    await this.settling(this.link.call("turn/steer", {
+      turnId,
+      input: { text, ...(attachmentIds.length ? { attachments: attachmentIds } : {}) },
+    }));
   }
 
   /** The key stays the same, so a message that did arrive is not sent twice. */
@@ -227,20 +272,114 @@ export class RemoteConversation {
     const entry = this.state.get().pending.find((candidate) => candidate.id === id);
     if (!entry) return Promise.resolve();
     this.patchPending(id, { state: "sending", error: undefined });
-    return this.deliver(id, entry.text);
+    return this.deliver(id, entry.text, entry.attachmentIds);
   }
 
   discard(id: string): void {
     this.state.set((state) => ({ ...state, pending: state.pending.filter((entry) => entry.id !== id) }));
   }
 
-  async stop(): Promise<void> {
-    const turnId = this.state.get().view?.activeTurnId;
-    if (turnId) await this.settling(this.link.call("turn/interrupt", { turnId }));
+  /**
+   * Stop the active turn. Matches Desktop Smart Stop: if stopped before any
+   * substantive assistant output arrived for the pending user message, calls
+   * `session/retractPendingPrompt` and returns the prompt text so the composer restores it.
+   */
+  async stop(): Promise<RemoteStopResult> {
+    const { view, messages, live, liveThinking, step } = this.state.get();
+    const turnId = view?.activeTurnId;
+    if (!turnId) return null;
+
+    const hasLiveOutput = Boolean(live?.trim() || liveThinking?.trim() || step);
+    let retractCandidate: { id: string; text: string } | null = null;
+    if (!hasLiveOutput) {
+      // Find the trailing user prompt if no substantive reply follows it.
+      for (let i = messages.length - 1; i >= 0; i -= 1) {
+        const m = messages[i]!;
+        if (m.role === "user") {
+          retractCandidate = { id: m.id, text: m.command || m.text };
+          break;
+        }
+        if (m.role === "tool" || (m.role === "assistant" && (m.text.trim() || m.thinking?.trim()))) {
+          break;
+        }
+      }
+      if (!retractCandidate && this.lastSubmittedUser) {
+        retractCandidate = { id: this.lastSubmittedUser.id, text: this.lastSubmittedUser.text };
+      }
+    }
+
+    await this.link.call("turn/interrupt", { turnId });
+
+    let retracted: RemoteStopResult = null;
+    if (
+      retractCandidate &&
+      typeof this.link.supports === "function" &&
+      this.link.supports("session/retractPendingPrompt")
+    ) {
+      try {
+        const res = await this.link.call("session/retractPendingPrompt", {
+          sessionId: this.sessionId,
+          userMessageId: retractCandidate.id,
+          turnId,
+        });
+        if (res.retracted) {
+          retracted = { retractedText: retractCandidate.text };
+        }
+      } catch {
+        // Retraction is best-effort; if the host already wrote output, keep the interrupted reply.
+      }
+    }
+    this.lastSubmittedUser = null;
+    await this.refresh();
+    return retracted;
   }
 
   cancelQueued(turnId: string): Promise<void> {
     return this.settling(this.link.call("turn/cancel", { turnId }));
+  }
+
+  async reorderQueued(turnId: string, direction: "up" | "down"): Promise<boolean> {
+    let moved = false;
+    await this.settling(
+      this.link.call("turn/reorder", { turnId, direction }).then((res) => {
+        moved = Boolean(res.moved);
+      }),
+    );
+    return moved;
+  }
+
+  prioritizeQueued(turnId: string): Promise<void> {
+    return this.settling(this.link.call("turn/prioritize", { turnId }));
+  }
+
+  async editQueued(turnId: string): Promise<string | null> {
+    const item = this.state.get().view?.queue.find((q) => q.id === turnId);
+    if (!item) return null;
+    await this.cancelQueued(turnId);
+    return item.text;
+  }
+
+  subagents(): Promise<RacpResult<"subagentRun/list">> {
+    return this.link.call("subagentRun/list", { sessionId: this.sessionId });
+  }
+
+  stopSubagent(delegationIds?: string[]): Promise<RacpResult<"subagentRun/stop">> {
+    return this.link.call("subagentRun/stop", {
+      sessionId: this.sessionId,
+      ...(delegationIds?.length ? { delegationIds } : {}),
+    });
+  }
+
+  usageCost(): Promise<RacpResult<"session/usageCost">> {
+    return this.link.call("session/usageCost", { sessionId: this.sessionId });
+  }
+
+  deriveTitle(seed?: string): Promise<RacpResult<"session/deriveTitle">> {
+    const firstUser = this.state.get().messages.find((m) => m.role === "user" && (m.command?.trim() || m.text.trim()));
+    const raw = (seed ?? firstUser?.command ?? firstUser?.text ?? this.state.get().view?.session.title ?? "").trim();
+    const firstLine = raw.split("\n", 1)[0]!.trim();
+    const title = firstLine.length > 60 ? `${firstLine.slice(0, 60)}…` : firstLine;
+    return this.link.call("session/deriveTitle", { sessionId: this.sessionId, title });
   }
 
   /** Throws `APPROVAL_STALE` when someone else decided first. */
@@ -319,16 +458,78 @@ export class RemoteConversation {
     return true;
   }
 
+  private async preserveAttachments(attachments: readonly RichAttachment[] | undefined, text: string): Promise<{ text: string; attachmentIds: string[] }> {
+    if (!attachments?.length) return { text, attachmentIds: [] };
+    const attachmentIds: string[] = [];
+    let nextText = text;
+    const canUpload =
+      typeof this.link.supports === "function" &&
+      this.link.supports("attachment/create") &&
+      this.link.supports("attachment/append") &&
+      this.link.supports("attachment/complete");
+    for (const att of attachments) {
+      if (att.kind === "image" && att.ref && canUpload) {
+        if (/^data:image\//i.test(att.ref)) {
+          const uploaded = await uploadRacpAttachment(this.link, this.sessionId, {
+            id: newId(),
+            kind: "image",
+            name: att.name,
+            mimeType: att.mimeType || "image/png",
+            size: att.size ?? 0,
+            base64: att.ref,
+          }).catch(() => null);
+          if (uploaded) attachmentIds.push(uploaded);
+        } else if (typeof this.link.supports === "function" && this.link.supports("blob/read")) {
+          // Read blob chunks from host before deleting the message so image attachments survive edit-resend.
+          const chunks: string[] = [];
+          let offset = 0;
+          try {
+            for (let page = 0; page < 64; page += 1) {
+              const res = await this.link.call("blob/read", { ref: att.ref, offset, length: 48 * 1024 });
+              if (res.data) chunks.push(res.data);
+              offset += res.data ? Math.floor((res.data.replace(/=+$/, "").length * 3) / 4) : 0;
+              if (res.eof || !res.data) break;
+            }
+          } catch {
+            // Skip unreadable blob.
+          }
+          if (chunks.length) {
+            const uploaded = await uploadRacpAttachment(this.link, this.sessionId, {
+              id: newId(),
+              kind: "image",
+              name: att.name,
+              mimeType: att.mimeType || "image/png",
+              size: att.size ?? 0,
+              base64: chunks.join(""),
+            }).catch(() => null);
+            if (uploaded) attachmentIds.push(uploaded);
+          }
+        }
+      } else if (att.kind === "file" && att.ref) {
+        const mention = att.inlinePath || `@${att.ref}`;
+        if (!nextText.includes(att.ref) && !nextText.includes(mention)) {
+          nextText = nextText ? `${nextText}\n${mention}` : mention;
+        }
+      }
+    }
+    return { text: nextText, attachmentIds };
+  }
+
   /**
    * Edit a user message and resend from that point (1:1 with PI-Desktop `editUserMessage`):
-   * removes that user prompt and all subsequent turns on the host, then submits the edited text.
+   * preserves original attachments, removes that user prompt and all subsequent turns on the host, then submits the edited text.
    */
   async editMessage(messageId: string, text: string): Promise<boolean> {
     const trimmed = text.trim();
     const { view, messages } = this.state.get();
-    if (!trimmed || view?.activeTurnId || view?.waiting) return false;
+    if (view?.activeTurnId || view?.waiting) return false;
     const index = messages.findIndex((m) => m.id === messageId);
     if (index < 0 || messages[index]!.role !== "user" || messages[index]!.sessionMessage) return false;
+    const original = messages[index]!;
+    if (!trimmed && !original.attachments?.length) return false;
+
+    // Re-stage any attachments BEFORE deleting the original message from the host.
+    const preserved = await this.preserveAttachments(original.attachments, trimmed);
 
     const userIdsToRemove: string[] = [];
     for (let i = messages.length - 1; i >= index; i -= 1) {
@@ -347,8 +548,23 @@ export class RemoteConversation {
     const keptIds = new Set(kept.map((m) => m.id));
     this.older = this.older.filter((m) => keptIds.has(m.id));
     this.state.set((state) => ({ ...state, messages: kept }));
-    await this.send(trimmed);
+    await this.send(preserved.text, {
+      ...(preserved.attachmentIds.length ? { attachmentIds: preserved.attachmentIds } : {}),
+    });
     return true;
+  }
+
+  /** Retry the last user prompt by truncating from it onwards and resending (1:1 with Desktop `retryLastPrompt`). */
+  async retryLastPrompt(): Promise<boolean> {
+    const { view, messages } = this.state.get();
+    if (view?.activeTurnId || view?.waiting) return false;
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      const row = messages[i]!;
+      if (row.role === "user" && !row.steering && !row.sessionMessage && (row.command?.trim() || row.text.trim() || row.attachments?.length)) {
+        return this.editMessage(row.id, row.command || row.text);
+      }
+    }
+    return false;
   }
 
   /**
@@ -364,7 +580,7 @@ export class RemoteConversation {
     for (let i = index - 1; i >= 0; i -= 1) {
       const row = messages[i]!;
       if (row.parentToolCallId || row.nestedParentToolCallId) continue;
-      if (row.role === "user" && !row.steering && !row.sessionMessage && (row.command?.trim() || row.text.trim())) {
+      if (row.role === "user" && !row.steering && !row.sessionMessage && (row.command?.trim() || row.text.trim() || row.attachments?.length)) {
         root = row;
         break;
       }
@@ -385,11 +601,20 @@ export class RemoteConversation {
     }
   }
 
-  private async deliver(id: string, text: string): Promise<void> {
+  private async deliver(id: string, text: string, attachmentIds?: readonly string[]): Promise<void> {
     try {
       const { turn } = await this.link.call("turn/start", {
-        sessionId: this.sessionId, idempotencyKey: id, admission: "queue", input: { text, messageId: id }, context: { requestId: id },
+        sessionId: this.sessionId,
+        idempotencyKey: id,
+        admission: "queue",
+        input: {
+          text,
+          messageId: id,
+          ...(attachmentIds?.length ? { attachments: [...attachmentIds] } : {}),
+        },
+        context: { requestId: id },
       }, { timeoutMs: 30_000 });
+      if (this.lastSubmittedUser?.id === id) this.lastSubmittedUser.turnId = turn.id;
       this.patchPending(id, { state: "sent", turnId: turn.id, sentAt: Date.now() });
     } catch (error) {
       this.patchPending(id, { state: "failed", error: errorCode(error) });

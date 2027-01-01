@@ -20,6 +20,8 @@ import { toast } from "./toast";
 
 type SubTab = "changes" | "files" | "control";
 const PERM_MODES = ["ask", "accept-edits", "auto"] as const;
+const SESSION_MODES = ["agent", "ptc", "plan", "goal"] as const;
+type SessionMode = (typeof SESSION_MODES)[number];
 
 type DiffFile = {
   path: string;
@@ -33,12 +35,44 @@ type DiffFile = {
 
 type FsEntry = { name: string; kind: "dir" | "file"; size: number };
 type BgTask = { id: string; sessionId: string; command: string; state: string; elapsedMs: number; exitCode?: number };
+type ReviewTurnItem = {
+  id: string;
+  title: string;
+  changeCount: number;
+  additions?: number | null;
+  deletions?: number | null;
+};
+type ReviewChangeItem = {
+  messageId: string;
+  snapshotId: string;
+  path: string;
+  rolledBack: boolean;
+};
+type SubagentItem = RacpResult<"subagentRun/list">["subagents"][number];
+type GoalRecord = NonNullable<RacpResult<"goal/get">["goal"]>;
+type ModeRunRecord = NonNullable<RacpResult<"mode/runGet">["run"]>;
+
+function extractReviewChange(entry: { message?: unknown }): ReviewChangeItem | null {
+  const msg = entry.message as { id?: unknown; toolArgs?: Record<string, unknown>; toolResult?: { details?: Record<string, unknown> } } | undefined;
+  if (!msg || typeof msg.id !== "string") return null;
+  const details = msg.toolResult?.details;
+  const review = details?.review && typeof details.review === "object" ? (details.review as Record<string, unknown>) : null;
+  const snapshotId = typeof review?.snapshotId === "string" && review.snapshotId.trim()
+    ? review.snapshotId.trim()
+    : typeof details?.snapshotId === "string" && details.snapshotId.trim()
+      ? details.snapshotId.trim()
+      : "";
+  if (!snapshotId) return null;
+  const path = String(review?.path ?? details?.path ?? msg.toolArgs?.path ?? msg.toolArgs?.file_path ?? msg.id);
+  const rolledBack = review?.state === "rolledBack" || review?.rolledBack === true;
+  return { messageId: msg.id, snapshotId, path, rolledBack };
+}
 
 /**
  * In-place workspace inspector & runtime control panel opened directly over a remote conversation:
- * - Changes: Git branch, checklist progress, and expandable file diffs (`workspace/diff` + `session/context`)
+ * - Changes: Git branch, checklist progress, turn review & rollback (`workspace/review*`), and expandable git diffs
  * - Files: In-place project file browser & text preview (`workspace/list` + `workspace/read`)
- * - Controls: Session permission mode (`session/configure`), session background tasks, and 1-tap Desktop Console
+ * - Controls: Session mode & permission (`session/configure`), Goal / ModeRun control, Subagents, Background tasks
  */
 export function WorkspaceSheet({
   open,
@@ -59,9 +93,13 @@ export function WorkspaceSheet({
   const router = useRouter();
   const [tab, setTab] = useState<SubTab>("changes");
 
-  // Changes + context state
+  // Changes + context + review rollback state
   const [context, setContext] = useState<RacpResult<"session/context"> | null>(null);
   const [diff, setDiff] = useState<{ repo: boolean; clean: boolean; files: DiffFile[] } | null>(null);
+  const [reviewTurns, setReviewTurns] = useState<ReviewTurnItem[]>([]);
+  const [expandedTurn, setExpandedTurn] = useState<string | null>(null);
+  const [turnChanges, setTurnChanges] = useState<Record<string, ReviewChangeItem[]>>({});
+  const [rollingBackId, setRollingBackId] = useState<string | null>(null);
   const [diffLoading, setDiffLoading] = useState(false);
   const [expandedFile, setExpandedFile] = useState<string | null>(null);
 
@@ -72,27 +110,81 @@ export function WorkspaceSheet({
   const [preview, setPreview] = useState<{ path: string; kind: string; content?: string; loading: boolean } | null>(null);
 
   // Control state
+  const [sessionMode, setSessionMode] = useState<SessionMode>("agent");
   const [permMode, setPermMode] = useState<(typeof PERM_MODES)[number]>("ask");
   const [tasks, setTasks] = useState<BgTask[] | null>(null);
+  const [subagents, setSubagents] = useState<SubagentItem[] | null>(null);
+  const [goal, setGoal] = useState<GoalRecord | null>(null);
+  const [modeRun, setModeRun] = useState<ModeRunRecord | null>(null);
 
   const canDiff = link.supports("workspace/diff");
+  const canReview = link.supports("workspace/reviewTurns") && link.supports("workspace/reviewChanges");
+  const canRollback = link.supports("workspace/reviewRollback");
   const canFiles = link.supports("workspace/list") && link.supports("workspace/read");
   const canConfigure = link.supports("session/configure");
   const canBg = link.supports("backgroundTask/list");
+  const canSubagents = link.supports("subagentRun/list");
+  const canGoal = link.supports("goal/get");
+  const canModeRun = link.supports("mode/runGet");
 
   const loadChanges = useCallback(async () => {
     setDiffLoading(true);
     try {
-      const [ctxRes, diffRes] = await Promise.all([
+      const [ctxRes, diffRes, reviewRes] = await Promise.all([
         link.supports("session/context") ? link.call("session/context", { sessionId }).catch(() => null) : Promise.resolve(null),
         canDiff ? link.call("workspace/diff", { sessionId }).catch(() => null) : Promise.resolve(null),
+        canReview ? link.call("workspace/reviewTurns", { sessionId, limit: 10 }).catch(() => null) : Promise.resolve(null),
       ]);
       if (ctxRes) setContext(ctxRes);
       if (diffRes) setDiff(diffRes as { repo: boolean; clean: boolean; files: DiffFile[] });
+      if (reviewRes?.turns) setReviewTurns(reviewRes.turns);
     } finally {
       setDiffLoading(false);
     }
-  }, [canDiff, link, sessionId]);
+  }, [canDiff, canReview, link, sessionId]);
+
+  const toggleReviewTurn = async (turnId: string) => {
+    void Haptics.selectionAsync();
+    if (expandedTurn === turnId) {
+      setExpandedTurn(null);
+      return;
+    }
+    setExpandedTurn(turnId);
+    try {
+      const res = await link.call("workspace/reviewChanges", { sessionId, turnId, limit: 50 });
+      const parsed = (res.changes ?? []).map(extractReviewChange).filter((item): item is ReviewChangeItem => item !== null);
+      setTurnChanges((prev) => ({ ...prev, [turnId]: parsed }));
+    } catch (err) {
+      toast(errorText(errorCode(err)));
+    }
+  };
+
+  const handleRollback = async (turnId: string, snapshotId: string) => {
+    if (!canRollback || rollingBackId) return;
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    setRollingBackId(snapshotId);
+    try {
+      const res = await link.call("workspace/reviewRollback", { sessionId, snapshotId });
+      if (res.status === "rolledBack" || res.status === "alreadyRolledBack") {
+        toast(t(res.status === "rolledBack" ? "rollbackSuccess" : "rollbackAlready"));
+        setTurnChanges((prev) => ({
+          ...prev,
+          [turnId]: (prev[turnId] ?? []).map((item) =>
+            item.snapshotId === snapshotId ? { ...item, rolledBack: true } : item,
+          ),
+        }));
+        void loadChanges();
+      } else if (res.status === "conflict") {
+        toast(t("rollbackConflict"));
+      } else {
+        toast(t("rollbackUnavailable"));
+      }
+    } catch {
+      toast(t("rollbackFailed"));
+    } finally {
+      setRollingBackId(null);
+    }
+  };
 
   const loadDir = useCallback(async (dir: string) => {
     if (!canFiles) return;
@@ -123,20 +215,30 @@ export function WorkspaceSheet({
 
   const loadControls = useCallback(async () => {
     try {
-      const [sessRes, bgRes] = await Promise.all([
+      const [sessRes, bgRes, subRes, goalRes, runRes] = await Promise.all([
         link.supports("session/get") ? link.call("session/get", { sessionId }).catch(() => null) : Promise.resolve(null),
         canBg ? link.call("backgroundTask/list", {}).catch(() => null) : Promise.resolve(null),
+        canSubagents ? link.call("subagentRun/list", { sessionId }).catch(() => null) : Promise.resolve(null),
+        canGoal ? link.call("goal/get", { sessionId }).catch(() => null) : Promise.resolve(null),
+        canModeRun ? link.call("mode/runGet", { sessionId }).catch(() => null) : Promise.resolve(null),
       ]);
       if (sessRes?.session?.permissionMode) setPermMode(sessRes.session.permissionMode);
+      if (sessRes?.session?.mode && SESSION_MODES.includes(sessRes.session.mode as SessionMode)) {
+        setSessionMode(sessRes.session.mode as SessionMode);
+      }
       if (bgRes) setTasks((bgRes.tasks as BgTask[]).filter((item) => item.sessionId === sessionId));
+      if (subRes) setSubagents(subRes.subagents);
+      if (goalRes) setGoal(goalRes.goal);
+      if (runRes) setModeRun(runRes.run ?? null);
     } catch {
       // ignore transient error
     }
-  }, [canBg, link, sessionId]);
+  }, [canBg, canGoal, canModeRun, canSubagents, link, sessionId]);
 
   useEffect(() => {
     if (!open) {
       setExpandedFile(null);
+      setExpandedTurn(null);
       setPreview(null);
       return;
     }
@@ -144,6 +246,19 @@ export function WorkspaceSheet({
     else if (tab === "files") void loadDir(relPath);
     else void loadControls();
   }, [loadChanges, loadControls, loadDir, open, relPath, tab]);
+
+  const setMode = async (next: SessionMode) => {
+    const prev = sessionMode;
+    setSessionMode(next);
+    try {
+      await link.call("session/configure", { sessionId, mode: next });
+      toast(t("modeUpdatedToast"));
+      void loadControls();
+    } catch (err) {
+      setSessionMode(prev);
+      toast(errorText(errorCode(err)));
+    }
+  };
 
   const setPermission = async (next: (typeof PERM_MODES)[number]) => {
     const prev = permMode;
@@ -153,6 +268,59 @@ export function WorkspaceSheet({
       toast(t("permissionUpdatedToast"));
     } catch (err) {
       setPermMode(prev);
+      toast(errorText(errorCode(err)));
+    }
+  };
+
+  const updateGoalStatus = async (status: "active" | "paused" | "abandoned") => {
+    if (!goal || !link.supports("goal/setStatus")) return;
+    void Haptics.selectionAsync();
+    try {
+      const res = await link.call("goal/setStatus", { sessionId, status, expectedRevision: goal.revision });
+      setGoal(res.goal);
+      toast(t("goalUpdatedToast"));
+    } catch (err) {
+      toast(errorText(errorCode(err)));
+    }
+  };
+
+  const clearGoal = async () => {
+    if (!link.supports("goal/clear")) return;
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    try {
+      await link.call("goal/clear", { sessionId });
+      setGoal(null);
+      toast(t("goalUpdatedToast"));
+    } catch (err) {
+      toast(errorText(errorCode(err)));
+    }
+  };
+
+  const controlModeRun = async (action: "pause" | "resume" | "stop") => {
+    if (!modeRun || !link.supports("mode/runControl")) return;
+    void Haptics.selectionAsync();
+    try {
+      const res = await link.call("mode/runControl", {
+        sessionId,
+        runId: modeRun.id,
+        action,
+        expectedRevision: modeRun.revision,
+      });
+      setModeRun(res.run ?? null);
+      toast(t("goalUpdatedToast"));
+    } catch (err) {
+      toast(errorText(errorCode(err)));
+    }
+  };
+
+  const stopSubagent = async (delegationId: string) => {
+    if (!link.supports("subagentRun/stop")) return;
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    try {
+      await link.call("subagentRun/stop", { sessionId, delegationIds: [delegationId] });
+      toast(t("subagentStoppedToast"));
+      void loadControls();
+    } catch (err) {
       toast(errorText(errorCode(err)));
     }
   };
@@ -203,6 +371,77 @@ export function WorkspaceSheet({
                     </Text>
                   </View>
                 ))}
+              </View>
+            </Group>
+          ) : null}
+
+          {reviewTurns.length > 0 ? (
+            <Group title={t("reviewHistory")}>
+              <View style={{ paddingHorizontal: space.xl, gap: space.s }}>
+                {reviewTurns.map((turn) => {
+                  const isOpen = expandedTurn === turn.id;
+                  const changes = turnChanges[turn.id];
+                  return (
+                    <View key={turn.id} style={{ borderRadius: radius.m, borderCurve: "continuous", borderWidth: HAIR, borderColor: c.line, backgroundColor: c.fill, overflow: "hidden" }}>
+                      <Pressable
+                        onPress={() => void toggleReviewTurn(turn.id)}
+                        style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space.s, paddingHorizontal: space.m, paddingVertical: space.s + 2, opacity: pressed ? 0.65 : 1 })}
+                      >
+                        <Text numberOfLines={1} style={[type.label, { color: c.ink, flex: 1, fontSize: 13 }]}>
+                          {turn.title || t("untitled")}
+                        </Text>
+                        <Text style={[type.note, { color: c.ink3, fontSize: 12 }]}>{t("chipFiles", { count: turn.changeCount })}</Text>
+                        <RotatingChevron open={isOpen}>
+                          <Icon name="down" size={13} color={c.ink3} />
+                        </RotatingChevron>
+                      </Pressable>
+                      {isOpen ? (
+                        <View style={{ borderTopWidth: HAIR, borderTopColor: c.line, paddingVertical: 4 }}>
+                          {!changes ? (
+                            <ActivityIndicator color={c.ink3} style={{ padding: space.m }} />
+                          ) : !changes.length ? (
+                            <Text style={[type.note, { color: c.ink3, paddingHorizontal: space.m, paddingVertical: space.s }]}>{t("noItems")}</Text>
+                          ) : (
+                            changes.map((item) => (
+                              <View
+                                key={item.snapshotId}
+                                style={{ flexDirection: "row", alignItems: "center", gap: space.s, paddingHorizontal: space.m, paddingVertical: 6 }}
+                              >
+                                <Icon name="file" size={13} color={c.ink2} />
+                                <Text numberOfLines={1} ellipsizeMode="middle" style={{ fontFamily: mono, fontSize: 12, color: item.rolledBack ? c.ink3 : c.ink, flex: 1 }}>
+                                  {item.path}
+                                </Text>
+                                {item.rolledBack ? (
+                                  <Text style={[type.note, { color: c.ink3, fontSize: 11.5 }]}>{t("rolledBackBadge")}</Text>
+                                ) : canRollback ? (
+                                  <Pressable
+                                    accessibilityRole="button"
+                                    accessibilityLabel={t("rollbackChange")}
+                                    disabled={rollingBackId === item.snapshotId}
+                                    onPress={() => void handleRollback(turn.id, item.snapshotId)}
+                                    style={({ pressed }) => ({
+                                      flexDirection: "row",
+                                      alignItems: "center",
+                                      gap: 4,
+                                      paddingHorizontal: 8,
+                                      paddingVertical: 4,
+                                      borderRadius: radius.s,
+                                      backgroundColor: c.surface,
+                                      opacity: rollingBackId === item.snapshotId ? 0.45 : pressed ? 0.7 : 1,
+                                    })}
+                                  >
+                                    <Icon name="undo" size={12} color={c.danger} />
+                                    <Text style={[type.label, { color: c.danger, fontSize: 11.5 }]}>{t("rollbackChange")}</Text>
+                                  </Pressable>
+                                ) : null}
+                              </View>
+                            ))
+                          )}
+                        </View>
+                      ) : null}
+                    </View>
+                  );
+                })}
               </View>
             </Group>
           ) : null}
@@ -345,15 +584,97 @@ export function WorkspaceSheet({
         <SoftEnter key="control" style={{ flex: 1 }}>
         <ScrollView style={{ flex: 1 }} contentContainerStyle={{ gap: space.xl, paddingBottom: space.l }}>
           {canConfigure ? (
-            <View style={{ paddingHorizontal: space.xl, gap: space.s }}>
-              <Text style={[type.label, { color: c.ink2 }]}>{t("sessionPermission")}</Text>
-              <Segmented
-                label={t("sessionPermission")}
-                value={permMode}
-                onChange={(m) => void setPermission(m)}
-                options={PERM_MODES.map((m) => ({ value: m, label: t(`mode_${m}`) }))}
-              />
+            <View style={{ paddingHorizontal: space.xl, gap: space.l }}>
+              <View style={{ gap: space.s }}>
+                <Text style={[type.label, { color: c.ink2 }]}>{t("sessionMode")}</Text>
+                <Segmented<SessionMode>
+                  label={t("sessionMode")}
+                  value={sessionMode}
+                  onChange={(m) => void setMode(m)}
+                  options={SESSION_MODES.map((m) => ({ value: m, label: t(`sessionMode_${m}`) }))}
+                />
+              </View>
+              <View style={{ gap: space.s }}>
+                <Text style={[type.label, { color: c.ink2 }]}>{t("sessionPermission")}</Text>
+                <Segmented
+                  label={t("sessionPermission")}
+                  value={permMode}
+                  onChange={(m) => void setPermission(m)}
+                  options={PERM_MODES.map((m) => ({ value: m, label: t(`mode_${m}`) }))}
+                />
+              </View>
             </View>
+          ) : null}
+
+          {goal ? (
+            <Group title={t("goalTitle")}>
+              <View style={{ marginHorizontal: space.xl, padding: space.m, borderRadius: radius.m, backgroundColor: c.fill, gap: space.s }}>
+                <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.s }}>
+                  <Text numberOfLines={2} style={[type.label, { color: c.ink, flex: 1 }]}>{goal.objective}</Text>
+                  <Text style={[type.note, { color: goal.status === "active" ? c.signal : c.ink2 }]}>
+                    {t(`goalStatus_${goal.status}`)}
+                  </Text>
+                </View>
+                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.s }}>
+                  {goal.status === "active" && link.supports("goal/setStatus") ? (
+                    <Button icon="pause" label={t("goalPause")} onPress={() => void updateGoalStatus("paused")} style={{ flex: 1 }} />
+                  ) : null}
+                  {goal.status === "paused" && link.supports("goal/setStatus") ? (
+                    <Button icon="play" label={t("goalResume")} kind="primary" onPress={() => void updateGoalStatus("active")} style={{ flex: 1 }} />
+                  ) : null}
+                  {(goal.status === "active" || goal.status === "paused") && link.supports("goal/setStatus") ? (
+                    <Button kind="danger" label={t("goalAbandon")} onPress={() => void updateGoalStatus("abandoned")} style={{ flex: 1 }} />
+                  ) : null}
+                  {(goal.status === "achieved" || goal.status === "abandoned") && link.supports("goal/clear") ? (
+                    <Button label={t("goalClear")} onPress={() => void clearGoal()} style={{ flex: 1 }} />
+                  ) : null}
+                </View>
+              </View>
+            </Group>
+          ) : modeRun && (modeRun.state === "running" || modeRun.state === "paused" || modeRun.state === "waiting") && link.supports("mode/runControl") ? (
+            <Group title={t("goalTitle")}>
+              <View style={{ marginHorizontal: space.xl, padding: space.m, borderRadius: radius.m, backgroundColor: c.fill, gap: space.s }}>
+                <Text numberOfLines={2} style={[type.label, { color: c.ink }]}>{modeRun.input || modeRun.modeId}</Text>
+                <View style={{ flexDirection: "row", gap: space.s }}>
+                  {modeRun.state === "paused" ? (
+                    <Button icon="play" kind="primary" label={t("goalResume")} onPress={() => void controlModeRun("resume")} style={{ flex: 1 }} />
+                  ) : (
+                    <Button icon="pause" label={t("goalPause")} onPress={() => void controlModeRun("pause")} style={{ flex: 1 }} />
+                  )}
+                  <Button kind="danger" label={t("stop")} onPress={() => void controlModeRun("stop")} style={{ flex: 1 }} />
+                </View>
+              </View>
+            </Group>
+          ) : null}
+
+          {canSubagents ? (
+            <Group title={t("runningSubagents")}>
+              {subagents === null ? (
+                <ActivityIndicator color={c.ink3} style={{ padding: space.l }} />
+              ) : !subagents.length ? (
+                <Text style={[type.note, { color: c.ink2, paddingHorizontal: space.xl }]}>{t("noSubagents")}</Text>
+              ) : (
+                subagents.map((sub, idx) => (
+                  <Row
+                    key={sub.delegationId}
+                    icon="agent"
+                    title={sub.agentName}
+                    note={[sub.status, sub.activeTool || sub.phase || ""].filter(Boolean).join(" · ")}
+                    last={idx === subagents.length - 1}
+                    right={
+                      sub.status === "running" ? (
+                        <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                          <Running size={13} />
+                          {link.supports("subagentRun/stop") ? (
+                            <IconButton name="close" label={t("stopSubagent")} size={16} box={36} color={c.danger} onPress={() => void stopSubagent(sub.delegationId)} />
+                          ) : null}
+                        </View>
+                      ) : null
+                    }
+                  />
+                ))
+              )}
+            </Group>
           ) : null}
 
           {canBg ? (

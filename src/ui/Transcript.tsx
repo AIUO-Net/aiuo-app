@@ -5,7 +5,7 @@ import Animated, { FadeIn, FadeOut, ZoomOut, withTiming } from "react-native-rea
 import { joinLabel, t } from "@/i18n";
 import type { HostedSearch, RichAttachment, RichMessage } from "@/machines/messages";
 import { buildToolPresentation, formatBytes, formatDuration, type ToolImage } from "@/machines/tool-presentation";
-import type { Block } from "@/machines/transcript";
+import type { Block, TurnChangedFile } from "@/machines/transcript";
 import { mono, radius, space, type, useTheme } from "@/theme";
 
 import { GlassButton, HAIR, IconButton, useFieldLook } from "./controls";
@@ -240,18 +240,28 @@ function Bubble({
     );
   }
 
+  const hasVisibleContent = Boolean(display.trim() || attachments?.length);
+
   return (
     <View style={{ alignSelf: "flex-end", alignItems: "flex-end", maxWidth: "88%", gap: space.xs, opacity: faint ? 0.6 : 1 }}>
-      {attachments?.length ? <AttachmentsRow attachments={attachments} align="flex-end" /> : null}
+      {attachments?.length ? (
+        display.trim() ? (
+          <AttachmentsRow attachments={attachments} align="flex-end" />
+        ) : (
+          <Pressable onPress={() => setShowActions((v) => !v)} style={{ maxWidth: "100%" }}>
+            <AttachmentsRow attachments={attachments} align="flex-end" />
+          </Pressable>
+        )
+      ) : null}
       {display.trim() ? (
         <Pressable onPress={() => setShowActions((v) => !v)} style={{ backgroundColor: c.fill, borderRadius: radius.l, borderCurve: "continuous", paddingHorizontal: space.l, paddingVertical: space.s + 2 }}>
           {message ? <MentionChips message={message} /> : null}
           <Text selectable style={[type.body, { color: c.ink, lineHeight: 24 }]}>{display}</Text>
         </Pressable>
       ) : null}
-      {showActions && display.trim() ? (
+      {showActions && hasVisibleContent ? (
         <Animated.View entering={FadeIn.duration(140)} exiting={FadeOut.duration(100)} style={{ flexDirection: "row", alignItems: "center", marginRight: -space.xs, marginBottom: -space.xs }}>
-          <CopyButton text={text} size={15} />
+          {text.trim() ? <CopyButton text={text} size={15} /> : null}
           {editable && onEditMessage ? (
             <IconButton name="rename" label={t("editMessage")} size={15} color={c.ink2} disabled={busy} onPress={beginEdit} />
           ) : null}
@@ -367,15 +377,64 @@ function GeneratedGallery({ images }: { images: readonly ToolImage[] }) {
   );
 }
 
+function TurnChangesCard({ files, onOpenReview }: { files: readonly TurnChangedFile[]; onOpenReview?: (() => void) | undefined }) {
+  const { c } = useTheme();
+  const [open, setOpen] = useState(false);
+  if (!files.length) return null;
+  const totalAdd = files.reduce((sum, f) => sum + f.additions, 0);
+  const totalDel = files.reduce((sum, f) => sum + f.deletions, 0);
+  return (
+    <View style={{ borderRadius: radius.m, borderCurve: "continuous", borderWidth: HAIR, borderColor: c.line, backgroundColor: c.fill, overflow: "hidden" }}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        onPress={() => setOpen((v) => !v)}
+        style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space.s, paddingHorizontal: space.m, paddingVertical: space.s + 1, opacity: pressed ? 0.7 : 1 })}
+      >
+        <RotatingChevron open={open} closedDeg={-90} openDeg={0}>
+          <Icon name="down" size={13} color={c.ink3} />
+        </RotatingChevron>
+        <Text style={[type.label, { color: c.ink, fontSize: 12.5 }]}>{t("turnChangesTitle")}</Text>
+        <Text style={[type.note, { color: c.ink3, fontSize: 12, flex: 1 }]}>{t("chipFiles", { count: files.length })}</Text>
+        <View style={{ flexDirection: "row", gap: 4 }}>
+          {totalAdd > 0 ? <Text style={{ fontFamily: mono, fontSize: 11.5, fontWeight: "600", color: "#1B7F3A" }}>{`+${totalAdd}`}</Text> : null}
+          {totalDel > 0 ? <Text style={{ fontFamily: mono, fontSize: 11.5, fontWeight: "600", color: c.danger }}>{`−${totalDel}`}</Text> : null}
+        </View>
+      </Pressable>
+      {open ? (
+        <View style={{ borderTopWidth: HAIR, borderTopColor: c.line, paddingVertical: 4 }}>
+          {files.slice(0, 12).map((file) => (
+            <Pressable
+              key={file.path}
+              disabled={!onOpenReview}
+              onPress={onOpenReview}
+              style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space.s, paddingHorizontal: space.m, paddingVertical: 6, opacity: pressed && onOpenReview ? 0.65 : 1 })}
+            >
+              <Icon name="file" size={13} color={c.ink2} />
+              <Text numberOfLines={1} ellipsizeMode="middle" style={{ fontFamily: mono, fontSize: 12, color: c.ink, flex: 1 }}>{file.path}</Text>
+              <View style={{ flexDirection: "row", gap: 4 }}>
+                {file.additions > 0 ? <Text style={{ fontFamily: mono, fontSize: 11, color: "#1B7F3A" }}>{`+${file.additions}`}</Text> : null}
+                {file.deletions > 0 ? <Text style={{ fontFamily: mono, fontSize: 11, color: c.danger }}>{`−${file.deletions}`}</Text> : null}
+              </View>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
 /** One expandable tool call row, matching Desktop `ToolRow` + structured `ToolDetails` + nested subagent steps. */
 function ToolStepCard({
   step,
   childrenRows,
   imagesOutside = false,
+  onStopSubagent,
 }: {
   step: RichMessage;
   childrenRows?: readonly RichMessage[];
   imagesOutside?: boolean;
+  onStopSubagent?: ((toolCallId?: string) => void) | undefined;
 }) {
   const { c } = useTheme();
   const [open, setOpen] = useState(false);
@@ -390,6 +449,7 @@ function ToolStepCard({
   const inlineImages = !imagesOutside && name !== "GenerateImages" ? presentation.images : [];
   const { width } = useWindowDimensions();
   const imageMaxWidth = Math.min(width - space.xl * 2 - 24, 380);
+  const isSubagent = running && (name === "Task" || name === "Agent" || Boolean(step.agentName));
 
   return (
     <View style={{ gap: space.xs }}>
@@ -409,6 +469,9 @@ function ToolStepCard({
             {step.summary}
           </Text>
         ) : <View style={{ flex: 1 }} />}
+        {isSubagent && onStopSubagent ? (
+          <IconButton name="close" label={t("stopSubagent")} size={14} box={28} color={c.danger} onPress={() => onStopSubagent(step.toolCallId)} />
+        ) : null}
         {duration ? <Text style={{ fontSize: 11, color: c.ink3, fontVariant: ["tabular-nums"] }}>{duration}</Text> : null}
         {hasDetails ? (
           <View style={{ transform: [{ rotate: open ? "180deg" : "0deg" }] }}>
@@ -463,7 +526,19 @@ function ToolStepCard({
 }
 
 /** Work between a request and its answer, folded into a turn process (1:1 Desktop `TurnProcess`). */
-function Steps({ block, open, toggle }: { block: Extract<Block, { kind: "steps" }>; open: boolean; toggle(): void }) {
+function Steps({
+  block,
+  open,
+  toggle,
+  onOpenReview,
+  onStopSubagent,
+}: {
+  block: Extract<Block, { kind: "steps" }>;
+  open: boolean;
+  toggle(): void;
+  onOpenReview?: (() => void) | undefined;
+  onStopSubagent?: ((toolCallId?: string) => void) | undefined;
+}) {
   const { c } = useTheme();
   const [only] = block.steps;
   if (block.steps.length === 1 && only && only.role === "tool") {
@@ -473,7 +548,9 @@ function Steps({ block, open, toggle }: { block: Extract<Block, { kind: "steps" 
           step={only}
           childrenRows={only.toolCallId ? block.childrenByToolCallId[only.toolCallId] : undefined}
           imagesOutside={Boolean(block.generatedImages?.length)}
+          onStopSubagent={onStopSubagent}
         />
+        {block.turnChanges?.length ? <TurnChangesCard files={block.turnChanges} onOpenReview={onOpenReview} /> : null}
         {block.generatedImages?.length ? <GeneratedGallery images={block.generatedImages} /> : null}
       </View>
     );
@@ -522,6 +599,7 @@ function Steps({ block, open, toggle }: { block: Extract<Block, { kind: "steps" 
           })}
         </View>
       ) : null}
+      {block.turnChanges?.length ? <TurnChangesCard files={block.turnChanges} onOpenReview={onOpenReview} /> : null}
       {block.generatedImages?.length ? <GeneratedGallery images={block.generatedImages} /> : null}
     </View>
   );
@@ -532,17 +610,23 @@ function AssistantMessage({
   note,
   copy,
   generatedImages,
+  turnChanges,
   busy,
   onForkMessage,
   onRegenerateMessage,
+  onOpenReview,
+  onInspectUsage,
 }: {
   message: RichMessage;
   note?: string;
   copy?: string;
   generatedImages?: readonly ToolImage[];
+  turnChanges?: readonly TurnChangedFile[];
   busy?: boolean;
   onForkMessage?: ((messageId: string) => void) | undefined;
   onRegenerateMessage?: ((messageId: string) => void) | undefined;
+  onOpenReview?: (() => void) | undefined;
+  onInspectUsage?: ((message: RichMessage) => void) | undefined;
 }) {
   const { c } = useTheme();
   const statusNote = note ?? (message.outputTruncated ? t("cutOff") : message.status === "aborted" ? t("stopped") : undefined);
@@ -560,6 +644,7 @@ function AssistantMessage({
       {message.text.trim() ? <Markdown text={message.text} /> : null}
       {message.attachments?.length ? <AttachmentsRow attachments={message.attachments} /> : null}
       {generatedImages?.length ? <GeneratedGallery images={generatedImages} /> : null}
+      {complete && turnChanges?.length ? <TurnChangesCard files={turnChanges} onOpenReview={onOpenReview} /> : null}
       {message.errorMessage ? (
         <View style={{ flexDirection: "row", alignItems: "flex-start", gap: space.s, padding: space.m, borderRadius: radius.m, backgroundColor: c.dangerWash }}>
           <Icon name="warning" size={16} color={c.danger} />
@@ -577,9 +662,17 @@ function AssistantMessage({
             <IconButton name="retry" label={t("regenerate")} size={15} color={c.ink2} disabled={busy} onPress={() => onRegenerateMessage(message.id)} />
           ) : null}
           {metaParts.length ? (
-            <Text numberOfLines={1} style={[type.note, { color: c.ink3, fontSize: 11.5, flex: 1, marginLeft: copy ? space.xs : 0, fontVariant: ["tabular-nums"] }]}>
-              {metaParts.join(" · ")}
-            </Text>
+            <Pressable
+              accessibilityRole={onInspectUsage ? "button" : "text"}
+              disabled={!onInspectUsage}
+              onPress={() => onInspectUsage?.(message)}
+              hitSlop={6}
+              style={({ pressed }) => ({ flex: 1, marginLeft: copy ? space.xs : 0, opacity: pressed && onInspectUsage ? 0.6 : 1 })}
+            >
+              <Text numberOfLines={1} style={[type.note, { color: c.ink3, fontSize: 11.5, fontVariant: ["tabular-nums"] }]}>
+                {metaParts.join(" · ")}
+              </Text>
+            </Pressable>
           ) : null}
         </View>
       ) : null}
@@ -643,6 +736,9 @@ export function Transcript({
   onDeleteMessage,
   onRegenerateMessage,
   onForkMessage,
+  onOpenReview,
+  onInspectUsage,
+  onStopSubagent,
   top,
   bottom,
 }: {
@@ -657,6 +753,9 @@ export function Transcript({
   onDeleteMessage?: ((messageId: string) => void) | undefined;
   onRegenerateMessage?: ((messageId: string) => void) | undefined;
   onForkMessage?: ((messageId: string) => void) | undefined;
+  onOpenReview?: (() => void) | undefined;
+  onInspectUsage?: ((message: RichMessage) => void) | undefined;
+  onStopSubagent?: ((toolCallId?: string) => void) | undefined;
   top: number;
   bottom: number;
 }) {
@@ -730,13 +829,16 @@ export function Transcript({
           busy={busy}
           onForkMessage={onForkMessage}
           onRegenerateMessage={onRegenerateMessage}
+          onOpenReview={onOpenReview}
+          onInspectUsage={onInspectUsage}
           {...(entry.note ? { note: entry.note } : {})}
           {...(entry.copy ? { copy: entry.copy } : {})}
           {...(entry.generatedImages ? { generatedImages: entry.generatedImages } : {})}
+          {...(entry.turnChanges ? { turnChanges: entry.turnChanges } : {})}
         />
       );
       case "compaction": return <CompactionDivider {...(entry.summary ? { summary: entry.summary } : {})} />;
-      case "steps": return <Steps block={entry} open={opened.has(entry.id)} toggle={() => toggle(entry.id, index)} />;
+      case "steps": return <Steps block={entry} open={opened.has(entry.id)} toggle={() => toggle(entry.id, index)} onOpenReview={onOpenReview} onStopSubagent={onStopSubagent} />;
       case "liveThinking": return <ThinkingCard text={entry.text} live />;
       case "live": return <Markdown text={entry.text} />;
       case "working": {
@@ -751,7 +853,7 @@ export function Transcript({
           ...(entry.partialResult !== undefined ? { toolResult: entry.partialResult } : {}),
         };
         if (entry.args !== undefined || entry.partialResult !== undefined) {
-          return <ToolStepCard step={liveTool} />;
+          return <ToolStepCard step={liveTool} onStopSubagent={onStopSubagent} />;
         }
         return (
           <View accessibilityLiveRegion="polite" style={{ flexDirection: "row", alignItems: "center", gap: space.m, minHeight: 32 }}>

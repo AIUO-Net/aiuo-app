@@ -1,9 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { createStore } from "@/lib/store";
+import { base64ToBytes, bytesToBase64, formatConversationForCopy, uploadRacpAttachment } from "@/machines/attachments";
 import type { MachineLink } from "@/machines/link";
 import { RemoteConversation } from "@/machines/remote-conversation";
+import { layoutTranscript } from "@/machines/transcript";
 import { LocalConversation } from "@/models/local-conversation";
+import { chatRequest } from "@/models/protocol";
 import type { StreamFetch } from "@/models/service";
 import { MemoryWorkspace } from "@/models/tools";
 import type { Chat, ChatMessage, ChatStore, Provider } from "@/models/types";
@@ -269,5 +272,185 @@ describe("RemoteConversation desktop-parity message actions", () => {
     const nextId = await conv.fork({ title: "Remote（分支）", throughMessageId: "a1" });
     expect(nextId).toBe("forked_remote");
     expect(forkCalls).toEqual([{ sessionId: "s1", options: { title: "Remote（分支）", throughMessageId: "a1" } }]);
+  });
+});
+
+describe("Desktop-parity queue, steer, smart-stop, attachments, review & copy", () => {
+  const provider: Provider = { id: "p1", name: "OpenAI", protocol: "openai", baseUrl: "https://api.example.com/v1", models: ["gpt-5"] };
+
+  it("supports local queue reorder, prioritize, edit, remove, and smart-stop retraction", async () => {
+    const store = fullMemoryStore();
+    const chat: Chat = { id: "c_q", title: "", model: { providerId: "p1", modelId: "gpt-5" }, updatedAt: 1 };
+    store.save(chat);
+
+    let releaseFetch!: () => void;
+    const blockingFetch: StreamFetch = (_url, init) =>
+      new Promise((resolve, reject) => {
+        init.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+        releaseFetch = () => resolve({ ok: true, status: 200, text: async () => "", body: sseReply("done") });
+      });
+
+    const talk = new LocalConversation(chat, {
+      store,
+      fetch: blockingFetch,
+      provider: () => provider,
+      key: async () => "sk",
+      changed: vi.fn(),
+      agent: { workspace: new MemoryWorkspace(), mcpServers: () => [], mcpSecret: async () => "", skills: () => [] },
+    });
+
+    const turnPromise = talk.send("initial prompt");
+    // While running, additional sends are queued and can be reordered, prioritized, edited, and removed.
+    await talk.send("second");
+    await talk.send("third");
+    expect(talk.state.get().queue.map((q) => q.text)).toEqual(["second", "third"]);
+
+    const thirdId = talk.state.get().queue[1]!.id;
+    expect(talk.moveQueued(thirdId, "up")).toBe(true);
+    expect(talk.state.get().queue.map((q) => q.text)).toEqual(["third", "second"]);
+
+    const secondId = talk.state.get().queue[1]!.id;
+    expect(talk.prioritizeQueued(secondId)).toBe(true);
+    expect(talk.state.get().queue.map((q) => q.text)).toEqual(["second", "third"]);
+
+    const edited = talk.editQueued(secondId);
+    expect(edited?.text).toBe("second");
+    expect(talk.state.get().queue.map((q) => q.text)).toEqual(["third"]);
+
+    // Smart stop before any output retracts the pending user message and returns it to composer.
+    const retracted = talk.stop();
+    await turnPromise;
+    expect(retracted?.retractedText).toBe("initial prompt");
+    expect(store.messages("c_q")).toHaveLength(0);
+    expect(releaseFetch).toBeTypeOf("function");
+  });
+
+  it("serializes local image & file attachments for OpenAI and Anthropic protocols", () => {
+    const turns = [
+      {
+        role: "user" as const,
+        text: "Inspect these",
+        attachments: [
+          { kind: "image" as const, name: "shot.png", mimeType: "image/png", data: "iVBORw0KGgo=" },
+          { kind: "file" as const, name: "notes.txt", mimeType: "text/plain", data: "hello world" },
+        ],
+      },
+    ];
+    const oa = JSON.parse(chatRequest({ protocol: "openai", baseUrl: "https://api.example.com/v1" }, "k", "gpt-5", turns).body!);
+    expect(oa.messages[0].content[0]).toEqual({ type: "text", text: "Inspect these\n\n[Attached file: notes.txt]\nhello world" });
+    expect(oa.messages[0].content[1]).toEqual({ type: "image_url", image_url: { url: "data:image/png;base64,iVBORw0KGgo=" } });
+
+    const an = JSON.parse(chatRequest({ protocol: "anthropic", baseUrl: "https://api.anthropic.com" }, "k", "claude-sonnet-4-6", turns).body!);
+    expect(an.messages[0].content[0]).toEqual({ type: "image", source: { type: "base64", media_type: "image/png", data: "iVBORw0KGgo=" } });
+    expect(an.messages[0].content[1]).toEqual({ type: "text", text: "Inspect these\n\n[Attached file: notes.txt]\nhello world" });
+  });
+
+  it("uploads RACP attachments in chunks and formats full conversation copy", async () => {
+    const calls: Array<{ op: string; params: Record<string, unknown> }> = [];
+    const link = {
+      supports: () => true,
+      call: async (op: string, params: Record<string, unknown>) => {
+        calls.push({ op, params });
+        if (op === "attachment/create") return { attachment: { id: "att_1", status: "pending" } };
+        if (op === "attachment/append") return { receivedBytes: 5 };
+        if (op === "attachment/complete") return { attachment: { id: "att_1", status: "ready" } };
+        throw new Error(`Unexpected ${op}`);
+      },
+    } as unknown as MachineLink;
+
+    const sampleB64 = bytesToBase64(new TextEncoder().encode("hello"));
+    expect(new TextDecoder().decode(base64ToBytes(sampleB64))).toBe("hello");
+
+    const id = await uploadRacpAttachment(link, "s1", {
+      id: "draft_1",
+      kind: "file",
+      name: "hello.txt",
+      mimeType: "text/plain",
+      size: 5,
+      base64: sampleB64,
+    });
+    expect(id).toBe("att_1");
+    expect(calls.map((c) => c.op)).toEqual(["attachment/create", "attachment/append", "attachment/complete"]);
+    expect(calls[0]!.params.sha256).toBe("2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824");
+
+    const copied = formatConversationForCopy(
+      [
+        { role: "user", text: "expanded", command: "/check app.ts" },
+        { role: "tool", text: "Read" },
+        { role: "assistant", text: "Looks good." },
+      ],
+      { user: "User", assistant: "Assistant" },
+    );
+    expect(copied).toBe("User:\n/check app.ts\n\nAssistant:\nLooks good.");
+  });
+
+  it("summarizes turn file changes on completed assistant blocks and supports remote steer/queue/smart-stop", async () => {
+    const blocks = layoutTranscript([
+      { id: "u1", role: "user", text: "Update file" },
+      {
+        id: "t1",
+        role: "tool",
+        text: "Edit",
+        toolName: "Edit",
+        toolCallId: "tc1",
+        toolStatus: "success",
+        toolArgs: { path: "src/app.ts", old_string: "a\nb", new_string: "a\nb\nc" },
+        toolResult: { details: { path: "src/app.ts", review: { before: "a\nb", after: "a\nb\nc" } } },
+      },
+      { id: "a1", role: "assistant", text: "Updated src/app.ts." },
+    ]);
+    const textBlock = blocks.find((b) => b.kind === "text");
+    expect(textBlock?.kind === "text" && textBlock.turnChanges).toEqual([{ path: "src/app.ts", additions: 3, deletions: 2 }]);
+
+    const rpcCalls: string[] = [];
+    const link = {
+      machine: { id: "m1" },
+      state: createStore({ status: "online" as const, version: "1", roles: ["owner"], loaded: true, sessions: [], nextCursor: null, waiting: {} }),
+      supports: () => true,
+      listen: () => () => undefined,
+      noteWaiting: vi.fn(),
+      call: async (op: string, params: Record<string, unknown>) => {
+        rpcCalls.push(op);
+        if (op === "session/conversation") {
+          return {
+            session: { id: "s1", title: "Remote", revision: "1", archived: false, pinned: false, readOnly: false },
+            messages: { items: [{ id: "u_pending", role: "user", text: "pending msg" }], nextCursor: null },
+            queue: [{ id: "q1", text: "queued 1" }, { id: "q2", text: "queued 2" }],
+            activeTurnId: "turn_active",
+            waiting: null,
+          };
+        }
+        if (op === "session/attach") return { snapshot: null };
+        if (op === "turn/steer") return { turn: { id: "turn_active", status: "running" } };
+        if (op === "turn/reorder") return { moved: true };
+        if (op === "turn/prioritize") return { turn: { id: String(params.turnId), status: "queued" } };
+        if (op === "turn/cancel") return { turn: { id: String(params.turnId), status: "canceled" } };
+        if (op === "turn/interrupt") return { turn: { id: "turn_active", status: "interrupted" } };
+        if (op === "session/retractPendingPrompt") return { ok: true, retracted: true, removedCount: 1 };
+        if (op === "subagentRun/stop") return { ok: true, stoppedCount: 1 };
+        if (op === "session/usageCost") return { sessionId: "s1", turnCount: 2, requestCount: 3, providers: [{ total: 0.012, pricedRequests: 3, reportedRequests: 3, unpricedRequests: 0 }] };
+        throw new Error(`Unexpected ${op}`);
+      },
+    } as unknown as MachineLink;
+
+    const conv = new RemoteConversation(link, "s1", null);
+    await conv.refresh();
+    await conv.steer("focus on tests");
+    expect(await conv.reorderQueued("q2", "up")).toBe(true);
+    await conv.prioritizeQueued("q2");
+    const editedQueue = await conv.editQueued("q1");
+    expect(editedQueue).toBe("queued 1");
+    const cost = await conv.usageCost();
+    expect(cost.turnCount).toBe(2);
+    await conv.stopSubagent(["sub_1"]);
+    const stopRes = await conv.stop();
+    expect(stopRes?.retractedText).toBe("pending msg");
+    expect(rpcCalls).toContain("turn/steer");
+    expect(rpcCalls).toContain("turn/reorder");
+    expect(rpcCalls).toContain("turn/prioritize");
+    expect(rpcCalls).toContain("turn/cancel");
+    expect(rpcCalls).toContain("session/retractPendingPrompt");
+    expect(rpcCalls).toContain("subagentRun/stop");
+    expect(rpcCalls).toContain("session/usageCost");
   });
 });
