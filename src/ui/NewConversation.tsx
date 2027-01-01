@@ -72,7 +72,7 @@ export function NewConversation({ on, pane = false, focus = true }: { on: string
       if (!live) return;
       const last = readJson<string | null>(lastProject(link.machine.id), null);
       setProjects({ machineId: link.machine.id, items });
-      setProjectId(last === LAN_TEMPORARY_PROJECT || items.some(({ id }) => id === last) ? last : items[0]?.id ?? LAN_TEMPORARY_PROJECT);
+      setProjectId(last === LAN_TEMPORARY_PROJECT || items.some(({ id }) => id === last) ? last : LAN_TEMPORARY_PROJECT);
     }, (error) => { if (live) setProblem(errorText(errorCode(error))); });
     return () => { live = false; };
   }, [attempt, link, online]);
@@ -83,7 +83,7 @@ export function NewConversation({ on, pane = false, focus = true }: { on: string
   const own = projects?.machineId === place.id ? projects.items : null;
   const lines = useMemo((): Line[] | null => {
     if (phone) return phoneModels(services).map(({ providerId, modelId, providerLabel }) => ({ id: `${providerId}\n${modelId}`, title: modelId, maker: makerOf(modelId), ...(services.length > 1 ? { note: providerLabel } : {}) }));
-    return own && [...own.map(({ id, label }) => ({ id, title: label })), { id: LAN_TEMPORARY_PROJECT, title: t("temporary"), note: t("temporaryNote") }];
+    return own && [{ id: LAN_TEMPORARY_PROJECT, title: t("temporary"), note: t("temporaryNote") }, ...own.map(({ id, label }) => ({ id, title: label }))];
   }, [own, phone, services]);
   const text = query.trim().toLowerCase();
   const shown = lines?.filter(({ title, note }) => `${title} ${note ?? ""}`.toLowerCase().includes(text)) ?? [];
