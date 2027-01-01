@@ -49,7 +49,7 @@
 
 AIUO 把完整的 Agent 工作台装进口袋，同时不牺牲安全性、克制感与控制权：
 
-> **一个安静、原生的移动端应用，统一管理多台运行 PI-Desktop 或 `pi-host` 的电脑，并支持直连你自己的模型服务。**
+> **一个安静、原生的移动端应用，统一管理多台运行 PI-Desktop 或 `aiuo-host` 的电脑，并支持直连你自己的模型服务。**
 
 <table>
 <tr>
@@ -58,7 +58,7 @@ AIUO 把完整的 Agent 工作台装进口袋，同时不牺牲安全性、克�
 
 ### 多机统一掌控
 
-配对笔记本、台式机、迷你主机与无头 `pi-host` 服务器。
+配对笔记本、台式机、迷你主机与无头 `aiuo-host` 服务器。
 
 所有项目与会话汇聚为统一可搜索的会话流。
 
@@ -113,7 +113,7 @@ AIUO 把完整的 Agent 工作台装进口袋，同时不牺牲安全性、克�
 
 AIUO 既是电脑端 Agent 的**随身控制台**，也是一台纯粹、隐私优先的**独立移动端模型客户端**：
 
-| 能力 | 已配对电脑（`PI-Desktop` / `pi-host`） | 这台手机（独立模式） |
+| 能力 | 已配对电脑（`PI-Desktop` / `aiuo-host`） | 这台手机（独立模式） |
 | --- | --- | --- |
 | **通信协议** | **RACP over Noise** 端到端加密通道 | 直连 **HTTPS**（私有局域网支持 HTTP） |
 | **会话管理** | 跨项目与临时会话浏览、搜索、置顶、归档、重命名、批量管理 | 本机 SQLite 离线持久化存储 |
@@ -204,7 +204,7 @@ AIUO 在对话渲染与交互细节上与 [PI-Desktop](https://github.com/vastsa
 
 **扫码或粘贴**
 
-用 AIUO 扫描电脑上的二维码，或粘贴 `pi-host pair` 输出的配对码
+用 AIUO 扫描电脑上的二维码，或粘贴 `aiuo-host pair` 输出的配对码
 
 </td>
 
@@ -231,13 +231,13 @@ AIUO 在对话渲染与交互细节上与 [PI-Desktop](https://github.com/vastsa
 </tr>
 </table>
 
-### 接入无头服务器（`pi-host`）
+### 接入无头服务器（`aiuo-host`）
 
-在没有桌面环境的 Linux 服务器、开发机或家庭实验室中，只需直接启动 `pi-host`：
+在没有桌面环境的 Linux 服务器、开发机或家庭实验室中，只需直接启动 `aiuo-host`：
 
 ```bash
-pi-host --host <address>
-pi-host pair
+aiuo-host --host <address>
+aiuo-host pair
 ```
 
 将输出的配对码粘贴进 AIUO，即可通过同一套 Noise 端到端加密通道安全连接。
@@ -358,7 +358,7 @@ pnpm ios        # 或：pnpm android
 ```bash
 pnpm typecheck  # TypeScript 类型检查
 pnpm test       # Vitest 单元测试
-pnpm test:host  # 与同级 PI-Desktop 仓库中的真实 pi-host 进行联调测试
+pnpm test:host  # 与同级 PI-Desktop 仓库中的真实 aiuo-host 进行联调测试
 pnpm sync:racp  # 从 PI-Desktop 重新同步 vendor/racp
 ```
 

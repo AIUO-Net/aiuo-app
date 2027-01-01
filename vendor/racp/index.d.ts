@@ -1008,6 +1008,12 @@ type ProjectMemoryEntry = {
 type FsIndexEntry = {
     path: string;
     kind: "dir" | "file";
+    /**
+     * Native absolute path when this entry belongs to a non-primary folder of a
+     * logical project group (ADR 0249). `path` holds the folder-prefixed display
+     * and match path, while `absolutePath` is what accepted references use.
+     */
+    absolutePath?: string;
 };
 type FsIndexResult = {
     entries: FsIndexEntry[];
@@ -1356,7 +1362,7 @@ type WorktreeSetupLog = {
  * - `desktop`: this desktop's own host-core (the default; older hosts omit the
  *   field and it is normalized to `desktop`).
  * - `pi-native`: an imported Pi CLI session, read-mostly.
- * - `remote`: a session that lives on a paired remote `pi-host` and is driven
+ * - `remote`: a session that lives on a paired remote `aiuo-host` and is driven
  *   over RACP-WS. The renderer treats it exactly like a `desktop` session apart
  *   from a display badge; the local/remote split is resolved in Electron main.
  */
@@ -2759,7 +2765,7 @@ type AppSettings = {
      */
     startupAnimation?: StartupAnimationSettings;
     /** UI language; `auto` (and absent) follows the OS locale. */
-    language?: "auto" | "en" | "zh-CN" | "zh-TW" | "tr" | "de" | "es" | "fr" | "ko" | "pt-BR";
+    language?: "auto" | "en" | "zh-CN" | "zh-TW" | "tr" | "de" | "es" | "fr" | "ko" | "pt-BR" | "ja";
     /**
      * Global UI font stack (CSS `font-family` value). Absent means the built-in
      * token stack; bundled open-source families and installed system families
@@ -6276,7 +6282,7 @@ declare const RACP_OPERATIONS: {
             name: Type.TString;
             version: Type.TString;
             hostId: Type.TOptional<Type.TString>;
-            kind: Type.TOptional<Type.TUnion<[Type.TLiteral<"desktop">, Type.TLiteral<"pi-host">]>>;
+            kind: Type.TOptional<Type.TUnion<[Type.TLiteral<"desktop">, Type.TLiteral<"aiuo-host">, Type.TLiteral<"pi-host">]>>;
         }>;
         operations: Type.TOptional<Type.TArray<Type.TString>>;
         connectionId: Type.TString;
@@ -6412,7 +6418,7 @@ declare const RacpInitializeResultSchema: Type.TObject<{
         /** Stable identity of this Host, minted once at first start (D448). */
         hostId: Type.TOptional<Type.TString>;
         /** Absent on a 1.0 Host. For display only: clients decide from `operations`. */
-        kind: Type.TOptional<Type.TUnion<[Type.TLiteral<"desktop">, Type.TLiteral<"pi-host">]>>;
+        kind: Type.TOptional<Type.TUnion<[Type.TLiteral<"desktop">, Type.TLiteral<"aiuo-host">, Type.TLiteral<"pi-host">]>>;
     }>;
     /** Operations this Host can perform now; absent on a 1.0 Host (spec §3.1). */
     operations: Type.TOptional<Type.TArray<Type.TString>>;

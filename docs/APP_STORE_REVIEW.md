@@ -64,7 +64,7 @@
   AIUO is a local-first mobile command center for supervising AI agents on your computers and chatting directly with your own AI model services—without cloud lock-in or accounts.
 
   TWO MODES IN ONE APP
-  • Paired Computers (PI-Desktop / pi-host): Pair your laptops, desktops, or servers over your local or private network with end-to-end encrypted RACP (Noise protocol). Browse projects and sessions in one unified feed, inspect line-by-line diffs, approve tool calls and plans, answer agent questions, and monitor background tasks from anywhere.
+  • Paired Computers (PI-Desktop / aiuo-host): Pair your laptops, desktops, or servers over your local or private network with end-to-end encrypted RACP (Noise protocol). Browse projects and sessions in one unified feed, inspect line-by-line diffs, approve tool calls and plans, answer agent questions, and monitor background tasks from anywhere.
   • Standalone Models (Bring Your Own Key): Connect directly from your iPhone or iPad to OpenAI, Anthropic, Google Gemini, DeepSeek, OpenRouter, xAI, and any OpenAI- or Anthropic-compatible endpoint. Supports streaming Markdown, syntax-highlighted code blocks, LaTeX math, MCP servers, Skills (SKILL.md), and on-device workspace tools.
 
   LOCAL-FIRST & PRIVATE BY DESIGN
@@ -84,10 +84,10 @@
   `AI,智能体,大模型,Agent,Claude,OpenAI,DeepSeek,MCP,开发者,编程,本地优先,密钥`
 - **描述**：
   ```text
-  AIUO 是一款本地优先的移动端 AI 指挥中心：既可远程管理你电脑上运行的 PI-Desktop / pi-host 智能体，也可在手机或 iPad 上使用你自己的 API Key 直连各大模型服务，无需注册 AIUO 账号。
+  AIUO 是一款本地优先的移动端 AI 指挥中心：既可远程管理你电脑上运行的 PI-Desktop / aiuo-host 智能体，也可在手机或 iPad 上使用你自己的 API Key 直连各大模型服务，无需注册 AIUO 账号。
 
   一套应用，两种工作模式
-  • 远程管理电脑智能体（PI-Desktop / pi-host）：通过局域网或私有网络以 Noise 端到端加密协议配对你的电脑，在一个统一列表中查看所有项目与会话，随时查看代码 Diff、批准工具调用与执行计划、回复代理提问，并实时掌握后台任务进度。
+  • 远程管理电脑智能体（PI-Desktop / aiuo-host）：通过局域网或私有网络以 Noise 端到端加密协议配对你的电脑，在一个统一列表中查看所有项目与会话，随时查看代码 Diff、批准工具调用与执行计划、回复代理提问，并实时掌握后台任务进度。
   • 本机直连模型服务（自带 API Key）：无需电脑即可直连 OpenAI、Anthropic、Google Gemini、DeepSeek、阿里云百炼、Moonshot、智谱、硅基流动、火山方舟、OpenRouter、xAI 及任意兼容接口。支持流式 Markdown、代码高亮、LaTeX 公式、MCP 工具、SKILL.md 技能与本地工作区文件。
 
   本地优先，隐私可控

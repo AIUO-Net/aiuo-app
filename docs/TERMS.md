@@ -11,7 +11,7 @@
 By downloading or using AIUO, you agree to these Terms of Use.
 
 ### 1. Nature of the Software
-AIUO is a local-first client that lets you (a) connect to your own computers running PI-Desktop / `pi-host` and (b) send requests directly to third-party AI model APIs and MCP servers using credentials you supply. AIUO does not sell AI credits, subscriptions, or hosted model inference.
+AIUO is a local-first client that lets you (a) connect to your own computers running PI-Desktop / `aiuo-host` and (b) send requests directly to third-party AI model APIs and MCP servers using credentials you supply. AIUO does not sell AI credits, subscriptions, or hosted model inference.
 
 ### 2. Your Responsibilities
 - **Authorized Systems Only**: You may only pair AIUO with computers, networks, and servers that you own or are expressly authorized to control.
@@ -37,7 +37,7 @@ Questions regarding these Terms may be submitted at: https://github.com/AIUO-Net
 下载或使用 AIUO 即表示你同意以下使用条款。
 
 ### 1. 软件性质
-AIUO 是一款本地优先的客户端工具，用于（1）连接并管理你自己电脑上运行的 PI-Desktop / `pi-host`，以及（2）使用你自行提供的凭据直连第三方 AI 模型接口和 MCP 服务。AIUO 本身不销售算力额度、会员订阅或托管模型推理服务。
+AIUO 是一款本地优先的客户端工具，用于（1）连接并管理你自己电脑上运行的 PI-Desktop / `aiuo-host`，以及（2）使用你自行提供的凭据直连第三方 AI 模型接口和 MCP 服务。AIUO 本身不销售算力额度、会员订阅或托管模型推理服务。
 
 ### 2. 你的责任
 - **仅连接经授权的设备**：你只能将 AIUO 与你本人拥有或获得明确授权控制的电脑、网络和服务配对。

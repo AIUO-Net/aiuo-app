@@ -12,7 +12,7 @@ import type { Machine } from "@/machines/types";
 import { base64urlnopad, generateNoiseKeyPair } from "@/racp";
 
 import { startModel, type Script } from "../support/model";
-import { address, canRunHost, startPiHost, type PiHost } from "../support/pi-host";
+import { address, canRunHost, startAiuoHost, type AiuoHost } from "../support/aiuo-host";
 
 const WebSocket = NodeWebSocket as unknown as typeof globalThis.WebSocket;
 const client = { name: "aiuo-app-test", version: "1" };
@@ -27,7 +27,7 @@ const script: Script = ({ user, toolResult }) => {
   return { text: ["One ", "two ", "three."], gapMs: 60 };
 };
 
-type Computer = { host: PiHost; machine: Machine; token: string; link: MachineLink; projectId: string };
+type Computer = { host: AiuoHost; machine: Machine; token: string; link: MachineLink; projectId: string };
 
 describe.skipIf(!canRunHost || !address)("real computers", () => {
   let model: Awaited<ReturnType<typeof startModel>>;
@@ -42,7 +42,7 @@ describe.skipIf(!canRunHost || !address)("real computers", () => {
     return link;
   }
   async function addComputer(name: string): Promise<Computer> {
-    const host = await startPiHost({ projects: [name] });
+    const host = await startAiuoHost({ projects: [name] });
     const { machine: paired, token } = await pairMachine(readPairing(await host.pairingCode())!, { label: "Test phone", client, WebSocket });
     const machine: Machine = { ...paired, name, kind: "mini" };
     const link = connect(machine, token);

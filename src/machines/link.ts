@@ -107,7 +107,7 @@ export class MachineLink {
 
   /**
    * Start a conversation in a project of `project/catalog`, or in none.
-   * `pi-host` lists projects under ids its own `session/create` refuses, so a
+   * `aiuo-host` lists projects under ids its own `session/create` refuses, so a
    * refused one is asked for again by its folder.
    */
   async createSession(projectId: string | null, idempotencyKey: string, model?: { providerId: string; modelId: string } | null): Promise<string> {
