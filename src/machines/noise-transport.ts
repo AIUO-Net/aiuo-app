@@ -18,6 +18,14 @@ const RACP_NOISE_SUBPROTOCOL = "pi-racp.v1.noise";
  */
 export const MAX_INCOMING_NOISE_FRAME_BYTES = 32 * 1024 * 1024;
 
+/** LAN endpoints connect in milliseconds; public TLS tunnels (e.g. Cloudflare) need headroom for TLS + Noise + auth RTTs. */
+export const WS_CONNECT_TIMEOUT_MS = 5_000;
+export const WSS_CONNECT_TIMEOUT_MS = 20_000;
+
+export function defaultConnectTimeoutMs(url: string): number {
+  return /^wss:\/\//i.test(url) ? WSS_CONNECT_TIMEOUT_MS : WS_CONNECT_TIMEOUT_MS;
+}
+
 function toBytes(data: unknown): Uint8Array | null {
   if (data instanceof ArrayBuffer) return new Uint8Array(data);
   if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
@@ -26,13 +34,21 @@ function toBytes(data: unknown): Uint8Array | null {
 
 /**
  * Noise_IK WebSocket transport matching `@/racp`'s `noiseTransport`,
- * with a configurable incoming frame ceiling (`maxIncomingFrameBytes`, default 32 MiB).
+ * with configurable incoming frame ceiling (`maxIncomingFrameBytes`, default 32 MiB),
+ * scheme-aware connect timeout, and `AbortSignal` cancellation for endpoint racing.
  */
 export function createNoiseTransport(
-  options: NoiseTransportOptions & { maxIncomingFrameBytes?: number },
+  options: NoiseTransportOptions & { maxIncomingFrameBytes?: number; signal?: AbortSignal },
 ): ClientTransportFactory {
   const maxFrameBytes = options.maxIncomingFrameBytes ?? MAX_INCOMING_NOISE_FRAME_BYTES;
+  const timeoutMs = options.connectTimeoutMs ?? defaultConnectTimeoutMs(options.url);
   return () => new Promise((resolve, reject) => {
+    const aborted = () => new RacpError("REMOTE_CONNECTION_FAILED", "connection attempt cancelled", { retriable: true });
+    if (options.signal?.aborted) {
+      reject(aborted());
+      return;
+    }
+
     const WS = options.WebSocket ?? WebSocket;
     const socket = new WS(options.url, [RACP_NOISE_SUBPROTOCOL]);
     socket.binaryType = "arraybuffer";
@@ -42,20 +58,37 @@ export function createNoiseTransport(
     let channel: NoiseChannel | null = null;
     let onFrame: ((frame: string) => void) | null = null;
     let onClose: ((info: { code: number; reason: string }) => void) | null = null;
+    let settled = false;
+
+    const cleanupSignal = () => {
+      options.signal?.removeEventListener("abort", onAbort);
+    };
 
     const fail = (error: RacpError) => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
+      cleanupSignal();
       reject(error);
-      socket.close();
+      try { socket.close(); } catch { /* ignore */ }
     };
+
+    const onAbort = () => fail(aborted());
+    options.signal?.addEventListener("abort", onAbort, { once: true });
+
     const unreachable = () => fail(new RacpError("REMOTE_CONNECTION_FAILED", "the connection could not be opened", { retriable: true }));
-    const timer = setTimeout(unreachable, options.connectTimeoutMs ?? 10_000);
+    const timer = setTimeout(unreachable, timeoutMs);
+    timer.unref?.();
+
     const send = (frame: string) => {
       if (!channel) return;
       for (const record of channel.seal(frame)) socket.send(record);
     };
 
-    socket.onopen = () => socket.send(initiator.start());
+    socket.onopen = () => {
+      if (settled) return;
+      socket.send(initiator.start());
+    };
     socket.onerror = () => {
       if (!onFrame) unreachable();
     };
@@ -65,6 +98,7 @@ export function createNoiseTransport(
       unreachable();
     };
     socket.onmessage = (event) => {
+      if (settled && !onFrame) return;
       const record = toBytes(event.data);
       if (!record) return socket.close(1003, "binary records only");
       if (!channel) {
@@ -83,7 +117,9 @@ export function createNoiseTransport(
       }
       if (frame === null) return;
       if (onFrame) return onFrame(frame);
+      settled = true;
       clearTimeout(timer);
+      cleanupSignal();
       onFrame = () => undefined;
       resolve({
         send,

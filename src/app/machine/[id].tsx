@@ -18,7 +18,7 @@ import {
 import type { ModelRef } from "@/models/types";
 import type { MachineLink } from "@/machines/link";
 import { readEndpoint, showEndpoint } from "@/machines/pairing";
-import { links, machines, moveMachine, removeMachine, updateMachine } from "@/machines/registry";
+import { links, machines, moveMachine, prioritizeMachineEndpoint, removeMachine, removeMachineEndpoint, updateMachine } from "@/machines/registry";
 import { errorCode } from "@/machines/remote-conversation";
 import { needsUser, type LinkStatus, type Machine } from "@/machines/types";
 import { deviceAccessLevel, type LanModelOption } from "@/racp";
@@ -42,14 +42,85 @@ const PERM_MODES = ["ask", "accept-edits", "auto"] as const;
 type TabId = "overview" | "projects" | "tasks" | "capabilities" | "system";
 const TAB_BAR_H = 44;
 
-function Address({ value, onSave }: { value: string; onSave(endpoint: string): void }) {
-  const [text, setText] = useState(value);
+function Addresses({
+  endpoints,
+  online,
+  onAdd,
+  onSelect,
+  onRemove,
+}: {
+  endpoints: readonly string[];
+  online: boolean;
+  onAdd(endpoint: string): void;
+  onSelect(endpoint: string): void;
+  onRemove(endpoint: string): void;
+}) {
+  const { c } = useTheme();
+  const [text, setText] = useState("");
   const [wrong, setWrong] = useState(false);
-  const save = () => { const endpoint = readEndpoint(text); if (endpoint) onSave(endpoint); else setWrong(true); };
+
+  const add = () => {
+    const endpoint = readEndpoint(text);
+    if (!endpoint) {
+      setWrong(true);
+      return;
+    }
+    feel.select();
+    setText("");
+    setWrong(false);
+    onAdd(endpoint);
+  };
+
   return (
-    <View style={{ paddingHorizontal: space.xl, paddingTop: space.xs, gap: space.l }}>
-      <Field titled label={t("address")} value={text} monospaced autoFocus autoCapitalize="none" autoCorrect={false} keyboardType="url" error={wrong ? t("addressInvalid") : null} onChangeText={(next) => { setText(next); setWrong(false); }} onSubmitEditing={save} />
-      <Button kind="primary" label={t("save")} disabled={!text.trim() || text.trim() === value} onPress={save} />
+    <View style={{ gap: space.m }}>
+      <Text style={[type.note, { color: c.ink2, paddingHorizontal: space.xl }]}>{t("addressesHint")}</Text>
+      <ScrollView keyboardShouldPersistTaps="handled" style={{ maxHeight: 240 }}>
+        {endpoints.map((url, index) => {
+          const isPrimary = index === 0;
+          const isPublic = /^wss:\/\//i.test(url);
+          const note = isPrimary
+            ? (online ? t("addressActive") : t("addressPrimary"))
+            : t("addressBackup");
+          return (
+            <Row
+              key={url}
+              role="radio"
+              icon={isPublic ? "globe" : "server"}
+              title={showEndpoint(url)}
+              note={note}
+              selected={isPrimary}
+              last={index === endpoints.length - 1}
+              onPress={isPrimary ? undefined : () => { feel.select(); onSelect(url); }}
+              right={endpoints.length > 1 ? (
+                <IconButton
+                  name="remove"
+                  label={t("removeAddress")}
+                  size={17}
+                  box={36}
+                  color={c.danger}
+                  onPress={() => { feel.warn(); onRemove(url); }}
+                />
+              ) : null}
+            />
+          );
+        })}
+      </ScrollView>
+      <View style={{ paddingHorizontal: space.xl, paddingTop: space.xs, gap: space.m, borderTopWidth: HAIR, borderTopColor: c.line }}>
+        <Field
+          titled
+          label={t("addAddress")}
+          placeholder={t("addAddressPlaceholder")}
+          value={text}
+          monospaced
+          autoCapitalize="none"
+          autoCorrect={false}
+          keyboardType="url"
+          error={wrong ? t("addressInvalid") : null}
+          onChangeText={(next) => { setText(next); setWrong(false); }}
+          onSubmitEditing={add}
+        />
+        <Button kind="primary" icon="plus" label={t("addAndConnect")} disabled={!text.trim()} onPress={add} />
+      </View>
     </View>
   );
 }
@@ -373,7 +444,13 @@ function Details({ machine, link, first, initialTab }: { machine: Machine; link:
 
             <Group>
               <Row title={t("machineName")} more onPress={() => setSheet("rename")} right={value(machine.name, true)} />
-              <Row title={t("address")} more onPress={() => setSheet("address")} right={value(address)} />
+              <Row
+                title={t("address")}
+                note={machine.endpoints.length > 1 ? t("addressExtraCount", { count: machine.endpoints.length - 1 }) : null}
+                more
+                onPress={() => setSheet("address")}
+                right={value(address)}
+              />
               {roles.length ? <Row title={t("access")} right={<Access level={deviceAccessLevel(roles)} />} /> : null}
               {version ? <Row title={t("version")} right={value(version)} /> : null}
               <Row danger last title={t("removeMachine")} onPress={() => setSheet("remove")} />
@@ -408,7 +485,24 @@ function Details({ machine, link, first, initialTab }: { machine: Machine; link:
       />
       <RenameSheet open={sheet === "rename"} value={machine.name} onClose={close} onSave={(name) => updateMachine(machine.id, { name })} />
       <Confirm open={sheet === "remove"} title={t("removeMachine")} text={t(status === "online" ? "removeMachineBody" : "removeOffline")} action={t("remove")} onClose={close} onConfirm={() => { leave(); void removeMachine(machine.id); }} />
-      <Sheet open={sheet === "address"} title={t("changeAddress")} onClose={close} keepKeyboard><Address value={address} onSave={(endpoint) => { close(); moveMachine(machine.id, endpoint); }} /></Sheet>
+      <Sheet open={sheet === "address"} title={t("changeAddress")} onClose={close} keepKeyboard tall={machine.endpoints.length > 2}>
+        <Addresses
+          endpoints={machine.endpoints}
+          online={online}
+          onAdd={(endpoint) => {
+            moveMachine(machine.id, endpoint);
+            toast(t("addressAddedToast"));
+          }}
+          onSelect={(endpoint) => {
+            prioritizeMachineEndpoint(machine.id, endpoint);
+            toast(t("addressPrimaryToast"));
+          }}
+          onRemove={(endpoint) => {
+            removeMachineEndpoint(machine.id, endpoint);
+            toast(t("addressRemovedToast"));
+          }}
+        />
+      </Sheet>
     </View>
   );
 }

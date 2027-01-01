@@ -63,7 +63,13 @@ export const zh = {
   // Machine
   access: "这台手机的权限", access_view: "只看", access_operate: "操作", access_approve: "操作和审批", access_full: "完全控制", address: "地址", version: "PI-Desktop 版本", online: "已连接",
   removeMachine: "移除这台电脑", removeMachineBody: "再次使用需要重新配对。电脑上的会话不受影响。", removeOffline: "现在连不上这台电脑，移除后请在它的设备列表里也删除这台手机。",
-  addressInvalid: "地址格式不对", changeAddress: "修改地址",
+  addressInvalid: "地址格式不对", changeAddress: "管理地址",
+  addressExtraCount: "另有 {count} 个备用地址",
+  addressesHint: "连接时会自动并发尝试所有地址，优先使用最快连通的通道。",
+  addressActive: "当前已连接", addressPrimary: "首选地址", addressBackup: "备用地址 · 点击设为首选",
+  addAddress: "添加地址", addAddressPlaceholder: "192.168.1.5:37180 或 https://xxx.trycloudflare.com",
+  addAndConnect: "添加并连接", removeAddress: "移除地址",
+  addressAddedToast: "已添加并开始连接", addressPrimaryToast: "已切换为首选地址", addressRemovedToast: "已移除地址",
   // Desktop management
   manageComputer: "管理 {name}", desktopConsole: "电脑控制台",
   tabOverview: "概览", tabProjects: "项目", tabTasks: "任务", tabCapabilities: "能力", tabSystem: "系统",

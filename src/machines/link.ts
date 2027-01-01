@@ -6,6 +6,7 @@ import { newId } from "@/lib/id";
 import { createStore } from "@/lib/store";
 
 import { appendPage, applyFirstPage } from "./catalog";
+import { raceEndpoints } from "./endpoint-race";
 import { createNoiseTransport } from "./noise-transport";
 import { notifyRemoteModelsChanged } from "./remote-models";
 import type { LinkState, Machine, Waiting } from "./types";
@@ -14,6 +15,8 @@ const REFRESH_MS = 250;
 const POLL_MS = 4_000;
 /** A short gap, as after unlocking the phone, is not worth calling the machine offline. */
 const GRACE_MS = 5_000;
+/** Public TLS tunnels (e.g. Cloudflare) routinely take 5–8s for TLS + Noise + auth handshakes. */
+const WSS_GRACE_MS = 12_000;
 
 export type LinkDeps = {
   token(machineId: string): Promise<string | null>;
@@ -92,6 +95,8 @@ export class MachineLink {
   }
 
   suspend(): void { this.client.suspend(); }
+  /** Update the candidate endpoint list for future dials without dropping an already-open socket. */
+  setEndpoints(endpoints: readonly string[]): void { this.endpoints = [...endpoints]; }
   /** Back in the foreground, or on another network. */
   wake(): void {
     if (this.client.state === "reconnecting") this.client.resume();
@@ -312,21 +317,16 @@ export class MachineLink {
       const token = await this.deps.token(this.machine.id);
       if (!token) throw new RacpError("REMOTE_AUTH_FAILED", "this phone holds no credential", { retriable: false });
       const { id: hostId, hostPublicKey } = this.machine;
-      let failure: unknown = new RacpError("REMOTE_CONNECTION_FAILED", "no address", { retriable: true });
-      for (const url of [...this.endpoints]) {
-        try {
-          const transport = await createNoiseTransport({
-            url, hostId, hostPublicKey, token, ...(this.deps.WebSocket ? { WebSocket: this.deps.WebSocket } : {}),
-          })();
-          if (url !== this.endpoints[0]) this.endpoints = [url, ...this.endpoints.filter((endpoint) => endpoint !== url)];
-          this.deps.reached?.(this.machine.id, url);
-          return transport;
-        } catch (error) {
-          // A refusal says more than an address nobody answers on.
-          if (!(failure instanceof RacpError) || failure.retriable) failure = error;
-        }
-      }
-      throw failure;
+      const { url, transport } = await raceEndpoints(
+        this.endpoints,
+        (candidate, signal) => createNoiseTransport({
+          url: candidate, hostId, hostPublicKey, token, signal,
+          ...(this.deps.WebSocket ? { WebSocket: this.deps.WebSocket } : {}),
+        })(),
+      );
+      if (url !== this.endpoints[0]) this.endpoints = [url, ...this.endpoints.filter((endpoint) => endpoint !== url)];
+      this.deps.reached?.(this.machine.id, url);
+      return transport;
     };
   }
 
@@ -347,7 +347,8 @@ export class MachineLink {
     if (state === "disconnected") return this.setStatus("offline");
     if (this.state.get().status === "offline") return;
     this.setStatus("connecting");
-    this.graceTimer = setTimeout(() => this.setStatus("offline"), GRACE_MS);
+    const graceMs = this.endpoints.some((url) => /^wss:\/\//i.test(url)) ? WSS_GRACE_MS : GRACE_MS;
+    this.graceTimer = setTimeout(() => this.setStatus("offline"), graceMs);
   }
 
   private setStatus(status: LinkState["status"]): void {

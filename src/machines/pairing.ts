@@ -59,3 +59,36 @@ export function readEndpoint(text: string): string | null {
 }
 
 export const showEndpoint = (url: string): string => url.replace(/^ws:\/\//, "").replace(/\/v1\/racp\/ws$/, "");
+
+const endpointHostAndPath = (url: string): string => {
+  const match = /^wss?:\/\/((?:\[[0-9a-f:]+\]|[a-z0-9.-]+)(?::\d{1,5})?)(\/.*)?$/i.exec(url);
+  return match ? `${match[1]!.toLowerCase()}${match[2] ?? ""}` : url.toLowerCase();
+};
+
+const isTryCloudflare = (url: string): boolean => /^wss?:\/\/[a-z0-9.-]+\.trycloudflare\.com(?::\d+)?(\/|$)/i.test(url);
+
+/** Put a newly saved endpoint first while pruning obsolete ws/wss twins and superseded ephemeral trycloudflare tunnels. */
+export function mergeEndpoints(current: readonly string[], added: string, max = 6): string[] {
+  const addedKey = endpointHostAndPath(added);
+  const replacingQuickTunnel = isTryCloudflare(added);
+  const kept = current.filter((url) => {
+    if (url === added) return false;
+    if (endpointHostAndPath(url) === addedKey) return false;
+    if (replacingQuickTunnel && isTryCloudflare(url)) return false;
+    return true;
+  });
+  return [added, ...kept].slice(0, max);
+}
+
+/** Move an existing endpoint to index 0 as the preferred primary address. */
+export function prioritizeEndpoint(current: readonly string[], target: string): string[] {
+  if (!current.includes(target)) return [...current];
+  return [target, ...current.filter((url) => url !== target)];
+}
+
+/** Remove an endpoint while always keeping at least one address on the machine. */
+export function removeEndpoint(current: readonly string[], target: string): string[] {
+  if (current.length <= 1) return [...current];
+  const next = current.filter((url) => url !== target);
+  return next.length ? next : [...current];
+}

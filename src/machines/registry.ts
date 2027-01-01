@@ -6,6 +6,7 @@ import { createStore } from "@/lib/store";
 import { readJson, secrets, writeJson } from "@/lib/storage";
 
 import { MachineLink } from "./link";
+import { mergeEndpoints, prioritizeEndpoint, removeEndpoint } from "./pairing";
 import type { Machine } from "./types";
 
 const KEY = "machines";
@@ -65,9 +66,31 @@ export function updateMachine(id: string, change: Partial<Pick<Machine, "name" |
 export function moveMachine(id: string, endpoint: string): void {
   const machine = machines.get().find((entry) => entry.id === id);
   if (!machine) return;
-  const moved = { ...machine, endpoints: [endpoint, ...machine.endpoints.filter((url) => url !== endpoint)].slice(0, 4) };
+  const moved = { ...machine, endpoints: mergeEndpoints(machine.endpoints, endpoint) };
   save(machines.get().map((entry) => (entry.id === id ? moved : entry)));
   connect(moved);
+}
+
+/** Promote a saved endpoint to primary and immediately reconnect via it. */
+export function prioritizeMachineEndpoint(id: string, endpoint: string): void {
+  const machine = machines.get().find((entry) => entry.id === id);
+  if (!machine) return;
+  const next = prioritizeEndpoint(machine.endpoints, endpoint);
+  const updated = { ...machine, endpoints: next };
+  save(machines.get().map((entry) => (entry.id === id ? updated : entry)));
+  connect(updated);
+}
+
+/** Delete a saved backup (or primary) endpoint while always keeping at least one. */
+export function removeMachineEndpoint(id: string, endpoint: string): void {
+  const machine = machines.get().find((entry) => entry.id === id);
+  if (!machine || machine.endpoints.length <= 1) return;
+  const wasPrimary = machine.endpoints[0] === endpoint;
+  const next = removeEndpoint(machine.endpoints, endpoint);
+  const updated = { ...machine, endpoints: next };
+  save(machines.get().map((entry) => (entry.id === id ? updated : entry)));
+  if (wasPrimary) connect(updated);
+  else links.get().get(id)?.setEndpoints(next);
 }
 
 /** Give the access back if the computer can be told, then forget it here. */
