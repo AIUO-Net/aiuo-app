@@ -1,7 +1,7 @@
 import * as Haptics from "expo-haptics";
 import { useRouter } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, FlatList, Pressable, Text, View } from "react-native";
+import { ActivityIndicator, FlatList, Text, View } from "react-native";
 
 import { errorText, t } from "@/i18n";
 import { handOver } from "@/lib/handoff";
@@ -31,6 +31,7 @@ import { Button, Empty, Row, Search } from "./controls";
 import { GlassPanel } from "./Glass";
 import { Icon } from "./Icon";
 import { ModelSheet } from "./ModelSheet";
+import { ScalePressable } from "./motion";
 import { Places, troubleText } from "./Places";
 import { ServiceMark } from "./ServiceMark";
 import { Sheet } from "./Sheet";
@@ -226,7 +227,9 @@ export function QuickComposeBar({ state }: { state: QuickComposeState }) {
       >
         {() => (
           <>
-            <Pressable
+            <ScalePressable
+              scaleTo={0.96}
+              containerStyle={{ flexShrink: 1 }}
               accessibilityRole="button"
               accessibilityLabel={`${t("chooseTarget")}，${targetLabel}`}
               onPress={() => { void Haptics.selectionAsync(); setSheet("target"); }}
@@ -241,7 +244,7 @@ export function QuickComposeBar({ state }: { state: QuickComposeState }) {
                 borderRadius: 17,
                 flexShrink: 1,
                 backgroundColor: c.fill,
-                opacity: pressed ? 0.72 : 1,
+                opacity: pressed ? 0.78 : 1,
               })}
             >
               <Icon name={phone ? "phone" : state.projectId === LAN_TEMPORARY_PROJECT ? "temporary" : "folder"} size={14} color={c.ink2} />
@@ -249,7 +252,7 @@ export function QuickComposeBar({ state }: { state: QuickComposeState }) {
                 {targetLabel}
               </Text>
               <Icon name="down" size={12} color={c.ink3} />
-            </Pressable>
+            </ScalePressable>
             {activeModelLabel ? (
               <Choice
                 short

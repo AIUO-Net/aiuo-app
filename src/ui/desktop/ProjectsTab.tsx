@@ -11,6 +11,7 @@ import type { LanProject } from "@/racp";
 import { mono, radius, space, type, useTheme } from "@/theme";
 import { Button, Empty, Field, Group, HAIR, IconButton, Row } from "@/ui/controls";
 import { Icon } from "@/ui/Icon";
+import { ScalePressable } from "@/ui/motion";
 import { RenameSheet } from "@/ui/RenameSheet";
 import { column, underBars } from "@/ui/Screen";
 import { Confirm, Sheet } from "@/ui/Sheet";
@@ -238,8 +239,9 @@ export function ProjectsTab({ link, top, bottom }: { link: MachineLink; top: num
           {([false, true] as const).map((flag) => {
             const active = archived === flag;
             return (
-              <Pressable
+              <ScalePressable
                 key={String(flag)}
+                scaleTo={0.95}
                 accessibilityRole="button"
                 accessibilityState={{ selected: active }}
                 onPress={() => { void Haptics.selectionAsync(); setArchived(flag); }}
@@ -253,7 +255,7 @@ export function ProjectsTab({ link, top, bottom }: { link: MachineLink; top: num
                 }}
               >
                 <Text style={[type.label, { color: active ? c.onInk : c.ink2 }]}>{t(flag ? "archivedProjects" : "activeProjects")}</Text>
-              </Pressable>
+              </ScalePressable>
             );
           })}
         </View>

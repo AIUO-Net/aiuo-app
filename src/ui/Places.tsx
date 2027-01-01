@@ -1,6 +1,7 @@
 import * as Haptics from "expo-haptics";
 import { useEffect, useRef, type ReactNode } from "react";
 import { Pressable, ScrollView, Text, View, type ScrollViewInstance } from "react-native";
+import Animated from "react-native-reanimated";
 
 import { t, type CopyKey } from "@/i18n";
 import type { LinkStatus } from "@/machines/types";
@@ -9,6 +10,7 @@ import { space, type, useTheme } from "@/theme";
 import { GLASS, Glass } from "./Glass";
 import { Icon, type IconName } from "./Icon";
 import { Mark } from "./Mark";
+import { usePressScale } from "./motion";
 import { GUTTER } from "./Screen";
 import { Needed, Running } from "./Signs";
 
@@ -25,15 +27,20 @@ const SIZE = 40;
 
 function Chip({ label, selected, onPress, onLongPress, round, children }: { label: string; selected: boolean; onPress(): void; onLongPress?: (() => void) | undefined; round?: boolean; children(ink: string): ReactNode }) {
   const { c } = useTheme();
+  const { animatedStyle, onPressIn, onPressOut } = usePressScale(0.95);
   return (
-    <Glass interactive low tint={selected ? c.ink : undefined} style={{ minHeight: SIZE, minWidth: SIZE, borderRadius: SIZE / 2 }}>
-      <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected }} hitSlop={{ top: 4, bottom: 4 }}
-        onLongPress={onLongPress ? () => { void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium); onLongPress(); } : undefined}
-        onPress={() => { void Haptics.selectionAsync(); onPress(); }}
-        style={({ pressed }) => ({ flex: 1, minHeight: SIZE, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, paddingHorizontal: round ? 0 : 14, borderRadius: SIZE / 2, backgroundColor: pressed && !GLASS && !selected ? c.fill : undefined })}>
-        {children(selected ? c.onInk : c.ink)}
-      </Pressable>
-    </Glass>
+    <Animated.View style={animatedStyle}>
+      <Glass interactive low tint={selected ? c.ink : undefined} style={{ minHeight: SIZE, minWidth: SIZE, borderRadius: SIZE / 2 }}>
+        <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected }} hitSlop={{ top: 4, bottom: 4 }}
+          onPressIn={onPressIn}
+          onPressOut={onPressOut}
+          onLongPress={onLongPress ? () => { void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium); onLongPress(); } : undefined}
+          onPress={() => { void Haptics.selectionAsync(); onPress(); }}
+          style={({ pressed }) => ({ flex: 1, minHeight: SIZE, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, paddingHorizontal: round ? 0 : 14, borderRadius: SIZE / 2, backgroundColor: pressed && !GLASS && !selected ? c.fill : undefined })}>
+          {children(selected ? c.onInk : c.ink)}
+        </Pressable>
+      </Glass>
+    </Animated.View>
   );
 }
 

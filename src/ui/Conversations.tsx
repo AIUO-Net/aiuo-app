@@ -21,6 +21,7 @@ import { Foot, LINE } from "./Composer";
 import { Button, Empty, GlassButton, GlassGroup, HAIR, Row, Search } from "./controls";
 import { Fade, GLASS, Glass, Ground } from "./Glass";
 import { Icon, type IconName } from "./Icon";
+import { ScalePressable, SoftEnter } from "./motion";
 import { Places, troubleText } from "./Places";
 import { ProjectPickerSheet } from "./ProjectPickerSheet";
 import { QuickComposeBar, QuickComposeSheets, useQuickCompose } from "./QuickCompose";
@@ -182,20 +183,22 @@ function SessionItem({
     >
       <View style={{ flexDirection: "row", alignItems: "center", gap: space.m, paddingVertical: aside ? space.m - 2 : space.m + 1, borderBottomWidth: aside ? 0 : HAIR, borderBottomColor: c.line }}>
         {selecting ? (
-          <View
-            style={{
-              width: 22,
-              height: 22,
-              borderRadius: 11,
-              borderWidth: picked ? 0 : 1.5,
-              borderColor: c.ink3,
-              backgroundColor: picked ? c.ink : undefined,
-              alignItems: "center",
-              justifyContent: "center",
-            }}
-          >
-            {picked ? <Icon name="check" size={14} color={c.onInk} weight={3} /> : null}
-          </View>
+          <SoftEnter duration={140}>
+            <View
+              style={{
+                width: 22,
+                height: 22,
+                borderRadius: 11,
+                borderWidth: picked ? 0 : 1.5,
+                borderColor: c.ink3,
+                backgroundColor: picked ? c.ink : undefined,
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              {picked ? <Icon name="check" size={14} color={c.onInk} weight={3} /> : null}
+            </View>
+          </SoftEnter>
         ) : null}
         <View style={{ flex: 1, gap: 3 }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: space.s }}>
@@ -279,8 +282,9 @@ function ProjectStrip({
   const pill = (id: string | null, label: string, isTemp?: boolean) => {
     const active = selected === id;
     return (
-      <Pressable
+      <ScalePressable
         key={id ?? "__all__"}
+        scaleTo={0.95}
         accessibilityRole="button"
         accessibilityState={{ selected: active }}
         onPress={() => { void Haptics.selectionAsync(); onSelect(active && id !== null ? null : id); }}
@@ -298,7 +302,7 @@ function ProjectStrip({
         <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={[type.note, { fontSize: 13, fontWeight: active ? "600" : "500", color: active ? c.onInk : c.ink2, maxWidth: 150 }]}>
           {label}
         </Text>
-      </Pressable>
+      </ScalePressable>
     );
   };
   return (
@@ -309,7 +313,8 @@ function ProjectStrip({
       contentContainerStyle={{ gap: space.s, paddingHorizontal: aside ? space.m : space.xl, paddingTop: space.xs, paddingBottom: space.s }}
     >
       {consoleTarget && onOpenConsole ? (
-        <Pressable
+        <ScalePressable
+          scaleTo={0.95}
           accessibilityRole="button"
           accessibilityLabel={t("manageComputer", { name: consoleTarget.name })}
           onPress={() => { void Haptics.selectionAsync(); onOpenConsole(consoleTarget.id); }}
@@ -329,7 +334,7 @@ function ProjectStrip({
           <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={[type.note, { fontSize: 13, fontWeight: "600", color: c.ink }]}>
             {t("desktopConsole")}
           </Text>
-        </Pressable>
+        </ScalePressable>
       ) : null}
       {projects.length >= 2 ? pill(null, t("allProjects")) : null}
       {projects.length >= 2 ? projects.map((p) => pill(p.id, p.label, p.isTemp)) : null}
@@ -778,17 +783,17 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
         <View style={{ flex: 1, backgroundColor: aside ? c.rail : c.plate, paddingLeft: left, paddingRight: right }}>
         <TopEdge aside={aside} words={selecting}>
           {selecting ? (
-            <View style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: space.m, paddingHorizontal: GUTTER }}>
+            <SoftEnter key="select-bar" style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: space.m, paddingHorizontal: GUTTER }}>
               <GlassButton name="close" label={t("cancel")} onPress={exitSelect} />
               <Text numberOfLines={1} style={[type.lead, { color: c.ink, flex: 1 }]}>{t("selectedCount", { count: selectedRows.length })}</Text>
               {list.length > 0 ? (
                 <Glass interactive low style={{ height: TAP, borderRadius: TAP / 2 }}>
-                  <Pressable accessibilityRole="button" onPress={toggleAll} style={({ pressed }) => ({ height: TAP, paddingHorizontal: space.l, alignItems: "center", justifyContent: "center", opacity: pressed ? 0.7 : 1 })}>
+                  <ScalePressable scaleTo={0.95} accessibilityRole="button" onPress={toggleAll} style={({ pressed }) => ({ height: TAP, paddingHorizontal: space.l, alignItems: "center", justifyContent: "center", opacity: pressed ? 0.78 : 1 })}>
                     <Text style={[type.label, { color: c.ink }]}>{t(allPicked ? "deselectAll" : "selectAll")}</Text>
-                  </Pressable>
+                  </ScalePressable>
                 </Glass>
               ) : null}
-            </View>
+            </SoftEnter>
           ) : (
             <>
               <Places
@@ -834,11 +839,13 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
                   />
                 ) : null}
                 {waiting.length && !selecting ? (
-                  <View style={{ marginHorizontal: aside ? space.s : GUTTER, marginTop: space.xs, marginBottom: space.m, borderRadius: radius.l, borderCurve: "continuous", overflow: "hidden", backgroundColor: c.signalWash }}>
-                    {waiting.map(({ machineId, sessionId, session, what }, index) => (
-                      <WaitingItem key={sessionId} first={index === 0} title={session?.title ?? ""} where={noteOf(machineId, session)} waiting={what} onPress={() => show(pathOf(machineId, sessionId))} />
-                    ))}
-                  </View>
+                  <SoftEnter duration={180}>
+                    <View style={{ marginHorizontal: aside ? space.s : GUTTER, marginTop: space.xs, marginBottom: space.m, borderRadius: radius.l, borderCurve: "continuous", overflow: "hidden", backgroundColor: c.signalWash }}>
+                      {waiting.map(({ machineId, sessionId, session, what }, index) => (
+                        <WaitingItem key={sessionId} first={index === 0} title={session?.title ?? ""} where={noteOf(machineId, session)} waiting={what} onPress={() => show(pathOf(machineId, sessionId))} />
+                      ))}
+                    </View>
+                  </SoftEnter>
                 ) : null}
               </>
             )}
@@ -898,7 +905,7 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
           />
           <Foot onSize={setFoot}>
             {selecting ? (
-              <View style={{ flexDirection: "row", gap: space.s }}>
+              <SoftEnter key="batch-foot" style={{ flexDirection: "row", gap: space.s }}>
                 {archivableSelected.length > 0 ? (
                   <Button
                     icon="archive"
@@ -918,7 +925,7 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
                   onPress={() => setSheet("removeBatch")}
                   style={{ flex: 1 }}
                 />
-              </View>
+              </SoftEnter>
             ) : (
               <View style={{ flexDirection: "row", gap: space.s + 2 }}>
                 {searching ? (

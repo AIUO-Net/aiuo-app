@@ -13,6 +13,7 @@ import { mono, radius, space, type, useTheme } from "@/theme";
 import { Button, Empty, Group, HAIR, IconButton, Row, Segmented } from "./controls";
 import { Icon } from "./Icon";
 import { CopyButton } from "./Markdown";
+import { RotatingChevron, SoftEnter } from "./motion";
 import { Sheet } from "./Sheet";
 import { Running } from "./Signs";
 import { toast } from "./toast";
@@ -189,6 +190,7 @@ export function WorkspaceSheet({
       </View>
 
       {tab === "changes" ? (
+        <SoftEnter key="changes" style={{ flex: 1 }}>
         <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: space.l, gap: space.m }}>
           {context?.todos && context.todos.total > 0 ? (
             <Group title={`${t("todosTitle")} (${context.todos.done}/${context.todos.total})`}>
@@ -234,9 +236,9 @@ export function WorkspaceSheet({
                         {file.deletions > 0 ? <Text style={{ fontFamily: mono, fontSize: 11.5, fontWeight: "600", color: c.danger }}>{`−${file.deletions}`}</Text> : null}
                       </View>
                       {expandable ? (
-                        <View style={{ transform: [{ rotate: isOpen ? "180deg" : "0deg" }] }}>
+                        <RotatingChevron open={isOpen}>
                           <Icon name="down" size={13} color={c.ink3} />
-                        </View>
+                        </RotatingChevron>
                       ) : null}
                     </Pressable>
                     {isOpen ? (
@@ -272,8 +274,10 @@ export function WorkspaceSheet({
             </View>
           )}
         </ScrollView>
+        </SoftEnter>
       ) : tab === "files" ? (
-        preview ? (
+        <SoftEnter key={preview ? `file:${preview.path}` : `dir:${relPath}`} style={{ flex: 1 }}>
+        {preview ? (
           <View style={{ flex: 1, paddingHorizontal: space.xl, gap: space.s }}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: space.s }}>
               <IconButton name="back" label={t("back")} size={18} box={36} onPress={() => setPreview(null)} />
@@ -335,8 +339,10 @@ export function WorkspaceSheet({
               })
             )}
           </ScrollView>
-        )
+        )}
+        </SoftEnter>
       ) : (
+        <SoftEnter key="control" style={{ flex: 1 }}>
         <ScrollView style={{ flex: 1 }} contentContainerStyle={{ gap: space.xl, paddingBottom: space.l }}>
           {canConfigure ? (
             <View style={{ paddingHorizontal: space.xl, gap: space.s }}>
@@ -391,6 +397,7 @@ export function WorkspaceSheet({
             />
           </View>
         </ScrollView>
+        </SoftEnter>
       )}
     </Sheet>
   );

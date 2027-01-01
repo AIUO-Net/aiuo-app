@@ -1,6 +1,6 @@
 import { useImperativeHandle, useMemo, useRef, useState, type ReactElement, type Ref } from "react";
 import { FlatList, Linking, Pressable, Text, View, useWindowDimensions, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
-import Animated, { ZoomOut, withTiming } from "react-native-reanimated";
+import Animated, { FadeIn, FadeOut, ZoomOut, withTiming } from "react-native-reanimated";
 
 import { t } from "@/i18n";
 import type { HostedSearch, RichAttachment, RichMessage } from "@/machines/messages";
@@ -12,6 +12,7 @@ import { GlassButton, HAIR, IconButton } from "./controls";
 import { Icon } from "./Icon";
 import { ResolvedImage } from "./ImageViewer";
 import { CopyButton, Markdown } from "./Markdown";
+import { RotatingChevron } from "./motion";
 import { GUTTER, column, underBars } from "./Screen";
 import { Running } from "./Signs";
 import { toolIcon, toolWord } from "./tool-copy";
@@ -132,10 +133,10 @@ function Bubble({ text, message, faint, onReuse }: { text: string; message?: Ric
         </Pressable>
       ) : null}
       {showActions && display.trim() ? (
-        <View style={{ flexDirection: "row", alignItems: "center", marginRight: -space.xs, marginBottom: -space.xs }}>
+        <Animated.View entering={FadeIn.duration(140)} exiting={FadeOut.duration(100)} style={{ flexDirection: "row", alignItems: "center", marginRight: -space.xs, marginBottom: -space.xs }}>
           {onReuse ? <IconButton name="compose" label={t("reusePrompt")} size={15} color={c.ink2} onPress={() => { setShowActions(false); onReuse(display); }} /> : null}
           <CopyButton text={display} size={15} />
-        </View>
+        </Animated.View>
       ) : null}
     </View>
   );
@@ -164,9 +165,9 @@ function ThinkingCard({ text, live = false }: { text: string; live?: boolean }) 
         {!open && excerpt ? (
           <Text numberOfLines={1} style={[type.note, { color: c.ink3, flex: 1 }]}>{excerpt}</Text>
         ) : <View style={{ flex: 1 }} />}
-        <View style={{ transform: [{ rotate: open ? "180deg" : "0deg" }] }}>
+        <RotatingChevron open={open}>
           <Icon name="down" size={14} color={c.ink3} />
-        </View>
+        </RotatingChevron>
       </Pressable>
       {open ? (
         <View style={{ borderLeftWidth: 1.5, borderLeftColor: c.line, marginLeft: 7, paddingLeft: space.m, paddingVertical: space.xs }}>
@@ -367,7 +368,7 @@ function Steps({ block, open, toggle }: { block: Extract<Block, { kind: "steps" 
         <Text style={[type.label, { color: c.ink2 }]}>{t("steps", { count: block.tools })}</Text>
         {duration ? <Text style={[type.note, { color: c.ink3, fontVariant: ["tabular-nums"] }]}>{duration}</Text> : null}
         {failed ? <Text style={[type.label, { color: c.danger }]}>{failed}</Text> : null}
-        <View style={{ transform: [{ rotate: open ? "180deg" : "0deg" }] }}><Icon name="down" size={14} color={c.ink3} /></View>
+        <RotatingChevron open={open}><Icon name="down" size={14} color={c.ink3} /></RotatingChevron>
       </Pressable>
       {open ? (
         <View style={{ borderLeftWidth: 1.5, borderLeftColor: c.line, marginLeft: 7, paddingLeft: space.m + 2, gap: space.s, paddingVertical: space.xs }}>

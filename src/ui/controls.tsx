@@ -1,13 +1,14 @@
 import * as Haptics from "expo-haptics";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, Platform, Pressable, StyleSheet, Switch, Text, TextInput, View, type StyleProp, type TextInputInstance, type TextInputProps, type ViewStyle } from "react-native";
-import Animated, { useAnimatedStyle, useReducedMotion, withTiming } from "react-native-reanimated";
+import Animated, { useAnimatedStyle, useReducedMotion, withSpring } from "react-native-reanimated";
 
 import { t } from "@/i18n";
 import { TAP, palettes, radius, space, type, useTheme } from "@/theme";
 
 import { GLASS, Glass } from "./Glass";
 import { Icon, type IconName } from "./Icon";
+import { SLIDE_SPRING, usePressScale } from "./motion";
 
 export const HAIR = StyleSheet.hairlineWidth;
 
@@ -25,12 +26,13 @@ export function IconButton({ name, label, onPress, disabled, color, size = 22, b
   name: IconName; label: string; onPress(): void; disabled?: boolean | undefined; color?: string; size?: number; box?: number; /** On glass, which answers the finger itself. */ bare?: boolean;
 }) {
   const { c } = useTheme();
+  const { animatedStyle, onPressIn, onPressOut } = usePressScale(0.88, Boolean(disabled));
   return (
     <Pressable
-      accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: Boolean(disabled) }} disabled={disabled} onPress={onPress} hitSlop={Math.max(0, (TAP - box) / 2)}
+      accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: Boolean(disabled) }} disabled={disabled} onPress={onPress} onPressIn={onPressIn} onPressOut={onPressOut} hitSlop={Math.max(0, (TAP - box) / 2)}
       style={({ pressed }) => ({ width: box, height: box, borderRadius: box / 2, alignItems: "center", justifyContent: "center", backgroundColor: pressed && !(bare && GLASS) ? c.fill : undefined })}
     >
-      <View style={{ opacity: disabled ? 0.35 : 1 }}><Icon name={name} size={size} color={color ?? c.ink} /></View>
+      <Animated.View style={[{ opacity: disabled ? 0.35 : 1 }, animatedStyle]}><Icon name={name} size={size} color={color ?? c.ink} /></Animated.View>
     </Pressable>
   );
 }
@@ -54,17 +56,20 @@ export function Button({ label, onPress, kind = "secondary", icon, busy, disable
   /** Out of use it is grey like the rest, never see-through: it may float over content. */
   const idle = off && !busy;
   const ink = idle ? c.ink3 : kind === "primary" || kind === "danger" ? c.onInk : c.ink;
+  const { animatedStyle, onPressIn, onPressOut } = usePressScale(0.97, off);
   return (
-    <Pressable
-      accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: off, busy: Boolean(busy) }} disabled={off} onPress={onPress}
-      style={({ pressed }) => [{
-        minHeight: 50, paddingHorizontal: space.l, paddingVertical: space.m, borderRadius: 16, borderCurve: "continuous", flexDirection: "row", gap: space.s, alignItems: "center", justifyContent: "center",
-        backgroundColor: kind === "plain" ? undefined : idle || kind === "secondary" ? c.fill : kind === "danger" ? c.danger : c.ink, opacity: pressed ? 0.7 : 1,
-      }, style]}
-    >
-      {busy ? <ActivityIndicator size="small" color={ink} /> : icon ? <Icon name={icon} size={19} color={ink} /> : null}
-      <Text style={[type.row, { color: ink, fontWeight: "600", flexShrink: 1, textAlign: "center" }]}>{label}</Text>
-    </Pressable>
+    <Animated.View style={[style, animatedStyle]}>
+      <Pressable
+        accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: off, busy: Boolean(busy) }} disabled={off} onPress={onPress} onPressIn={onPressIn} onPressOut={onPressOut}
+        style={({ pressed }) => ({
+          minHeight: 50, paddingHorizontal: space.l, paddingVertical: space.m, borderRadius: 16, borderCurve: "continuous", flexDirection: "row", gap: space.s, alignItems: "center", justifyContent: "center",
+          backgroundColor: kind === "plain" ? undefined : idle || kind === "secondary" ? c.fill : kind === "danger" ? c.danger : c.ink, opacity: pressed ? 0.84 : 1,
+        })}
+      >
+        {busy ? <ActivityIndicator size="small" color={ink} /> : icon ? <Icon name={icon} size={19} color={ink} /> : null}
+        <Text style={[type.row, { color: ink, fontWeight: "600", flexShrink: 1, textAlign: "center" }]}>{label}</Text>
+      </Pressable>
+    </Animated.View>
   );
 }
 
@@ -159,7 +164,7 @@ export function Segmented<T extends string>({ label, options, value, onChange }:
   const [width, setWidth] = useState(0);
   const step = (width - 6) / options.length;
   const at = Math.max(0, options.findIndex((option) => option.value === value));
-  const thumb = useAnimatedStyle(() => ({ transform: [{ translateX: withTiming(at * step, { duration: still ? 0 : 200 }) }] }));
+  const thumb = useAnimatedStyle(() => ({ transform: [{ translateX: still ? at * step : withSpring(at * step, SLIDE_SPRING) }] }));
   return (
     <View accessibilityRole="radiogroup" accessibilityLabel={label} onLayout={({ nativeEvent }) => setWidth(nativeEvent.layout.width)} style={{ flexDirection: "row", padding: 3, borderRadius: radius.m + 1, borderCurve: "continuous", backgroundColor: c.fill }}>
       {width ? <Animated.View style={[{ position: "absolute", left: 3, top: 3, bottom: 3, width: step, borderRadius: radius.m - 2, borderCurve: "continuous", backgroundColor: dark ? c.pressed : c.surface, boxShadow: "0 1px 3px rgba(0,0,0,0.12)" }, thumb]} /> : null}

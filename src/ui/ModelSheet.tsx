@@ -1,13 +1,14 @@
 import * as Haptics from "expo-haptics";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, FlatList, PanResponder, Text, View } from "react-native";
-import Animated, { useAnimatedStyle, useReducedMotion, withTiming } from "react-native-reanimated";
+import Animated, { useAnimatedStyle, useReducedMotion, withSpring, withTiming } from "react-native-reanimated";
 
 import { t } from "@/i18n";
 import { makerOf } from "@/models/makers";
 import { radius, space, type, useTheme } from "@/theme";
 
 import { Button, Empty, HAIR, Row, Search } from "./controls";
+import { SLIDE_SPRING } from "./motion";
 import { ServiceMark } from "./ServiceMark";
 import { Sheet } from "./Sheet";
 
@@ -99,7 +100,7 @@ export function Levels({ levels, value, onChange }: { levels: readonly string[];
     const scale = pressed && !dragging ? 0.96 : 1;
     return {
       transform: [
-        { translateX: still || dragging ? x : withTiming(x, { duration: 180 }) },
+        { translateX: still || dragging ? x : withSpring(x, SLIDE_SPRING) },
         { scale: still ? 1 : withTiming(scale, { duration: 100 }) },
       ],
     };

@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { BackHandler, Keyboard, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import { KeyboardAvoidingView, useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
-import Animated, { Easing, interpolate, runOnJS, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from "react-native-reanimated";
+import Animated, { Easing, interpolate, runOnJS, useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { t } from "@/i18n";
@@ -11,9 +11,9 @@ import { space, type, useTheme } from "@/theme";
 
 import { Button, IconButton } from "./controls";
 import { GlassPanel } from "./Glass";
+import { SHEET_SPRING } from "./motion";
 
 const EDGE = space.s;
-const SLIDE = Easing.bezier(0.32, 0.72, 0, 1);
 
 /**
  * Choices and short forms over the current screen: a panel of glass that hangs
@@ -39,8 +39,12 @@ export function Sheet({ open, title, note, onClose, children, tall, keepKeyboard
   if (open && !shown) setShown(true);
 
   useEffect(() => {
-    if (open) { pulled.value = 0; away.value = withTiming(0, { duration: still ? 0 : 380, easing: SLIDE }); }
-    else away.value = withTiming(1, { duration: still ? 0 : 220, easing: Easing.in(Easing.quad) }, (finished) => { if (finished) runOnJS(setShown)(false); });
+    if (open) {
+      pulled.value = 0;
+      away.value = still ? 0 : withSpring(0, SHEET_SPRING);
+    } else {
+      away.value = withTiming(1, { duration: still ? 0 : 190, easing: Easing.in(Easing.cubic) }, (finished) => { if (finished) runOnJS(setShown)(false); });
+    }
   }, [away, open, pulled, still]);
   // The field behind it no longer needs the keyboard, unless this sheet opens one of its own.
   useLayoutEffect(() => { if (open && !keepKeyboard) Keyboard.dismiss(); }, [keepKeyboard, open]);
@@ -61,11 +65,14 @@ export function Sheet({ open, title, note, onClose, children, tall, keepKeyboard
     onDeactivate: ({ translationY, velocityY }) => {
       "worklet";
       if (translationY > 90 || velocityY > 800) runOnJS(onClose)();
-      else pulled.value = withTiming(0, { duration: 220, easing: SLIDE });
+      else pulled.value = withSpring(0, SHEET_SPRING);
     },
   });
 
-  const scrim = useAnimatedStyle(() => ({ opacity: 1 - away.value }));
+  const scrim = useAnimatedStyle(() => {
+    const dragFade = size.value > 0 ? Math.max(0.15, 1 - (pulled.value / size.value) * 0.85) : 1;
+    return { opacity: (1 - away.value) * dragFade };
+  });
   const panel = useAnimatedStyle(() => ({ transform: [{ translateY: pulled.value + away.value * size.value }] }));
   const hang = useAnimatedStyle(() => ({ paddingBottom: EDGE + interpolate(keyboard.progress.value, [0, 1], [lift, 0]) }));
   const rest = useAnimatedStyle(() => ({ height: interpolate(keyboard.progress.value, [0, 1], [lift ? space.m : Math.max(insets.bottom - EDGE, space.m), space.s]) }));

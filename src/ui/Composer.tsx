@@ -10,6 +10,7 @@ import { radius, space, type, useTheme } from "@/theme";
 import { useFieldLook } from "./controls";
 import { Fade, GLASS, GlassPanel } from "./Glass";
 import { Icon, type IconName } from "./Icon";
+import { usePressScale } from "./motion";
 import { GUTTER, column, useBarInset, useLow, useRest } from "./Screen";
 
 /** The height of one line at the bottom, whatever it holds: a composer at rest, a search field, the way to a new conversation. */
@@ -53,30 +54,36 @@ export function Dock({ children, dense, onSize }: { children: ReactNode; dense?:
 export function Choice({ mark, label, badge, name, onPress, disabled, readOnly, short }: { mark: ReactNode | null; label: string; badge?: string; name: string; onPress?(): void; disabled?: boolean; readOnly?: boolean; short?: boolean }) {
   const { c } = useTheme();
   const inactive = Boolean(disabled || readOnly || !onPress);
+  const { animatedStyle, onPressIn, onPressOut } = usePressScale(0.96, inactive);
   return (
-    <Pressable accessibilityRole={readOnly ? "text" : "button"} accessibilityLabel={[name, label, badge].filter(Boolean).join("，")} accessibilityState={{ disabled: inactive }} disabled={inactive} onPress={onPress} hitSlop={{ top: 6, bottom: 6 }}
-      style={({ pressed }) => ({
-        flexDirection: "row", alignItems: "center", gap: 6, height: 34, paddingLeft: 10, paddingRight: readOnly ? 10 : 8,
-        borderRadius: 17, flexShrink: 1, backgroundColor: c.fill, opacity: disabled && !readOnly ? 0.45 : pressed && !inactive ? 0.72 : 1,
-      })}>
-      {mark}
-      {short && mark ? null : <Text numberOfLines={1} ellipsizeMode="middle" maxFontSizeMultiplier={1.35} style={[type.note, { color: c.ink, fontSize: 13.5, lineHeight: 18, fontWeight: "500", flexShrink: 1 }]}>{label}</Text>}
-      {badge ? (
-        <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={{ fontSize: 12.5, lineHeight: 17, color: c.ink2, fontWeight: "500" }}>{`· ${badge}`}</Text>
-      ) : null}
-      {readOnly ? null : <Icon name="down" size={13} color={c.ink3} />}
-    </Pressable>
+    <Animated.View style={[{ flexShrink: 1 }, animatedStyle]}>
+      <Pressable accessibilityRole={readOnly ? "text" : "button"} accessibilityLabel={[name, label, badge].filter(Boolean).join("，")} accessibilityState={{ disabled: inactive }} disabled={inactive} onPress={onPress} onPressIn={onPressIn} onPressOut={onPressOut} hitSlop={{ top: 6, bottom: 6 }}
+        style={({ pressed }) => ({
+          flexDirection: "row", alignItems: "center", gap: 6, height: 34, paddingLeft: 10, paddingRight: readOnly ? 10 : 8,
+          borderRadius: 17, flexShrink: 1, backgroundColor: c.fill, opacity: disabled && !readOnly ? 0.45 : pressed && !inactive ? 0.78 : 1,
+        })}>
+        {mark}
+        {short && mark ? null : <Text numberOfLines={1} ellipsizeMode="middle" maxFontSizeMultiplier={1.35} style={[type.note, { color: c.ink, fontSize: 13.5, lineHeight: 18, fontWeight: "500", flexShrink: 1 }]}>{label}</Text>}
+        {badge ? (
+          <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={{ fontSize: 12.5, lineHeight: 17, color: c.ink2, fontWeight: "500" }}>{`· ${badge}`}</Text>
+        ) : null}
+        {readOnly ? null : <Icon name="down" size={13} color={c.ink3} />}
+      </Pressable>
+    </Animated.View>
   );
 }
 
 function RoundButton({ icon, label, onPress, disabled, quiet }: { icon: IconName | "stop"; label: string; onPress(): void; disabled?: boolean; quiet?: boolean }) {
   const { c } = useTheme();
   const ink = disabled ? c.ink3 : quiet ? c.ink : c.onInk;
+  const { animatedStyle, onPressIn, onPressOut } = usePressScale(0.88, Boolean(disabled));
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: Boolean(disabled) }} disabled={disabled} onPress={onPress} hitSlop={6}
-      style={({ pressed }) => ({ width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center", backgroundColor: quiet || disabled ? c.fill : c.ink, opacity: pressed ? 0.72 : 1 })}>
-      {icon === "stop" ? <View style={{ width: 11, height: 11, borderRadius: 2.5, backgroundColor: ink }} /> : <Icon name={icon} size={19} color={ink} weight={2.3} />}
-    </Pressable>
+    <Animated.View style={animatedStyle}>
+      <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: Boolean(disabled) }} disabled={disabled} onPress={onPress} onPressIn={onPressIn} onPressOut={onPressOut} hitSlop={6}
+        style={({ pressed }) => ({ width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center", backgroundColor: quiet || disabled ? c.fill : c.ink, opacity: pressed ? 0.8 : 1 })}>
+        {icon === "stop" ? <View style={{ width: 11, height: 11, borderRadius: 2.5, backgroundColor: ink }} /> : <Icon name={icon} size={19} color={ink} weight={2.3} />}
+      </Pressable>
+    </Animated.View>
   );
 }
 

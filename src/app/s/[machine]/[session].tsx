@@ -1,7 +1,7 @@
 import * as Haptics from "expo-haptics";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Linking, Pressable, Text, View } from "react-native";
+import { ActivityIndicator, Linking, Text, View } from "react-native";
 
 import { errorText, t } from "@/i18n";
 import { takeOver } from "@/lib/handoff";
@@ -20,6 +20,7 @@ import { Decision, canDecide } from "@/ui/Decision";
 import { Icon } from "@/ui/Icon";
 import { MediaProvider } from "@/ui/ImageViewer";
 import { Levels, ModelSheet, levelName } from "@/ui/ModelSheet";
+import { ScalePressable } from "@/ui/motion";
 import { Notice } from "@/ui/Notice";
 import { troubleText } from "@/ui/Places";
 import { ProjectPickerSheet } from "@/ui/ProjectPickerSheet";
@@ -245,7 +246,8 @@ function Talk({ link, machine, sessionId }: { link: MachineLink; machine: Machin
                   <Choice short={short} readOnly mark={maker ? <ServiceMark id={maker} size={15} color={c.ink2} /> : null} name={t("model")} label={view.modelLabel} />
                 ) : null}
                 {online && session ? (
-                  <Pressable
+                  <ScalePressable
+                    scaleTo={0.9}
                     accessibilityRole="button"
                     accessibilityLabel={t("workspaceTitle")}
                     onPress={() => { void Haptics.selectionAsync(); setSheet("workspace"); }}
@@ -257,11 +259,11 @@ function Talk({ link, machine, sessionId }: { link: MachineLink; machine: Machin
                       alignItems: "center",
                       justifyContent: "center",
                       backgroundColor: c.fill,
-                      opacity: pressed ? 0.72 : 1,
+                      opacity: pressed ? 0.78 : 1,
                     })}
                   >
                     <Icon name="sliders" size={15} color={c.ink2} />
-                  </Pressable>
+                  </ScalePressable>
                 ) : null}
               </>
             )}

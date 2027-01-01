@@ -1,12 +1,14 @@
 import * as Haptics from "expo-haptics";
 import { useEffect } from "react";
-import { AccessibilityInfo, Pressable, Text, View } from "react-native";
-import Animated, { FadeInUp, FadeOutUp } from "react-native-reanimated";
+import { AccessibilityInfo, Text, View } from "react-native";
+import Animated, { FadeInUp, FadeOutUp, useReducedMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { createStore } from "@/lib/store";
 import { useStore } from "@/lib/use-store";
 import { TAP, radius, space, type, useTheme } from "@/theme";
+
+import { CRISP_EASE, ScalePressable } from "./motion";
 
 export type ToastAction = { label: string; onPress(): void };
 type ToastEntry = { id: number; text: string; action?: ToastAction; duration: number };
@@ -24,6 +26,7 @@ export function toast(text: string, options?: { action?: ToastAction; duration?:
 export function ToastHost() {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
+  const still = useReducedMotion();
   const current = useStore(message);
   useEffect(() => {
     if (!current) return;
@@ -39,14 +42,14 @@ export function ToastHost() {
   };
   return (
     <View pointerEvents="box-none" style={{ position: "absolute", left: space.xl, right: space.xl, top: insets.top + TAP + space.xl, alignItems: "center", zIndex: 10 }}>
-      <Animated.View key={current.id} entering={FadeInUp.duration(180)} exiting={FadeOutUp.duration(140)}
+      <Animated.View key={current.id} entering={still ? undefined : FadeInUp.duration(200).easing(CRISP_EASE)} exiting={still ? undefined : FadeOutUp.duration(140)}
         style={{ backgroundColor: c.ink, borderRadius: radius.l, borderCurve: "continuous", paddingLeft: space.l, paddingRight: current.action ? space.s : space.l, paddingVertical: current.action ? space.s : space.m, maxWidth: 480, flexDirection: "row", alignItems: "center", gap: space.m }}>
         <Text style={[type.note, { color: c.onInk, fontSize: 14, lineHeight: 20, flexShrink: 1 }]}>{current.text}</Text>
         {current.action ? (
-          <Pressable accessibilityRole="button" accessibilityLabel={current.action.label} onPress={runAction} hitSlop={8}
+          <ScalePressable scaleTo={0.94} accessibilityRole="button" accessibilityLabel={current.action.label} onPress={runAction} hitSlop={8}
             style={({ pressed }) => ({ paddingHorizontal: space.m, paddingVertical: 6, borderRadius: radius.m, backgroundColor: pressed ? `${c.onInk}2E` : `${c.onInk}1F` })}>
             <Text style={[type.label, { color: c.onInk, fontSize: 13 }]}>{current.action.label}</Text>
-          </Pressable>
+          </ScalePressable>
         ) : null}
       </Animated.View>
     </View>

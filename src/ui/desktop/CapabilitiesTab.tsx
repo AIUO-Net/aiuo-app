@@ -1,6 +1,6 @@
 import * as Haptics from "expo-haptics";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
+import { ActivityIndicator, RefreshControl, ScrollView, Text, View } from "react-native";
 
 import { errorText, t } from "@/i18n";
 import type { MachineLink } from "@/machines/link";
@@ -8,6 +8,7 @@ import { errorCode } from "@/machines/remote-conversation";
 import { serviceAt } from "@/models/makers";
 import { space, type, useTheme } from "@/theme";
 import { Empty, Group, IconButton, Row, Toggle } from "@/ui/controls";
+import { ScalePressable, SoftEnter } from "@/ui/motion";
 import { column, underBars } from "@/ui/Screen";
 import { ServiceMark } from "@/ui/ServiceMark";
 import { toast } from "@/ui/toast";
@@ -201,8 +202,9 @@ export function CapabilitiesTab({ link, top, bottom }: { link: MachineLink; top:
         {tabs.map((id) => {
           const active = id === tab;
           return (
-            <Pressable
+            <ScalePressable
               key={id}
+              scaleTo={0.95}
               accessibilityRole="button"
               accessibilityState={{ selected: active }}
               onPress={() => { void Haptics.selectionAsync(); setTab(id); }}
@@ -216,11 +218,12 @@ export function CapabilitiesTab({ link, top, bottom }: { link: MachineLink; top:
               }}
             >
               <Text style={[type.label, { color: active ? c.onInk : c.ink2 }]}>{tabLabel(id)}</Text>
-            </Pressable>
+            </ScalePressable>
           );
         })}
       </ScrollView>
 
+      <SoftEnter key={tab}>
       {tab === "providers" ? (
         providers === null ? <ActivityIndicator color={c.ink3} style={{ padding: space.xxl }} /> : !providers.length ? <Empty icon="agent" text={t("noItems")} /> : (
           <Group>
@@ -349,6 +352,7 @@ export function CapabilitiesTab({ link, top, bottom }: { link: MachineLink; top:
           </Group>
         )
       ) : null}
+      </SoftEnter>
     </ScrollView>
   );
 }

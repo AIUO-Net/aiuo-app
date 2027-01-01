@@ -23,6 +23,7 @@ import { SystemTab } from "@/ui/desktop/SystemTab";
 import { TasksTab } from "@/ui/desktop/TasksTab";
 import { Icon, type IconName } from "@/ui/Icon";
 import { ModelSheet } from "@/ui/ModelSheet";
+import { ScalePressable, SoftEnter } from "@/ui/motion";
 import { STATUS_COPY, troubleText } from "@/ui/Places";
 import { RenameSheet } from "@/ui/RenameSheet";
 import { Bar, Screen, column, underBars, useBarInset, useLeave } from "@/ui/Screen";
@@ -236,8 +237,9 @@ function Details({ machine, link, first, initialTab }: { machine: Machine; link:
               {availableTabs.map((id) => {
                 const active = id === tab;
                 return (
-                  <Pressable
+                  <ScalePressable
                     key={id}
+                    scaleTo={0.95}
                     accessibilityRole="tab"
                     accessibilityState={{ selected: active }}
                     onPress={() => { void Haptics.selectionAsync(); setTab(id); }}
@@ -251,7 +253,7 @@ function Details({ machine, link, first, initialTab }: { machine: Machine; link:
                     }}
                   >
                     <Text style={[type.label, { color: active ? c.onInk : c.ink2 }]}>{tabLabel(id)}</Text>
-                  </Pressable>
+                  </ScalePressable>
                 );
               })}
             </ScrollView>
@@ -259,6 +261,7 @@ function Details({ machine, link, first, initialTab }: { machine: Machine; link:
         ) : null}
 
         {tab === "overview" ? (
+          <SoftEnter key="overview" style={{ flex: 1 }}>
           <ScrollView
             {...underBars(contentTop, insets.bottom)}
             refreshControl={online ? <RefreshControl refreshing={pulling} onRefresh={() => void loadOverview()} progressViewOffset={contentTop} tintColor={c.ink3} /> : undefined}
@@ -350,14 +353,15 @@ function Details({ machine, link, first, initialTab }: { machine: Machine; link:
               <Row danger last title={t("removeMachine")} onPress={() => setSheet("remove")} />
             </Group>
           </ScrollView>
+          </SoftEnter>
         ) : tab === "projects" ? (
-          <ProjectsTab link={link} top={contentTop} bottom={insets.bottom} />
+          <SoftEnter key="projects" style={{ flex: 1 }}><ProjectsTab link={link} top={contentTop} bottom={insets.bottom} /></SoftEnter>
         ) : tab === "tasks" ? (
-          <TasksTab link={link} top={contentTop} bottom={insets.bottom} />
+          <SoftEnter key="tasks" style={{ flex: 1 }}><TasksTab link={link} top={contentTop} bottom={insets.bottom} /></SoftEnter>
         ) : tab === "capabilities" ? (
-          <CapabilitiesTab link={link} top={contentTop} bottom={insets.bottom} />
+          <SoftEnter key="capabilities" style={{ flex: 1 }}><CapabilitiesTab link={link} top={contentTop} bottom={insets.bottom} /></SoftEnter>
         ) : (
-          <SystemTab link={link} top={contentTop} bottom={insets.bottom} />
+          <SoftEnter key="system" style={{ flex: 1 }}><SystemTab link={link} top={contentTop} bottom={insets.bottom} /></SoftEnter>
         )}
       </Screen>
 

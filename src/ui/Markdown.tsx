@@ -11,6 +11,7 @@ import { HAIR, IconButton } from "./controls";
 import { Icon } from "./Icon";
 import { ResolvedImage } from "./ImageViewer";
 import { MathBlock, MathInline } from "./MathView";
+import { RotatingChevron } from "./motion";
 
 type ParagraphPiece =
   | { kind: "inline"; items: Inline[] }
@@ -207,9 +208,9 @@ function DetailsBlock({ block, compact }: { block: Extract<MdBlock, { kind: "det
           opacity: pressed ? 0.65 : 1,
         })}
       >
-        <View style={{ transform: [{ rotate: open ? "0deg" : "-90deg" }] }}>
+        <RotatingChevron open={open} closedDeg={-90} openDeg={0}>
           <Icon name="down" size={14} color={c.ink2} />
-        </View>
+        </RotatingChevron>
         <Text style={[type.row, { color: c.ink, fontSize: 15, flex: 1 }]}>
           <Spans items={block.summary} />
         </Text>
