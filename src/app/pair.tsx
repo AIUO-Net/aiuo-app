@@ -4,7 +4,7 @@ import * as Haptics from "expo-haptics";
 import { useLocalSearchParams } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Linking, Pressable, ScrollView, Text, View, useWindowDimensions } from "react-native";
+import { ActivityIndicator, AppState, Linking, Pressable, ScrollView, Text, View, useWindowDimensions } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import Svg, { Defs, Mask, Path, Rect } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -25,7 +25,7 @@ import { Bar, GUTTER, Screen, column, useLeave, useRest } from "@/ui/Screen";
 import { toast } from "@/ui/toast";
 
 type Phase =
-  | { kind: "scan"; problem?: string }
+  | { kind: "scan"; problem?: string; unreachable?: boolean }
   /** A link opened the app; pairing with an unknown computer needs a yes. `busy` once it was given. */
   | { kind: "confirm"; pairing: NativePairing; busy?: boolean }
   | { kind: "pairing" }
@@ -113,6 +113,16 @@ function Pair({ link }: { link: string | undefined }) {
     if (!permission.granted && permission.canAskAgain) void ask();
   }, [ask, permission]);
 
+  // Returning from system settings after granting network access lets the camera retry the same code.
+  const unreachable = phase.kind === "scan" && Boolean(phase.unreachable);
+  useEffect(() => {
+    if (!unreachable) return;
+    const sub = AppState.addEventListener("change", (next) => {
+      if (next === "active") refused.current = null;
+    });
+    return () => sub.remove();
+  }, [unreachable]);
+
   const pair = async (pairing: NativePairing) => {
     if (working.current) return;
     working.current = true;
@@ -131,7 +141,11 @@ function Pair({ link }: { link: string | undefined }) {
       const why = pairFailure(error);
       // The code and the token are never part of these errors.
       if (why === "failed") console.warn("pairing failed", error);
-      setPhase({ kind: "scan", problem: why === "unreachable" ? t("pairUnreachable", { address: addressOf(pairing) }) : t(why === "failed" ? "pairFailed" : why === "expired" || isExpired(pairing) ? "pairExpired" : "pairRefused") });
+      setPhase({
+        kind: "scan",
+        problem: why === "unreachable" ? t("pairUnreachable", { address: addressOf(pairing) }) : t(why === "failed" ? "pairFailed" : why === "expired" || isExpired(pairing) ? "pairExpired" : "pairRefused"),
+        ...(why === "unreachable" ? { unreachable: true } : {}),
+      });
     } finally {
       working.current = false;
     }
@@ -183,10 +197,10 @@ function Pair({ link }: { link: string | undefined }) {
             <Text accessibilityRole="header" accessibilityLiveRegion="polite" style={[type.lead, { color: problem ? c.danger : c.ink }]}>
               {problem ?? t(pairing ? "pairing" : denied ? "cameraDenied" : "scanHint")}
             </Text>
-            <Text style={[type.note, { color: c.ink2, fontSize: 14, lineHeight: 20 }]}>{t("pairPath")}</Text>
+            <Text style={[type.note, { color: c.ink2, fontSize: 14, lineHeight: 20 }]}>{t(unreachable ? "pairNetworkHint" : "pairPath")}</Text>
           </View>
           <View style={{ gap: space.s }}>
-            {off ? <Button kind="primary" label={t(permission.canAskAgain ? "allowCamera" : "openSystemSettings")} onPress={() => void (permission.canAskAgain ? ask() : Linking.openSettings())} /> : null}
+            {off ? <Button kind="primary" label={t(permission.canAskAgain ? "allowCamera" : "openSystemSettings")} onPress={() => void (permission.canAskAgain ? ask() : Linking.openSettings())} /> : unreachable ? <Button kind="primary" label={t("openSystemSettings")} onPress={() => void Linking.openSettings()} /> : null}
             <Button icon="paste" label={t("pasteCode")} disabled={pairing} onPress={() => void paste()} />
           </View>
         </GlassPanel>

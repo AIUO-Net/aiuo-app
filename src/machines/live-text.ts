@@ -1,8 +1,15 @@
 /** The part of an assistant `message_update` event this app reads. */
-export type TextUpdate = { stream?: "delta"; deltaText?: string; resetText?: boolean; message?: { content?: unknown } };
+export type TextUpdate = {
+  stream?: "delta";
+  deltaText?: string;
+  deltaThinking?: string;
+  resetText?: boolean;
+  resetThinking?: boolean;
+  message?: { content?: unknown; thinking?: unknown };
+};
 
 /**
- * The answer being written. Updates arrive as events while full views are read
+ * The answer or reasoning being written. Updates arrive as events while full views are read
  * now and then; a view may be older than the text already on screen, and must
  * not take words back.
  */
@@ -11,6 +18,8 @@ export class LiveText {
   private ended = false;
   /** Counts messages, so a view asked for before one began cannot erase it. */
   private round = 0;
+
+  constructor(private readonly channel: "text" | "thinking" = "text") {}
 
   get text(): string | null {
     return this.value;
@@ -23,12 +32,16 @@ export class LiveText {
   }
 
   update(event: TextUpdate): void {
+    const delta = this.channel === "thinking" ? event.deltaThinking : event.deltaText;
+    const reset = this.channel === "thinking" ? event.resetThinking : event.resetText;
+    const full = this.channel === "thinking" ? event.message?.thinking : event.message?.content;
     if (event.stream === "delta") {
+      if (delta === undefined && !reset) return;
       // Joined in the middle: wait for the next view, which has the beginning.
-      if (this.value === null && !event.resetText) return;
-      this.value = (event.resetText ? "" : this.value ?? "") + (event.deltaText ?? "");
-    } else if (typeof event.message?.content === "string") {
-      this.value = event.message.content;
+      if (this.value === null && !reset) return;
+      this.value = (reset ? "" : this.value ?? "") + (delta ?? "");
+    } else if (typeof full === "string") {
+      this.value = full;
     }
   }
 

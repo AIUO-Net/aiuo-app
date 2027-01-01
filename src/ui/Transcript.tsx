@@ -1,30 +1,135 @@
-import { useImperativeHandle, useRef, useState, type ReactElement, type Ref } from "react";
-import { FlatList, Pressable, Text, View, useWindowDimensions, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
+import { useImperativeHandle, useMemo, useRef, useState, type ReactElement, type Ref } from "react";
+import { FlatList, Linking, Pressable, Text, View, useWindowDimensions, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import Animated, { ZoomOut, withTiming } from "react-native-reanimated";
 
 import { t } from "@/i18n";
+import type { HostedSearch, RichAttachment, RichMessage } from "@/machines/messages";
+import { buildToolPresentation, formatBytes, formatDuration, type ToolImage } from "@/machines/tool-presentation";
 import type { Block } from "@/machines/transcript";
 import { mono, radius, space, type, useTheme } from "@/theme";
 
-import { GlassButton } from "./controls";
+import { GlassButton, HAIR } from "./controls";
 import { Icon } from "./Icon";
+import { ResolvedImage } from "./ImageViewer";
 import { CopyButton, Markdown } from "./Markdown";
 import { GUTTER, column, underBars } from "./Screen";
 import { Running } from "./Signs";
 import { toolIcon, toolWord } from "./tool-copy";
+import { ToolChipsRow, ToolDetailsView } from "./ToolDetails";
 
 export type Entry =
   | (Block & { copy?: string; note?: string })
   | { kind: "pending"; id: string; text: string; state: "sending" | "sent" | "failed"; reason?: string }
   | { kind: "live"; id: string; text: string }
-  | { kind: "working"; id: string; name: string; detail: string }
+  | { kind: "liveThinking"; id: string; text: string }
+  | { kind: "working"; id: string; name: string; detail: string; args?: unknown; partialResult?: unknown }
   | { kind: "problem"; id: string; title: string; detail: string; retry?: boolean };
 
-function Bubble({ text, faint }: { text: string; faint?: boolean }) {
+function formatTokens(count: number): string {
+  if (count >= 1_000_000) return `${(count / 1_000_000).toFixed(1)}M`;
+  if (count >= 1_000) return `${(count / 1_000).toFixed(1)}k`;
+  return String(count);
+}
+
+function thinkingExcerpt(text: string, live: boolean): string {
+  const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
+  if (!lines.length) return "";
+  const chosen = live ? lines[lines.length - 1]! : lines[0]!;
+  return chosen.replace(/^#+\s*/, "").replace(/[*_`]/g, "").slice(0, 120);
+}
+
+function AttachmentFileChip({ attachment }: { attachment: RichAttachment }) {
   const { c } = useTheme();
+  const range = attachment.lineRange
+    ? attachment.lineRange.end && attachment.lineRange.end !== attachment.lineRange.start
+      ? `:${attachment.lineRange.start}-${attachment.lineRange.end}`
+      : `:${attachment.lineRange.start}`
+    : "";
+  const size = formatBytes(attachment.size);
   return (
-    <View style={{ alignSelf: "flex-end", maxWidth: "86%", backgroundColor: c.fill, borderRadius: radius.l, borderCurve: "continuous", paddingHorizontal: space.l, paddingVertical: space.s + 2, opacity: faint ? 0.6 : 1 }}>
-      <Text selectable style={[type.body, { color: c.ink, lineHeight: 24 }]}>{text}</Text>
+    <View style={{
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 6,
+      paddingHorizontal: space.m,
+      paddingVertical: 6,
+      borderRadius: radius.m,
+      borderCurve: "continuous",
+      backgroundColor: c.fill,
+      borderWidth: HAIR,
+      borderColor: c.line,
+      maxWidth: "100%",
+    }}>
+      <Icon name={attachment.kind === "image" ? "image" : "file"} size={14} color={c.ink2} />
+      <Text numberOfLines={1} ellipsizeMode="middle" style={{ fontFamily: mono, fontSize: 12, color: c.ink, flexShrink: 1 }}>
+        {`${attachment.name}${range}`}
+      </Text>
+      {size ? <Text style={{ fontSize: 11, color: c.ink3, fontVariant: ["tabular-nums"] }}>{size}</Text> : null}
+    </View>
+  );
+}
+
+function AttachmentsRow({ attachments, align = "flex-start" }: { attachments: readonly RichAttachment[]; align?: "flex-start" | "flex-end" }) {
+  const images = attachments.filter((a) => a.kind === "image" && a.ref);
+  const files = attachments.filter((a) => a.kind !== "image" || !a.ref);
+  return (
+    <View style={{ gap: space.s, alignItems: align, maxWidth: "100%" }}>
+      {images.length ? (
+        <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: align, gap: space.s }}>
+          {images.map((img, index) => (
+            <ResolvedImage
+              key={`${img.ref}-${index}`}
+              src={img.ref!}
+              alt={img.name}
+              {...(img.mimeType ? { mimeType: img.mimeType } : {})}
+              compact={images.length > 1}
+              maxWidth={260}
+              maxHeight={220}
+            />
+          ))}
+        </View>
+      ) : null}
+      {files.length ? (
+        <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: align, gap: 6 }}>
+          {files.map((file, index) => <AttachmentFileChip key={`${file.name}-${index}`} attachment={file} />)}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+function MentionChips({ message }: { message: RichMessage }) {
+  const { c } = useTheme();
+  const chips = [
+    ...(message.skillMentions ?? []).map((m) => ({ kind: "skill" as const, label: `/${m.id}` })),
+    ...(message.agentMentions ?? []).map((m) => ({ kind: "agent" as const, label: `@${m.name}` })),
+  ];
+  if (!chips.length) return null;
+  return (
+    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginBottom: space.xs }}>
+      {chips.map((chip, index) => (
+        <View key={index} style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 8, paddingVertical: 2, borderRadius: 8, backgroundColor: c.surface, borderWidth: HAIR, borderColor: c.line }}>
+          <Icon name={chip.kind === "agent" ? "agent" : "sparkles"} size={12} color={c.ink2} />
+          <Text style={[type.note, { color: c.ink, fontSize: 12, fontWeight: "600" }]}>{chip.label}</Text>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+function Bubble({ text, message, faint }: { text: string; message?: RichMessage; faint?: boolean }) {
+  const { c } = useTheme();
+  const display = (message?.command && (message.skillMentions?.length || message.agentMentions?.length)) ? message.command : text;
+  const attachments = message?.attachments;
+  return (
+    <View style={{ alignSelf: "flex-end", alignItems: "flex-end", maxWidth: "88%", gap: space.s, opacity: faint ? 0.6 : 1 }}>
+      {attachments?.length ? <AttachmentsRow attachments={attachments} align="flex-end" /> : null}
+      {display.trim() ? (
+        <View style={{ backgroundColor: c.fill, borderRadius: radius.l, borderCurve: "continuous", paddingHorizontal: space.l, paddingVertical: space.s + 2 }}>
+          {message ? <MentionChips message={message} /> : null}
+          <Text selectable style={[type.body, { color: c.ink, lineHeight: 24 }]}>{display}</Text>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -34,40 +139,321 @@ function Link({ label, onPress, faint }: { label: string; onPress(): void; faint
   return <Pressable accessibilityRole="button" hitSlop={12} onPress={onPress}><Text style={[type.label, { color: faint ? c.ink2 : c.ink }]}>{label}</Text></Pressable>;
 }
 
-/** One thing the agent did. Its icon says what kind, the rest says to what. */
-function Step({ name, detail, failed }: { name: string; detail?: string; failed?: boolean }) {
+function ThinkingCard({ text, live = false }: { text: string; live?: boolean }) {
   const { c } = useTheme();
-  const ink = failed ? c.danger : c.ink2;
+  const [open, setOpen] = useState(false);
+  const excerpt = useMemo(() => thinkingExcerpt(text, live), [live, text]);
   return (
-    <View accessible accessibilityLabel={[toolWord(name), detail, failed ? t("stepFailed") : ""].filter(Boolean).join("，")} style={{ flexDirection: "row", alignItems: "center", gap: space.s, minHeight: 28 }}>
-      <Icon name={failed ? "warning" : toolIcon(name)} size={16} color={ink} />
-      <Text style={[type.label, { color: ink }]}>{toolWord(name)}</Text>
-      {detail ? <Text numberOfLines={1} ellipsizeMode="middle" style={{ flex: 1, fontFamily: mono, fontSize: 12, lineHeight: 18, color: ink }}>{detail}</Text> : null}
+    <View style={{ gap: space.xs }}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        onPress={() => setOpen((v) => !v)}
+        hitSlop={6}
+        style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space.s, minHeight: 30, opacity: pressed ? 0.6 : 1 })}
+      >
+        {live ? <Running size={14} /> : <Icon name="sparkles" size={14} color={c.ink2} />}
+        <Text style={[type.label, { color: live ? c.ink : c.ink2 }]}>{t("thinkingLabel")}</Text>
+        {!open && excerpt ? (
+          <Text numberOfLines={1} style={[type.note, { color: c.ink3, flex: 1 }]}>{excerpt}</Text>
+        ) : <View style={{ flex: 1 }} />}
+        <View style={{ transform: [{ rotate: open ? "180deg" : "0deg" }] }}>
+          <Icon name="down" size={14} color={c.ink3} />
+        </View>
+      </Pressable>
+      {open ? (
+        <View style={{ borderLeftWidth: 1.5, borderLeftColor: c.line, marginLeft: 7, paddingLeft: space.m, paddingVertical: space.xs }}>
+          <Markdown text={text} compact />
+        </View>
+      ) : null}
     </View>
   );
 }
 
-/** Work between a request and its answer, folded into the kinds of things that were done. */
+function HostedSearchCard({ search }: { search: HostedSearch }) {
+  const { c } = useTheme();
+  const [open, setOpen] = useState(false);
+  const queries = search.rounds.flatMap((r) => (r.queries?.length ? r.queries : r.query ? [r.query] : []));
+  const results = search.rounds.flatMap((r) => r.results ?? []);
+  const summary = queries.join(" · ");
+  const hasDetails = results.length > 0 || queries.length > 1;
+  return (
+    <View style={{ gap: space.xs }}>
+      <Pressable
+        accessibilityRole="button"
+        disabled={!hasDetails}
+        onPress={() => setOpen((v) => !v)}
+        hitSlop={6}
+        style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space.s, minHeight: 28, opacity: pressed ? 0.6 : 1 })}
+      >
+        {search.status === "searching" ? <Running size={14} /> : <Icon name="globe" size={15} color={search.status === "failed" ? c.danger : c.ink2} />}
+        <Text style={[type.label, { color: search.status === "failed" ? c.danger : c.ink2 }]}>{t("hostedSearch")}</Text>
+        {summary ? <Text numberOfLines={1} style={[type.note, { color: c.ink3, flex: 1 }]}>{summary}</Text> : <View style={{ flex: 1 }} />}
+        {hasDetails ? (
+          <View style={{ transform: [{ rotate: open ? "180deg" : "0deg" }] }}>
+            <Icon name="down" size={14} color={c.ink3} />
+          </View>
+        ) : null}
+      </Pressable>
+      {open && hasDetails ? (
+        <View style={{ borderLeftWidth: 1.5, borderLeftColor: c.line, marginLeft: 7, paddingLeft: space.m, gap: 4 }}>
+          {results.slice(0, 12).map((res, index) => (
+            <Pressable key={index} disabled={!res.url} onPress={() => { if (res.url) void Linking.openURL(res.url).catch(() => undefined); }}>
+              <Text numberOfLines={1} style={[type.note, { color: c.ink2, textDecorationLine: res.url ? "underline" : "none" }]}>
+                {res.title || res.url}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+function GeneratedGallery({ images }: { images: readonly ToolImage[] }) {
+  const { width } = useWindowDimensions();
+  if (!images.length) return null;
+  const maxWidth = Math.min(width - space.xl * 2, 460);
+  return (
+    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.s, paddingTop: space.s }}>
+      {images.map((img, index) => (
+        <ResolvedImage
+          key={`${img.src}-${index}`}
+          src={img.src}
+          {...(img.alt ? { alt: img.alt } : {})}
+          {...(img.mimeType ? { mimeType: img.mimeType } : {})}
+          maxWidth={images.length > 1 ? Math.min(180, (maxWidth - space.s) / 2) : maxWidth}
+          maxHeight={images.length > 1 ? 180 : 300}
+        />
+      ))}
+    </View>
+  );
+}
+
+/** One expandable tool call row, matching Desktop `ToolRow` + structured `ToolDetails` + nested subagent steps. */
+function ToolStepCard({
+  step,
+  childrenRows,
+  imagesOutside = false,
+}: {
+  step: RichMessage;
+  childrenRows?: readonly RichMessage[];
+  imagesOutside?: boolean;
+}) {
+  const { c } = useTheme();
+  const [open, setOpen] = useState(false);
+  const name = step.toolName ?? step.text;
+  const presentation = useMemo(() => buildToolPresentation(step), [step]);
+  const running = step.toolStatus === "running";
+  const failed = presentation.failed;
+  const ink = failed ? c.danger : c.ink2;
+  const duration = formatDuration(step.toolDurationMs);
+  const hasChildren = Boolean(childrenRows?.length);
+  const hasDetails = presentation.blocks.length > 0 || hasChildren || (!imagesOutside && presentation.images.length > 0);
+  const inlineImages = !imagesOutside && name !== "GenerateImages" ? presentation.images : [];
+  const { width } = useWindowDimensions();
+  const imageMaxWidth = Math.min(width - space.xl * 2 - 24, 380);
+
+  return (
+    <View style={{ gap: space.xs }}>
+      <Pressable
+        accessibilityRole={hasDetails ? "button" : "text"}
+        accessibilityState={hasDetails ? { expanded: open } : undefined}
+        accessibilityLabel={[toolWord(name), step.summary, failed ? t("stepFailed") : ""].filter(Boolean).join("，")}
+        disabled={!hasDetails}
+        onPress={() => setOpen((v) => !v)}
+        hitSlop={4}
+        style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space.s, minHeight: 30, opacity: pressed && hasDetails ? 0.6 : 1 })}
+      >
+        {running ? <Running size={14} /> : <Icon name={failed ? "warning" : toolIcon(name)} size={15} color={ink} />}
+        <Text style={[type.label, { color: running ? c.ink : ink }]}>{toolWord(name)}</Text>
+        {step.summary ? (
+          <Text numberOfLines={1} ellipsizeMode="middle" style={{ flex: 1, fontFamily: mono, fontSize: 12, lineHeight: 18, color: ink }}>
+            {step.summary}
+          </Text>
+        ) : <View style={{ flex: 1 }} />}
+        {duration ? <Text style={{ fontSize: 11, color: c.ink3, fontVariant: ["tabular-nums"] }}>{duration}</Text> : null}
+        {hasDetails ? (
+          <View style={{ transform: [{ rotate: open ? "180deg" : "0deg" }] }}>
+            <Icon name="down" size={14} color={c.ink3} />
+          </View>
+        ) : null}
+      </Pressable>
+
+      {presentation.chips.length ? (
+        <View style={{ paddingLeft: 23 }}>
+          <ToolChipsRow chips={presentation.chips} />
+        </View>
+      ) : null}
+
+      {!open && inlineImages.length ? (
+        <View style={{ paddingLeft: 23, flexDirection: "row", flexWrap: "wrap", gap: space.s, paddingTop: 2 }}>
+          {inlineImages.map((img, index) => (
+            <ResolvedImage
+              key={`${img.src}-${index}`}
+              src={img.src}
+              {...(img.alt ? { alt: img.alt } : {})}
+              {...(img.mimeType ? { mimeType: img.mimeType } : {})}
+              maxWidth={imageMaxWidth}
+              maxHeight={220}
+            />
+          ))}
+        </View>
+      ) : null}
+
+      {open && hasDetails ? (
+        <View style={{ paddingLeft: 23, gap: space.s, paddingBottom: space.xs }}>
+          <ToolDetailsView presentation={presentation} showImages={!imagesOutside} />
+          {hasChildren && childrenRows ? (
+            <View style={{ borderLeftWidth: 1.5, borderLeftColor: c.line, paddingLeft: space.m, gap: space.xs }}>
+              {childrenRows.map((child) => {
+                if (child.role === "tool") {
+                  return <ToolStepCard key={child.id} step={child} />;
+                }
+                return (
+                  <View key={child.id} style={{ gap: space.xs }}>
+                    {child.thinking ? <ThinkingCard text={child.thinking} /> : null}
+                    {child.text.trim() ? <Markdown text={child.text} compact /> : null}
+                  </View>
+                );
+              })}
+            </View>
+          ) : null}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+/** Work between a request and its answer, folded into a turn process (1:1 Desktop `TurnProcess`). */
 function Steps({ block, open, toggle }: { block: Extract<Block, { kind: "steps" }>; open: boolean; toggle(): void }) {
   const { c } = useTheme();
   const [only] = block.steps;
-  if (block.steps.length === 1 && only) return <Step name={only.text} {...(only.summary ? { detail: only.summary } : {})} {...(only.failed ? { failed: true } : {})} />;
+  if (block.steps.length === 1 && only && only.role === "tool") {
+    return (
+      <View style={{ gap: space.s }}>
+        <ToolStepCard
+          step={only}
+          childrenRows={only.toolCallId ? block.childrenByToolCallId[only.toolCallId] : undefined}
+          imagesOutside={Boolean(block.generatedImages?.length)}
+        />
+        {block.generatedImages?.length ? <GeneratedGallery images={block.generatedImages} /> : null}
+      </View>
+    );
+  }
   const icons = [...new Set(block.names.map(toolIcon))].slice(0, 6);
   const failed = block.failed ? t("stepsFailed", { count: block.failed }) : "";
+  const duration = formatDuration(block.durationMs);
   return (
     <View style={{ gap: space.xs }}>
-      <Pressable accessibilityRole="button" accessibilityLabel={[t("steps", { count: block.tools }), ...new Set(block.names.map(toolWord)), failed].filter(Boolean).join("，")} accessibilityState={{ expanded: open }} onPress={toggle} hitSlop={8}
-        style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", alignSelf: "flex-start", gap: space.s, minHeight: 32, opacity: pressed ? 0.6 : 1 })}>
-        <View style={{ flexDirection: "row", gap: 7 }}>{icons.map((icon) => <Icon key={icon} name={icon} size={16} color={c.ink2} />)}</View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={[t("steps", { count: block.tools }), ...new Set(block.names.map(toolWord)), failed].filter(Boolean).join("，")}
+        accessibilityState={{ expanded: open }}
+        onPress={toggle}
+        hitSlop={8}
+        style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", alignSelf: "flex-start", gap: space.s, minHeight: 32, opacity: pressed ? 0.6 : 1 })}
+      >
+        <View style={{ flexDirection: "row", gap: 6 }}>
+          {icons.length ? icons.map((icon) => <Icon key={icon} name={icon} size={15} color={c.ink2} />) : <Icon name="sparkles" size={15} color={c.ink2} />}
+        </View>
         <Text style={[type.label, { color: c.ink2 }]}>{t("steps", { count: block.tools })}</Text>
+        {duration ? <Text style={[type.note, { color: c.ink3, fontVariant: ["tabular-nums"] }]}>{duration}</Text> : null}
         {failed ? <Text style={[type.label, { color: c.danger }]}>{failed}</Text> : null}
-        <View style={{ transform: [{ rotate: open ? "180deg" : "0deg" }] }}><Icon name="down" size={15} color={c.ink3} /></View>
+        <View style={{ transform: [{ rotate: open ? "180deg" : "0deg" }] }}><Icon name="down" size={14} color={c.ink3} /></View>
       </Pressable>
       {open ? (
-        <View style={{ borderLeftWidth: 1.5, borderLeftColor: c.line, marginLeft: 7, paddingLeft: space.m + 3, gap: 2 }}>
-          {block.steps.map((step) => (step.role === "tool"
-            ? <Step key={step.id} name={step.text} {...(step.summary ? { detail: step.summary } : {})} {...(step.failed ? { failed: true } : {})} />
-            : step.text.trim() ? <Text key={step.id} style={[type.note, { color: c.ink2, lineHeight: 20, paddingVertical: space.xs }]}>{step.text.trim()}</Text> : null))}
+        <View style={{ borderLeftWidth: 1.5, borderLeftColor: c.line, marginLeft: 7, paddingLeft: space.m + 2, gap: space.s, paddingVertical: space.xs }}>
+          {block.steps.map((step) => {
+            if (step.role === "tool") {
+              return (
+                <ToolStepCard
+                  key={step.id}
+                  step={step}
+                  childrenRows={step.toolCallId ? block.childrenByToolCallId[step.toolCallId] : undefined}
+                  imagesOutside={step.toolName === "GenerateImages"}
+                />
+              );
+            }
+            return (
+              <View key={step.id} style={{ gap: space.xs }}>
+                {step.thinking ? <ThinkingCard text={step.thinking} /> : null}
+                {step.hostedSearch ? <HostedSearchCard search={step.hostedSearch} /> : null}
+                {step.text.trim() ? <Markdown text={step.text} compact /> : null}
+              </View>
+            );
+          })}
+        </View>
+      ) : null}
+      {block.generatedImages?.length ? <GeneratedGallery images={block.generatedImages} /> : null}
+    </View>
+  );
+}
+
+function AssistantMessage({
+  message,
+  note,
+  copy,
+  generatedImages,
+}: {
+  message: RichMessage;
+  note?: string;
+  copy?: string;
+  generatedImages?: readonly ToolImage[];
+}) {
+  const { c } = useTheme();
+  const statusNote = note ?? (message.outputTruncated ? t("cutOff") : message.status === "aborted" ? t("stopped") : undefined);
+  const metaParts = [
+    message.responseModelId ?? message.modelId ?? "",
+    message.usage?.totalTokens ? t("tokensUsed", { count: formatTokens(message.usage.totalTokens) }) : "",
+    formatDuration(message.responseDurationMs),
+  ].filter(Boolean);
+
+  return (
+    <View style={{ gap: space.s }}>
+      {message.thinking ? <ThinkingCard text={message.thinking} /> : null}
+      {message.hostedSearch ? <HostedSearchCard search={message.hostedSearch} /> : null}
+      {message.text.trim() ? <Markdown text={message.text} /> : null}
+      {message.attachments?.length ? <AttachmentsRow attachments={message.attachments} /> : null}
+      {generatedImages?.length ? <GeneratedGallery images={generatedImages} /> : null}
+      {message.errorMessage ? (
+        <View style={{ flexDirection: "row", alignItems: "flex-start", gap: space.s, padding: space.m, borderRadius: radius.m, backgroundColor: c.dangerWash }}>
+          <Icon name="warning" size={16} color={c.danger} />
+          <Text selectable style={[type.note, { color: c.danger, flex: 1 }]}>{message.errorMessage}</Text>
+        </View>
+      ) : null}
+      {statusNote ? <Text style={[type.note, { color: c.ink2 }]}>{statusNote}</Text> : null}
+      {(copy || metaParts.length > 0) ? (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space.s, marginLeft: copy ? -space.m : 0, marginBottom: copy ? -space.s : 0 }}>
+          {copy ? <CopyButton text={copy} /> : null}
+          {metaParts.length ? (
+            <Text numberOfLines={1} style={[type.note, { color: c.ink3, fontSize: 11.5, flex: 1, fontVariant: ["tabular-nums"] }]}>
+              {metaParts.join(" · ")}
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+function CompactionDivider({ summary }: { summary?: string }) {
+  const { c } = useTheme();
+  const [open, setOpen] = useState(false);
+  return (
+    <View style={{ gap: space.s, paddingVertical: space.xs }}>
+      <Pressable
+        disabled={!summary}
+        onPress={() => setOpen((v) => !v)}
+        style={{ flexDirection: "row", alignItems: "center", gap: space.m }}
+      >
+        <View style={{ flex: 1, height: HAIR, backgroundColor: c.line }} />
+        <Text style={[type.note, { color: c.ink3, fontSize: 12 }]}>{t("compacted")}</Text>
+        <View style={{ flex: 1, height: HAIR, backgroundColor: c.line }} />
+      </Pressable>
+      {open && summary ? (
+        <View style={{ padding: space.m, borderRadius: radius.m, backgroundColor: c.fill }}>
+          <Text selectable style={[type.note, { color: c.ink2 }]}>{summary}</Text>
         </View>
       ) : null}
     </View>
@@ -149,31 +535,46 @@ export function Transcript({ ref, entries, footer, onOlder, onRetry, onDiscard, 
 
   const newest = [...entries].reverse();
   const request = newest.findIndex(({ kind }) => kind === "user" || kind === "pending");
-  // What keeps its place on the screen while entries grow. For a reader at the end that is the end, so new words push the
-  // rest up. For one further up it is the last request: only what follows it still grows. An entry unfolds downwards, so
-  // then it is the one above. A place that does not exist would leave the list with an old one and make it jump.
   const fixed = Math.min(newest.length - 1, folding !== null ? folding + 1 : !reading ? END : request < 0 ? 1 : request);
 
   const draw = (entry: Entry, index: number) => {
     switch (entry.kind) {
-      case "user": return <Bubble text={entry.message.text} />;
+      case "user": return <Bubble text={entry.message.text} message={entry.message} />;
       case "text": return (
-        <View>
-          <Markdown text={entry.message.text} />
-          {entry.note ? <Text style={[type.note, { color: c.ink2, paddingTop: space.s }]}>{entry.note}</Text> : null}
-          {entry.copy ? <View style={{ marginLeft: -space.m, marginBottom: -space.s }}><CopyButton text={entry.copy} /></View> : null}
-        </View>
+        <AssistantMessage
+          message={entry.message}
+          {...(entry.note ? { note: entry.note } : {})}
+          {...(entry.copy ? { copy: entry.copy } : {})}
+          {...(entry.generatedImages ? { generatedImages: entry.generatedImages } : {})}
+        />
       );
+      case "compaction": return <CompactionDivider {...(entry.summary ? { summary: entry.summary } : {})} />;
       case "steps": return <Steps block={entry} open={opened.has(entry.id)} toggle={() => toggle(entry.id, index)} />;
+      case "liveThinking": return <ThinkingCard text={entry.text} live />;
       case "live": return <Markdown text={entry.text} />;
-      case "working": return (
-        <View accessibilityLiveRegion="polite" style={{ flexDirection: "row", alignItems: "center", gap: space.m, minHeight: 32 }}>
-          <Running size={15} />
-          <Text numberOfLines={1} ellipsizeMode="middle" style={[type.label, { flex: 1, color: c.ink }]}>
-            {toolWord(entry.name)}{entry.detail ? <Text style={{ fontFamily: mono, fontSize: 12, fontWeight: "400", color: c.ink2 }}>{`  ${entry.detail}`}</Text> : null}
-          </Text>
-        </View>
-      );
+      case "working": {
+        const liveTool: RichMessage = {
+          id: entry.id,
+          role: "tool",
+          text: entry.name,
+          toolName: entry.name,
+          toolStatus: "running",
+          summary: entry.detail,
+          ...(entry.args !== undefined ? { toolArgs: entry.args } : {}),
+          ...(entry.partialResult !== undefined ? { toolResult: entry.partialResult } : {}),
+        };
+        if (entry.args !== undefined || entry.partialResult !== undefined) {
+          return <ToolStepCard step={liveTool} />;
+        }
+        return (
+          <View accessibilityLiveRegion="polite" style={{ flexDirection: "row", alignItems: "center", gap: space.m, minHeight: 32 }}>
+            <Running size={15} />
+            <Text numberOfLines={1} ellipsizeMode="middle" style={[type.label, { flex: 1, color: c.ink }]}>
+              {toolWord(entry.name)}{entry.detail ? <Text style={{ fontFamily: mono, fontSize: 12, fontWeight: "400", color: c.ink2 }}>{`  ${entry.detail}`}</Text> : null}
+            </Text>
+          </View>
+        );
+      }
       case "pending": return (
         <View style={{ gap: space.s }}>
           <Bubble text={entry.text} faint={entry.state !== "sent"} />

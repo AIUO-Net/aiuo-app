@@ -175,12 +175,15 @@ export function Segmented<T extends string>({ label, options, value, onChange }:
 }
 
 /** A state in place of content: what is so, and the one thing to do about it. */
-export function Empty({ icon, text, action }: { icon?: IconName; text: string; action?: ReactNode }) {
+export function Empty({ icon, text, note, action }: { icon?: IconName; text: string; note?: string; action?: ReactNode }) {
   const { c } = useTheme();
   return (
     <View style={{ alignItems: "center", gap: space.l, paddingHorizontal: space.xxl, paddingVertical: space.xxl * 1.5 }}>
       {icon ? <Icon name={icon} size={30} color={c.ink3} weight={1.5} /> : null}
-      <Text style={[type.body, { color: c.ink2, lineHeight: 24, textAlign: "center", maxWidth: 300 }]}>{text}</Text>
+      <View style={{ alignItems: "center", gap: space.s, maxWidth: 320 }}>
+        <Text style={[type.body, { color: c.ink2, lineHeight: 24, textAlign: "center" }]}>{text}</Text>
+        {note ? <Text style={[type.note, { color: c.ink2, fontSize: 14, lineHeight: 20, textAlign: "center" }]}>{note}</Text> : null}
+      </View>
       {action}
     </View>
   );

@@ -42,13 +42,18 @@ export function Dock({ children, dense, onSize }: { children: ReactNode; dense?:
 }
 
 /** A setting of the next message. At rest its mark is enough, if it has one; the words come with the keyboard. */
-export function Choice({ mark, label, name, onPress, disabled, short }: { mark: ReactNode | null; label: string; name: string; onPress(): void; disabled?: boolean; short?: boolean }) {
+export function Choice({ mark, label, badge, name, onPress, disabled, short }: { mark: ReactNode | null; label: string; badge?: string; name: string; onPress(): void; disabled?: boolean; short?: boolean }) {
   const { c } = useTheme();
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={`${name}，${label}`} accessibilityState={{ disabled: Boolean(disabled) }} disabled={disabled} onPress={onPress} hitSlop={{ top: 6, bottom: 6 }}
+    <Pressable accessibilityRole="button" accessibilityLabel={[name, label, badge].filter(Boolean).join("，")} accessibilityState={{ disabled: Boolean(disabled) }} disabled={disabled} onPress={onPress} hitSlop={{ top: 6, bottom: 6 }}
       style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 6, height: 36, paddingHorizontal: space.s + 2, borderRadius: 18, flexShrink: 1, opacity: disabled ? 0.45 : 1, backgroundColor: pressed ? c.fill : undefined })}>
       {mark}
       {short && mark ? null : <Text numberOfLines={1} ellipsizeMode="middle" maxFontSizeMultiplier={1.4} style={[type.note, { color: c.ink2, fontWeight: "500", flexShrink: 1 }]}>{label}</Text>}
+      {badge ? (
+        <View style={{ paddingHorizontal: 6, paddingVertical: 1.5, borderRadius: 6, backgroundColor: c.fill }}>
+          <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={{ fontSize: 11.5, lineHeight: 15, color: c.ink2, fontWeight: "500" }}>{badge}</Text>
+        </View>
+      ) : null}
       <Icon name="down" size={14} color={c.ink3} />
     </Pressable>
   );

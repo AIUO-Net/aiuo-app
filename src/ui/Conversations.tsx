@@ -1,6 +1,6 @@
 import { useFocusEffect, usePathname, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, BackHandler, FlatList, Pressable, RefreshControl, Text, View } from "react-native";
+import { ActivityIndicator, BackHandler, FlatList, Linking, Pressable, RefreshControl, Text, View } from "react-native";
 
 import { t } from "@/i18n";
 import { when } from "@/lib/time";
@@ -202,9 +202,14 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
     : loading ? <Placeholder />
       : text ? <Empty icon="search" text={t("noMatches")} />
         : trouble ? (
-          <Empty icon="unplug" text={troubleText(trouble.status, trouble.name)} action={trouble.status === "refused" || trouble.status === "identity"
+          <Empty icon="unplug" text={troubleText(trouble.status, trouble.name)} {...(trouble.status === "offline" ? { note: t("offlineHint") } : {})} action={trouble.status === "refused" || trouble.status === "identity"
             ? <Button label={t("pairAgain")} onPress={() => router.push("/pair")} />
-            : trouble.status === "offline" ? <Button label={t("changeAddress")} onPress={() => router.push(`/machine/${encodeURIComponent(trouble.id)}?address=1`)} /> : null} />
+            : trouble.status === "offline" ? (
+              <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: space.s }}>
+                <Button kind="primary" label={t("openSystemSettings")} onPress={() => void Linking.openSettings()} />
+                <Button label={t("changeAddress")} onPress={() => router.push(`/machine/${encodeURIComponent(trouble.id)}?address=1`)} />
+              </View>
+            ) : null} />
         )
           : scope === PHONE && !services.length ? <Empty icon="agent" text={t("noModels")} action={<Button label={t("addProvider")} icon="plus" onPress={() => router.push("/provider/new")} />} />
             : <Empty text={t("noSessions")} />;

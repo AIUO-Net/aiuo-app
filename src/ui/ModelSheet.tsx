@@ -1,49 +1,186 @@
 import * as Haptics from "expo-haptics";
-import { useMemo, useState, type ReactNode } from "react";
-import { ActivityIndicator, FlatList, Pressable, Text, View } from "react-native";
+import { useMemo, useRef, useState, type ReactNode } from "react";
+import { ActivityIndicator, FlatList, PanResponder, Text, View } from "react-native";
+import Animated, { useAnimatedStyle, useReducedMotion, withTiming } from "react-native-reanimated";
 
-import { has, t } from "@/i18n";
+import { t } from "@/i18n";
 import { makerOf } from "@/models/makers";
-import { space, type, useTheme } from "@/theme";
+import { radius, space, type, useTheme } from "@/theme";
 
-import { Button, Empty, Row, Search } from "./controls";
+import { Button, Empty, HAIR, Row, Search } from "./controls";
 import { ServiceMark } from "./ServiceMark";
 import { Sheet } from "./Sheet";
 
 export type ModelOption = { providerId: string; modelId: string; label: string; providerLabel: string };
 type Selected = { providerId: string; modelId: string } | null;
 
-export const levelName = (level: string): string => { const key = `thinking_${level}`; return has(key) ? t(key) : level; };
+/** Matches PI-Desktop: reasoning levels display their canonical names (`omit`, `off`, `low`, `medium`, `high`, `xhigh`, `max`). */
+export const levelName = (level: string): string => level;
 
-/** Not a step but the absence of one: the service decides by itself. */
 export const UNSAID = "omit";
 
-/** How hard the model thinks, as steps that can be compared: each one stands higher than the last. */
+/**
+ * Segmented reasoning slider, 1:1 with PI-Desktop `ThinkingLevelSlider`:
+ * all levels share one horizontal track with a raised sliding pill that responds
+ * to both tap and horizontal drag.
+ */
 export function Levels({ levels, value, onChange }: { levels: readonly string[]; value: string; onChange(level: string): void }) {
-  const { c } = useTheme();
-  const steps = levels.filter((level) => level !== UNSAID);
-  const at = steps.indexOf(value);
-  const unsaid = value === UNSAID;
-  const choose = (level: string) => { if (level === value) return; void Haptics.selectionAsync(); onChange(level); };
+  const { c, dark } = useTheme();
+  const still = useReducedMotion();
+  const [width, setWidth] = useState(0);
+  const [pressed, setPressed] = useState(false);
+  const [dragIndex, setDragIndex] = useState<number | null>(null);
+  const widthRef = useRef(0);
+  const startXRef = useRef(0);
+  const levelsRef = useRef(levels);
+  const valueRef = useRef(value);
+  const onChangeRef = useRef(onChange);
+  const dragRef = useRef<number | null>(null);
+  levelsRef.current = levels;
+  valueRef.current = value;
+  onChangeRef.current = onChange;
+
+  const confirmedIndex = Math.max(0, levels.indexOf(value));
+  const activeIndex = dragIndex ?? confirmedIndex;
+  const count = Math.max(1, levels.length);
+  const gutter = 3;
+  const stepWidth = width > gutter * 2 ? (width - gutter * 2) / count : 0;
+
+  const indexForX = (x: number): number => {
+    const w = widthRef.current;
+    const n = levelsRef.current.length;
+    if (w <= 0 || n <= 1) return 0;
+    const ratio = Math.max(0, Math.min(0.9999, x / w));
+    return Math.floor(ratio * n);
+  };
+
+  const pan = useMemo(() => PanResponder.create({
+    onStartShouldSetPanResponder: () => true,
+    onMoveShouldSetPanResponder: () => true,
+    onPanResponderTerminationRequest: () => false,
+    onPanResponderGrant: (event) => {
+      setPressed(true);
+      startXRef.current = event.nativeEvent.locationX;
+      const next = indexForX(startXRef.current);
+      dragRef.current = next;
+      setDragIndex(next);
+      if (levelsRef.current[next] !== valueRef.current) {
+        void Haptics.selectionAsync();
+      }
+    },
+    onPanResponderMove: (_event, gesture) => {
+      const next = indexForX(startXRef.current + gesture.dx);
+      if (next !== dragRef.current) {
+        dragRef.current = next;
+        setDragIndex(next);
+        void Haptics.selectionAsync();
+      }
+    },
+    onPanResponderRelease: () => {
+      setPressed(false);
+      const finalIndex = dragRef.current;
+      dragRef.current = null;
+      setDragIndex(null);
+      if (finalIndex !== null) {
+        const target = levelsRef.current[finalIndex];
+        if (target && target !== valueRef.current) onChangeRef.current(target);
+      }
+    },
+    onPanResponderTerminate: () => {
+      setPressed(false);
+      dragRef.current = null;
+      setDragIndex(null);
+    },
+  }), []);
+
+  const dragging = dragIndex !== null;
+  const thumb = useAnimatedStyle(() => {
+    const x = activeIndex * stepWidth;
+    const scale = pressed && !dragging ? 0.96 : 1;
+    return {
+      transform: [
+        { translateX: still || dragging ? x : withTiming(x, { duration: 180 }) },
+        { scale: still ? 1 : withTiming(scale, { duration: 100 }) },
+      ],
+    };
+  }, [activeIndex, dragging, pressed, stepWidth, still]);
+
   return (
-    <View accessibilityRole="radiogroup" accessibilityLabel={t("thinking")} style={{ paddingHorizontal: space.xl, paddingBottom: space.l }}>
-      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 30 }}>
-        <Text style={[type.label, { color: c.ink2 }]}>{t("thinking")}</Text>
-        {steps.length < levels.length ? (
-          <Pressable accessibilityRole="radio" accessibilityState={{ checked: unsaid }} onPress={() => choose(UNSAID)} hitSlop={{ top: 8, bottom: 8 }}
-            style={({ pressed }) => ({ minHeight: 30, justifyContent: "center", paddingHorizontal: space.m, borderRadius: 15, backgroundColor: unsaid ? c.ink : `${c.ink}12`, opacity: pressed ? 0.6 : 1 })}>
-            <Text style={[type.label, { color: unsaid ? c.onInk : c.ink2 }]}>{levelName(UNSAID)}</Text>
-          </Pressable>
+    <View
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: space.m,
+        paddingHorizontal: space.xl,
+        paddingTop: space.m,
+        paddingBottom: space.xs,
+        borderTopWidth: HAIR,
+        borderTopColor: c.line,
+      }}
+    >
+      <Text style={[type.note, { color: c.ink2, fontSize: 12.5 }]}>{t("reasoningShort")}</Text>
+      <View
+        accessible
+        accessibilityRole="adjustable"
+        accessibilityLabel={t("thinking")}
+        accessibilityValue={{ text: levels[activeIndex] ?? value }}
+        onLayout={({ nativeEvent }) => {
+          widthRef.current = nativeEvent.layout.width;
+          setWidth(nativeEvent.layout.width);
+        }}
+        {...pan.panHandlers}
+        style={{
+          flex: 1,
+          height: 32,
+          borderRadius: radius.s + 2,
+          borderCurve: "continuous",
+          backgroundColor: c.fill,
+          padding: gutter,
+          justifyContent: "center",
+        }}
+      >
+        {stepWidth > 0 ? (
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              {
+                position: "absolute",
+                left: gutter,
+                top: gutter,
+                bottom: gutter,
+                width: stepWidth,
+                borderRadius: radius.s,
+                borderCurve: "continuous",
+                backgroundColor: dark ? c.pressed : c.surface,
+                boxShadow: "0 1px 3px rgba(0,0,0,0.12)",
+              },
+              thumb,
+            ]}
+          />
         ) : null}
-      </View>
-      <View style={{ flexDirection: "row", gap: space.xs }}>
-        {steps.map((level, index) => (
-          <Pressable key={level} accessibilityRole="radio" accessibilityLabel={levelName(level)} accessibilityState={{ checked: index === at }} onPress={() => choose(level)}
-            style={({ pressed }) => ({ flex: 1, minHeight: 76, justifyContent: "flex-end", gap: 6, opacity: pressed ? 0.6 : 1 })}>
-            <View style={{ height: 8 + (index * 34) / Math.max(1, steps.length - 1), borderRadius: 4, backgroundColor: index <= at ? c.ink : `${c.ink}24` }} />
-            <Text numberOfLines={1} adjustsFontSizeToFit style={[type.note, { color: index === at ? c.ink : c.ink2, fontWeight: index === at ? "600" : "400", textAlign: "center" }]}>{levelName(level)}</Text>
-          </Pressable>
-        ))}
+        <View pointerEvents="none" style={{ flexDirection: "row", alignItems: "center", height: "100%" }}>
+          {levels.map((level, index) => {
+            const active = index === activeIndex;
+            return (
+              <View key={level} style={{ flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 2 }}>
+                <Text
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.72}
+                  style={{
+                    fontSize: 12,
+                    lineHeight: 16,
+                    color: active ? c.ink : c.ink2,
+                    fontWeight: active ? "600" : "400",
+                    textAlign: "center",
+                  }}
+                >
+                  {levelName(level)}
+                </Text>
+              </View>
+            );
+          })}
+        </View>
       </View>
     </View>
   );
@@ -64,7 +201,6 @@ export function ModelSheet({ open, onClose, options, selected, problem, onRetry,
   const makers = new Set(options?.map(({ modelId }) => makerOf(modelId))).size;
   return (
     <Sheet open={open} title={t("model")} onClose={onClose} tall={(options?.length ?? 0) > 6}>
-      {children}
       {(options?.length ?? 0) > 8 ? <View style={{ flexDirection: "row", paddingHorizontal: space.xl, paddingBottom: space.s }}><Search value={query} onChange={setQuery} placeholder={t("searchModels")} /></View> : null}
       {problem ? <Empty text={problem} action={onRetry ? <Button label={t("retry")} onPress={onRetry} /> : null} />
         : !options ? <ActivityIndicator accessibilityLabel={t("loading")} color={c.ink3} style={{ padding: space.xxl }} />
@@ -77,6 +213,7 @@ export function ModelSheet({ open, onClose, options, selected, problem, onRetry,
               )}
             />
           )}
+      {children}
     </Sheet>
   );
 }

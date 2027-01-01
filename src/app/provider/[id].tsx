@@ -1,6 +1,6 @@
 import { useLocalSearchParams } from "expo-router";
 import { useState } from "react";
-import { ActivityIndicator, Keyboard, Pressable, ScrollView, Text, View } from "react-native";
+import { ActivityIndicator, Keyboard, Linking, Pressable, ScrollView, Text, View } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -56,7 +56,7 @@ function Form({ initial, custom, saved }: { initial: Provider; custom: boolean; 
   const [query, setQuery] = useState("");
   const [manual, setManual] = useState("");
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<{ text: string; at?: "key" | "address" | undefined } | null>(null);
+  const [problem, setProblem] = useState<{ text: string; at?: "key" | "address" | undefined; network?: boolean } | null>(null);
   const [removing, setRemoving] = useState(false);
 
   const read = readBaseUrl(address);
@@ -83,7 +83,8 @@ function Form({ initial, custom, saved }: { initial: Provider; custom: boolean; 
       if (!found.length) setProblem({ text: t("noModelsFound") });
     } catch (error) {
       const known = error instanceof ServiceError ? error : new ServiceError("NETWORK");
-      setProblem({ text: [errorText(known.code), known.message].filter(Boolean).join("\n"), at: FIXED_AT[known.code] });
+      const network = known.code === "NETWORK";
+      setProblem({ text: [errorText(known.code), known.message || (network ? t("networkHint") : "")].filter(Boolean).join("\n"), at: FIXED_AT[known.code], ...(network ? { network: true } : {}) });
     } finally {
       setBusy(false);
     }
@@ -108,6 +109,7 @@ function Form({ initial, custom, saved }: { initial: Provider; custom: boolean; 
           {custom ? null : <Field label={t("apiKey")} value={key} onChangeText={writeKey} {...secret} />}
           <Field label={t("baseUrl")} value={address} onChangeText={(next) => { setAddress(next); setProblem(null); }} monospaced autoCapitalize="none" autoCorrect={false} keyboardType="url" placeholder="https://" error={addressProblem ?? wrong("address")} />
           {custom ? <Field label={t("apiKey")} value={key} onChangeText={writeKey} {...secret} /> : null}
+          {problem?.network ? <Button label={t("openSystemSettings")} onPress={() => void Linking.openSettings()} /> : null}
         </View>
         {problem && !problem.at ? <Text accessibilityLiveRegion="polite" selectable style={[type.note, { color: c.danger, paddingHorizontal: space.xl, fontSize: 14, lineHeight: 20 }]}>{problem.text}</Text> : null}
         <Group {...(all.length ? { title: models.length ? t("chosenModels", { count: models.length }) : t("model") } : {})} {...(listed ? { action: <Again busy={busy} onPress={() => void load()} /> } : {})}>

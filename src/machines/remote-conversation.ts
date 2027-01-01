@@ -1,10 +1,11 @@
-import { isRacpError, mayApprove, type LanConversation, type LanMessage, type LanModelCatalog, type RacpEventEnvelope, type RacpPermissionMode, type RacpRole } from "@/racp";
+import { isRacpError, mayApprove, type LanConversation, type LanModelCatalog, type RacpEventEnvelope, type RacpPermissionMode, type RacpRole } from "@/racp";
 import { newId } from "@/lib/id";
 import { createStore } from "@/lib/store";
 
 import type { MachineLink } from "./link";
 import { waitingOf } from "./link";
 import { LiveText, type TextUpdate } from "./live-text";
+import { mergeSnapshotItems, richMessageFromItem, summarizeToolArgs, type RacpItemLike, type RichMessage } from "./messages";
 
 const REFRESH_MS = 120;
 /** Before a conversation that could not be read at all is asked for again. */
@@ -13,36 +14,35 @@ const AGAIN_MS = 2_000;
 const DELIVERED_MS = 30_000;
 
 export type Pending = { id: string; text: string; state: "sending" | "sent" | "failed"; error?: string; turnId?: string; sentAt?: number };
+export type LiveStep = { id: string; name: string; detail: string; args?: unknown; partialResult?: unknown };
 export type ConversationState = {
   phase: "loading" | "ready" | "gone";
   view: LanConversation | null;
-  messages: readonly LanMessage[];
+  messages: readonly RichMessage[];
   hasOlder: boolean;
   live: string | null;
+  liveThinking: string | null;
   /** The tool at work now. */
-  step: { id: string; name: string; detail: string } | null;
+  step: LiveStep | null;
   pending: readonly Pending[];
 };
 
 /** Model services say `NOT_FOUND` too, about an address or a model; what is missing on a computer was deleted there. */
 export const errorCode = (error: unknown): string => (!isRacpError(error) ? "FAILED" : error.code === "NOT_FOUND" ? "GONE" : error.code);
 
-const DETAIL_KEYS = ["command", "path", "file_path", "url", "pattern", "query", "description"];
-function detailOf(args: unknown): string {
-  const values = (args && typeof args === "object" ? args : {}) as Record<string, unknown>;
-  const found = DETAIL_KEYS.map((key) => values[key]).find((value): value is string => typeof value === "string" && value.trim() !== "");
-  return found?.trim().split("\n", 1)[0]?.slice(0, 200) ?? "";
-}
-
 /** A conversation on a computer, as one screen shows it. */
 export class RemoteConversation {
   readonly state = createStore<ConversationState>({
-    phase: "loading", view: null, messages: [], hasOlder: false, live: null, step: null, pending: [],
+    phase: "loading", view: null, messages: [], hasOlder: false, live: null, liveThinking: null, step: null, pending: [],
   });
-  private readonly live = new LiveText();
-  private older: LanMessage[] = [];
+  private readonly live = new LiveText("text");
+  private readonly liveThinking = new LiveText("thinking");
+  private older: RichMessage[] = [];
   /** `undefined` until older messages were asked for. */
   private olderCursor: string | null | undefined;
+  /** Whether the host provided full `UiMessage` items via `session/attach`. */
+  private richMode = false;
+  private richHasMore = false;
   private leave: (() => void) | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private reading = false;
@@ -68,16 +68,43 @@ export class RemoteConversation {
     if (this.reading) { this.readAgain = true; return; }
     this.reading = true;
     const mark = this.live.mark();
+    const thinkingMark = this.liveThinking.mark();
     try {
-      const view = stillWaiting(await this.link.call("session/conversation", { sessionId: this.sessionId }), this.link.state.get().roles);
-      this.live.settle(mark, view.liveText);
+      const canAttach = typeof this.link.supports === "function" && this.link.supports("session/attach");
+      const [rawView, attachResult] = await Promise.all([
+        this.link.call("session/conversation", { sessionId: this.sessionId }),
+        canAttach
+          ? this.link.call("session/attach", { sessionId: this.sessionId, role: "viewer", includeSnapshot: true }).catch(() => null)
+          : Promise.resolve(null),
+      ]);
+      const view = stillWaiting(rawView, this.link.state.get().roles);
+      const snapshot = attachResult?.snapshot;
+      const merged = snapshot
+        ? mergeSnapshotItems(snapshot.items as RacpItemLike[], (snapshot.activeItems ?? []) as RacpItemLike[])
+        : null;
+      const pageItems: RichMessage[] = merged ? merged.messages : view.messages.items;
+      const liveText = view.liveText ?? merged?.liveAssistant?.text ?? null;
+      const liveThinkingSeen = merged?.liveAssistant?.thinking ?? null;
+
+      this.richMode = Boolean(snapshot);
+      if (snapshot && this.olderCursor === undefined) {
+        this.richHasMore = Boolean(snapshot.hasMoreHistory);
+      }
+
+      this.live.settle(mark, liveText);
+      this.liveThinking.settle(thinkingMark, liveThinkingSeen);
       this.link.noteWaiting(this.sessionId, waitingOf(view));
       this.state.set((state) => {
-        const messages = this.follow(state, view);
+        const messages = this.follow(state, pageItems, snapshot ? snapshot.hasMoreHistory : view.messages.nextCursor !== null);
+        const hasOlder = this.richMode
+          ? this.richHasMore
+          : (this.olderCursor === undefined ? view.messages.nextCursor : this.olderCursor) !== null;
         return {
-          ...state, phase: "ready", view, messages,
-          hasOlder: (this.olderCursor === undefined ? view.messages.nextCursor : this.olderCursor) !== null,
-          live: this.live.text, step: view.activeTurnId ? state.step : null, pending: unrecorded(state.pending, messages, view),
+          ...state, phase: "ready", view, messages, hasOlder,
+          live: this.live.text,
+          liveThinking: this.liveThinking.text && this.liveThinking.text.trim() ? this.liveThinking.text : null,
+          step: view.activeTurnId ? state.step : null,
+          pending: unrecorded(state.pending, messages, view),
         };
       });
     } catch (error) {
@@ -91,9 +118,35 @@ export class RemoteConversation {
   }
 
   async loadOlder(): Promise<void> {
+    if (this.loadingOlder) return;
+    if (this.richMode && typeof this.link.supports === "function" && this.link.supports("session/history")) {
+      if (!this.richHasMore) return;
+      const oldest = this.state.get().messages[0]?.id;
+      if (!oldest) return;
+      this.loadingOlder = true;
+      const { gaps } = this;
+      try {
+        const page = await this.link.call("session/history", { sessionId: this.sessionId, beforeItemId: oldest, limit: 50 });
+        if (gaps !== this.gaps) return;
+        const incoming = (page.items as RacpItemLike[]).map(richMessageFromItem).filter((item): item is RichMessage => item !== null);
+        this.older = [...incoming, ...this.older];
+        this.richHasMore = Boolean(page.hasMore);
+        this.olderCursor = page.hasMore ? incoming[0]?.id ?? null : null;
+        this.state.set((state) => {
+          const tail = state.messages.filter((m) => !this.older.some((o) => o.id === m.id));
+          return { ...state, messages: this.merge(tail), hasOlder: this.richHasMore };
+        });
+      } catch {
+        // Scrolling on asks again.
+      } finally {
+        this.loadingOlder = false;
+      }
+      return;
+    }
+
     const { view } = this.state.get();
     const cursor = this.olderCursor === undefined ? view?.messages.nextCursor ?? null : this.olderCursor;
-    if (!cursor || this.loadingOlder) return;
+    if (!cursor) return;
     this.loadingOlder = true;
     const { gaps } = this;
     try {
@@ -197,23 +250,27 @@ export class RemoteConversation {
     this.state.set((state) => ({ ...state, pending: state.pending.map((entry) => (entry.id === id ? { ...entry, ...change } : entry)) }));
   }
 
-  private merge(current: readonly LanMessage[]): LanMessage[] {
+  private merge(current: readonly RichMessage[]): RichMessage[] {
     const known = new Set(current.map(({ id }) => id));
     return [...this.older.filter(({ id }) => !known.has(id)), ...current];
   }
 
   /** The Host sends the newest page only, and that moves on with every message. What it leaves behind stays known. */
-  private follow(state: ConversationState, { messages }: LanConversation): LanMessage[] {
-    const before = passed(state.messages, messages.items);
+  private follow(state: ConversationState, pageItems: readonly RichMessage[], hasMore: boolean): RichMessage[] {
+    const before = passed(state.messages, pageItems);
     if (!before) {
       this.older = [];
       this.olderCursor = undefined;
+      this.richHasMore = hasMore;
       this.gaps += 1;
     } else if (before.length) {
       this.older = before;
-      if (this.olderCursor === undefined) this.olderCursor = state.view?.messages.nextCursor ?? null;
+      if (this.olderCursor === undefined) {
+        this.olderCursor = state.view?.messages.nextCursor ?? null;
+        this.richHasMore = state.hasOlder;
+      }
     }
-    return this.merge(messages.items);
+    return this.merge(pageItems);
   }
 
   private schedule(ms = REFRESH_MS): void {
@@ -222,28 +279,39 @@ export class RemoteConversation {
 
   private hear(envelope: RacpEventEnvelope | null): void {
     if (!envelope) return this.schedule();
-    // A subagent's own steps stay on the computer.
     if (!envelope.parentToolCallId) this.play(envelope);
     if (envelope.sequence !== undefined) this.schedule();
   }
 
-  /** What changes on screen before the next full view: words and the current step. */
+  /** What changes on screen before the next full view: words, thinking and the current step. */
   private play({ kind, payload }: RacpEventEnvelope): void {
-    const { event } = (payload ?? {}) as { event?: { type?: string; toolCallId?: string; toolName?: string; args?: unknown; message?: { role?: string } } & TextUpdate };
+    const { event } = (payload ?? {}) as {
+      event?: { type?: string; toolCallId?: string; toolName?: string; args?: unknown; partialResult?: unknown; message?: { role?: string } } & TextUpdate;
+    };
     if (!event) return;
     const assistant = event.message?.role === "assistant";
-    if (event.type === "message_start" && assistant) this.live.begin();
-    else if (event.type === "message_update" && assistant) this.live.update(event);
-    else if (event.type === "message_end" && assistant) this.live.end();
-    else if (event.type === "tool_start" && event.toolCallId) {
-      const step = { id: event.toolCallId, name: event.toolName ?? "", detail: detailOf(event.args) };
+    if (event.type === "message_start" && assistant) {
+      this.live.begin();
+      this.liveThinking.begin();
+    } else if (event.type === "message_update" && assistant) {
+      this.live.update(event);
+      this.liveThinking.update(event);
+    } else if (event.type === "message_end" && assistant) {
+      this.live.end();
+      this.liveThinking.end();
+    } else if (event.type === "tool_start" && event.toolCallId) {
+      const step: LiveStep = { id: event.toolCallId, name: event.toolName ?? "", detail: summarizeToolArgs(event.args), ...(event.args !== undefined ? { args: event.args } : {}) };
       this.state.set((state) => ({ ...state, step }));
+      return;
+    } else if (event.type === "tool_update" && event.toolCallId) {
+      this.state.set((state) => (state.step && state.step.id === event.toolCallId ? { ...state, step: { ...state.step, partialResult: event.partialResult } } : state));
       return;
     } else if (event.type === "tool_end") {
       this.state.set((state) => (state.step?.id === event.toolCallId ? { ...state, step: null } : state));
       return;
     } else if (kind !== "item.delta") return;
-    this.state.set((state) => (state.live === this.live.text ? state : { ...state, live: this.live.text }));
+    const nextThinking = this.liveThinking.text && this.liveThinking.text.trim() ? this.liveThinking.text : null;
+    this.state.set((state) => (state.live === this.live.text && state.liveThinking === nextThinking ? state : { ...state, live: this.live.text, liveThinking: nextThinking }));
   }
 }
 
@@ -260,13 +328,13 @@ export function stillWaiting(view: LanConversation, roles: readonly RacpRole[]):
 }
 
 /** The known messages from before a newer page, or `null` when the page starts after all of them: then some in between were never seen. */
-export function passed(known: readonly LanMessage[], page: readonly LanMessage[]): LanMessage[] | null {
+export function passed<T extends { id: string }>(known: readonly T[], page: readonly T[]): T[] | null {
   const at = known.findIndex(({ id }) => id === page[0]?.id);
   return at < 0 ? null : known.slice(0, at);
 }
 
 /** Messages of this phone the record does not show yet. */
-export function unrecorded(pending: readonly Pending[], messages: readonly LanMessage[], view: Pick<LanConversation, "queue">, now = Date.now()): Pending[] {
+export function unrecorded(pending: readonly Pending[], messages: readonly RichMessage[], view: Pick<LanConversation, "queue">, now = Date.now()): Pending[] {
   const recorded = new Set(messages.map(({ id }) => id));
   const queued = new Set(view.queue.map(({ id }) => id));
   return pending.filter(({ id, turnId, state, sentAt }) =>

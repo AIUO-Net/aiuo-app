@@ -12,6 +12,7 @@ import { openChat, phoneModels, providers, rememberModel, removeChat, renameChat
 import { useTheme } from "@/theme";
 import { Choice, Composer, Dock, LINE } from "@/ui/Composer";
 import { Empty, GlassGroup, Row } from "@/ui/controls";
+import { MediaProvider } from "@/ui/ImageViewer";
 import { ModelSheet } from "@/ui/ModelSheet";
 import { RenameSheet } from "@/ui/RenameSheet";
 import { Bar, Body, Screen, useBarInset, useWide } from "@/ui/Screen";
@@ -52,7 +53,9 @@ function Talk({ talk }: { talk: LocalConversation }) {
     <View style={{ flex: 1 }}>
       <Screen bar={<Bar title={chat.title || t("untitled")} note={t("phone")} {...(wide ? { leave: null } : {})} right={<GlassGroup controls={wide ? [more] : [{ name: "compose", label: t("newTitle"), onPress: () => router.push(`/new?on=${PHONE}`) }, more]} />} />}>
         <Body>
-          <Transcript ref={list} entries={entries} top={top} bottom={foot} onRetry={() => void talk.retry()} />
+          <MediaProvider caller={null} scope="phone" sessionId={chat.id}>
+            <Transcript ref={list} entries={entries} top={top} bottom={foot} onRetry={() => void talk.retry()} />
+          </MediaProvider>
           <Dock onSize={setFoot}>
             <Composer id={chat.id} placeholder={t("message")} disabled={busy} onSend={(text) => { list.current?.latest(); void talk.send(text); }} onStop={busy ? () => talk.stop() : undefined}>
               {(short) => <Choice short={short} mark={maker ? <ServiceMark id={maker} size={17} color={c.ink2} /> : null} name={t("model")} label={chat.model.modelId} disabled={busy} onPress={() => setSheet("model")} />}

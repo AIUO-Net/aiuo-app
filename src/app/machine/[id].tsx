@@ -1,6 +1,6 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useState, type ReactNode } from "react";
-import { ScrollView, Text, View } from "react-native";
+import { Linking, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Line } from "react-native-svg";
 
@@ -89,6 +89,11 @@ function Details({ machine, link, first }: { machine: Machine; link: MachineLink
             <View style={{ paddingHorizontal: space.xl, gap: space.l }}>
               <Text style={[type.body, { color: c.ink2, lineHeight: 24, textAlign: "center" }]}>{troubleText(status, machine.name)}</Text>
               {status === "outdated" ? null : <Button kind="primary" label={t("pairAgain")} onPress={() => router.push("/pair")} />}
+            </View>
+          ) : status === "offline" ? (
+            <View style={{ paddingHorizontal: space.xl, gap: space.l }}>
+              <Text style={[type.note, { color: c.ink2, fontSize: 14, lineHeight: 20, textAlign: "center" }]}>{t("offlineHint")}</Text>
+              <Button label={t("openSystemSettings")} onPress={() => void Linking.openSettings()} />
             </View>
           ) : null}
           <View>

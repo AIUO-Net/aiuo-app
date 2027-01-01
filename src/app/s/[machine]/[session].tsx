@@ -1,6 +1,6 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Text, View } from "react-native";
+import { ActivityIndicator, Linking, Text, View } from "react-native";
 
 import { errorText, t } from "@/i18n";
 import { takeOver } from "@/lib/handoff";
@@ -16,7 +16,8 @@ import { space, type, useTheme } from "@/theme";
 import { Choice, Composer, Dock, LINE } from "@/ui/Composer";
 import { Button, Empty, GlassGroup, HAIR, IconButton, Row } from "@/ui/controls";
 import { Decision, canDecide } from "@/ui/Decision";
-import { Levels, ModelSheet, UNSAID, levelName } from "@/ui/ModelSheet";
+import { MediaProvider } from "@/ui/ImageViewer";
+import { Levels, ModelSheet, levelName } from "@/ui/ModelSheet";
 import { Notice } from "@/ui/Notice";
 import { troubleText } from "@/ui/Places";
 import { RenameSheet } from "@/ui/RenameSheet";
@@ -127,17 +128,30 @@ function Talk({ link, machine, sessionId }: { link: MachineLink; machine: Machin
   const maker = makerOf(model);
   const more = { name: "more" as const, label: t("more"), disabled: !online, onPress: () => setSheet("more") };
 
-  const repair = status === "refused" || status === "identity" ? { action: t("pairAgain"), onAction: () => router.push("/pair") } : null;
+  const repair = status === "refused" || status === "identity"
+    ? { action: t("pairAgain"), onAction: () => router.push("/pair") }
+    : status === "offline"
+      ? { action: t("systemSettings"), onAction: () => void Linking.openSettings() }
+      : null;
   const empty = phase === "loading" && !entries.length;
   const body = phase === "gone" ? <View style={{ flex: 1, paddingTop: top }}><Empty text={t("gone")} /></View> : empty && !online && status !== "connecting" ? (
     <View style={{ flex: 1, justifyContent: "center" }}>
-      <Empty icon={needsUser(status) ? "warning" : "unplug"} text={troubleText(status, machine.name)} action={repair ? <Button label={repair.action} onPress={repair.onAction} /> : null} />
+      <Empty
+        icon={needsUser(status) ? "warning" : "unplug"}
+        text={troubleText(status, machine.name)}
+        {...(status === "offline" ? { note: t("offlineHint") } : {})}
+        action={status === "offline" ? <Button label={t("openSystemSettings")} onPress={() => void Linking.openSettings()} /> : repair ? <Button label={repair.action} onPress={repair.onAction} /> : null}
+      />
     </View>
   ) : (
     <Body>
       {empty
         ? <View style={{ flex: 1, justifyContent: "center" }}><ActivityIndicator accessibilityLabel={t("loading")} color={c.ink3} /></View>
-        : <Transcript ref={list} entries={entries} top={top} bottom={foot} onOlder={state.hasOlder ? () => void talk.loadOlder() : undefined} footer={state.hasOlder ? <ActivityIndicator accessibilityLabel={t("older")} color={c.ink3} style={{ padding: space.l }} /> : null} onRetry={(id) => void talk.retry(id)} onDiscard={(id) => talk.discard(id)} />}
+        : (
+          <MediaProvider caller={link} scope={machine.id} sessionId={sessionId} projectId={known?.projectId ?? null}>
+            <Transcript ref={list} entries={entries} top={top} bottom={foot} onOlder={state.hasOlder ? () => void talk.loadOlder() : undefined} footer={state.hasOlder ? <ActivityIndicator accessibilityLabel={t("older")} color={c.ink3} style={{ padding: space.l }} /> : null} onRetry={(id) => void talk.retry(id)} onDiscard={(id) => talk.discard(id)} />
+          </MediaProvider>
+        )}
       <Dock dense={decision !== null} onSize={setFoot}>
         {online ? null : <Notice icon={status === "connecting" ? "retry" : needsUser(status) ? "warning" : "unplug"} text={troubleText(status, machine.name)} {...repair} />}
         {view?.queue.length ? <Queue talk={talk} items={view.queue} /> : null}
@@ -145,7 +159,7 @@ function Talk({ link, machine, sessionId }: { link: MachineLink; machine: Machin
         {closed ? <Notice {...closed} /> : decision ?? (
           <Composer id={sessionId} placeholder={view?.activeTurnId ? t("followUp") : t("message")} disabled={!online || !view} onSend={(text) => { list.current?.latest(); void talk.send(text); }} onStop={view?.activeTurnId && online ? () => void talk.stop().catch(report) : undefined}>
             {(short) => (view?.canSelectModel ? (
-              <Choice short={short} mark={maker ? <ServiceMark id={maker} size={17} color={c.ink2} /> : null} name={t("model")} label={[model, thinking && thinking.level !== UNSAID ? levelName(thinking.level) : ""].filter(Boolean).join(" · ")} disabled={busy || !online} onPress={() => setSheet("model")} />
+              <Choice short={short} mark={maker ? <ServiceMark id={maker} size={17} color={c.ink2} /> : null} name={t("model")} label={model} {...(thinking && thinking.level !== "off" ? { badge: levelName(thinking.level) } : {})} disabled={busy || !online} onPress={() => setSheet("model")} />
             ) : null)}
           </Composer>
         )}
