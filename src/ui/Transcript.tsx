@@ -1,6 +1,6 @@
-import { useImperativeHandle, useMemo, useRef, useState, type ReactElement, type Ref } from "react";
+import { useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactElement, type Ref } from "react";
 import { FlatList, Linking, Pressable, Text, TextInput, View, useWindowDimensions, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
-import Animated, { FadeIn, FadeInUp, FadeOut, ZoomOut, useReducedMotion, withTiming } from "react-native-reanimated";
+import Animated, { FadeIn, FadeInDown, FadeInUp, FadeOut, ZoomOut, useReducedMotion, withTiming } from "react-native-reanimated";
 
 import { joinLabel, t } from "@/i18n";
 import type { HostedSearch, RichAttachment, RichMessage } from "@/machines/messages";
@@ -13,7 +13,7 @@ import { Icon } from "./Icon";
 import { ResolvedImage } from "./ImageViewer";
 import { CopyButton, Markdown } from "./Markdown";
 import { feel } from "./feel";
-import { CRISP_EASE, DURATION, RotatingChevron } from "./motion";
+import { CRISP_EASE, DURATION, RotatingChevron, usePressScale } from "./motion";
 import { GUTTER, column, underBars } from "./Screen";
 import { Running } from "./Signs";
 import { toolIcon, toolWord } from "./tool-copy";
@@ -137,6 +137,8 @@ function Bubble({
   const { c } = useTheme();
   const look = useFieldLook();
   const [showActions, setShowActions] = useState(false);
+  const still = useReducedMotion();
+  const sink = usePressScale(0.97);
   const editable = Boolean(message && !message.sessionMessage && !faint);
   const editSeed = (editable && message?.command) || text;
   const [editing, setEditing] = useState(false);
@@ -257,9 +259,15 @@ function Bubble({
         )
       ) : null}
       {display.trim() ? (
+        <Animated.View style={[{ maxWidth: "100%" }, sink.animatedStyle]}>
         <Pressable
+          accessibilityRole="button"
+          accessibilityHint={t("messageActionsHint")}
+          accessibilityState={{ expanded: showActions }}
           onPress={toggleActions}
-          onLongPress={() => { if (!showActions) { feel.hold(); setShowActions(true); } }}
+          onPressIn={sink.onPressIn}
+          onPressOut={sink.onPressOut}
+          onLongPress={() => { sink.onPressOut(); if (!showActions) { feel.hold(); setShowActions(true); } }}
           delayLongPress={320}
           style={({ pressed }) => ({
             backgroundColor: pressed || showActions ? c.pressed : c.fill,
@@ -274,9 +282,14 @@ function Bubble({
           {message ? <MentionChips message={message} /> : null}
           <Text selectable style={[type.body, { color: c.ink, lineHeight: 24 }]}>{display}</Text>
         </Pressable>
+        </Animated.View>
       ) : null}
       {showActions && hasVisibleContent ? (
-        <Animated.View entering={FadeIn.duration(DURATION.quick)} exiting={FadeOut.duration(DURATION.instant)} style={{ flexDirection: "row", alignItems: "center", marginRight: -space.xs, marginBottom: -space.xs }}>
+        <Animated.View
+          entering={still ? undefined : FadeInDown.duration(DURATION.base).easing(CRISP_EASE).withInitialValues({ opacity: 0, transform: [{ translateY: -6 }] })}
+          exiting={still ? undefined : FadeOut.duration(DURATION.instant)}
+          style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: space.xs, borderRadius: 999, borderCurve: "continuous", borderWidth: HAIR, borderColor: c.line, backgroundColor: c.surface }}
+        >
           {text.trim() ? <CopyButton text={text} size={15} /> : null}
           {editable && onEditMessage ? (
             <IconButton name="rename" label={t("editMessage")} size={15} color={c.ink2} disabled={busy} onPress={beginEdit} />
@@ -345,7 +358,8 @@ function HostedSearchCard({ search }: { search: HostedSearch }) {
       <Pressable
         accessibilityRole="button"
         disabled={!hasDetails}
-        onPress={() => setOpen((v) => !v)}
+        accessibilityState={{ expanded: open, disabled: !hasDetails }}
+        onPress={() => { feel.select(); setOpen((v) => !v); }}
         hitSlop={6}
         style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space.s, minHeight: 28, opacity: pressed ? 0.6 : 1 })}
       >
@@ -353,13 +367,13 @@ function HostedSearchCard({ search }: { search: HostedSearch }) {
         <Text style={[type.label, { color: search.status === "failed" ? c.danger : c.ink2 }]}>{t("hostedSearch")}</Text>
         {summary ? <Text numberOfLines={1} style={[type.note, { color: c.ink3, flex: 1 }]}>{summary}</Text> : <View style={{ flex: 1 }} />}
         {hasDetails ? (
-          <View style={{ transform: [{ rotate: open ? "180deg" : "0deg" }] }}>
+          <RotatingChevron open={open}>
             <Icon name="down" size={14} color={c.ink3} />
-          </View>
+          </RotatingChevron>
         ) : null}
       </Pressable>
       {open && hasDetails ? (
-        <View style={{ borderLeftWidth: 1.5, borderLeftColor: c.line, marginLeft: 7, paddingLeft: space.m, gap: 4 }}>
+        <Animated.View entering={FadeIn.duration(DURATION.base)} style={{ borderLeftWidth: 1.5, borderLeftColor: c.line, marginLeft: 7, paddingLeft: space.m, gap: 4 }}>
           {results.slice(0, 12).map((res, index) => (
             <Pressable key={index} disabled={!res.url} onPress={() => { if (res.url) void Linking.openURL(res.url).catch(() => undefined); }}>
               <Text numberOfLines={1} style={[type.note, { color: c.ink2, textDecorationLine: res.url ? "underline" : "none" }]}>
@@ -367,7 +381,7 @@ function HostedSearchCard({ search }: { search: HostedSearch }) {
               </Text>
             </Pressable>
           ))}
-        </View>
+        </Animated.View>
       ) : null}
     </View>
   );
@@ -404,21 +418,21 @@ function TurnChangesCard({ files, onOpenReview }: { files: readonly TurnChangedF
       <Pressable
         accessibilityRole="button"
         accessibilityState={{ expanded: open }}
-        onPress={() => setOpen((v) => !v)}
-        style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space.s, paddingHorizontal: space.m, paddingVertical: space.s + 1, opacity: pressed ? 0.7 : 1 })}
+        onPress={() => { feel.select(); setOpen((v) => !v); }}
+        style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space.s, paddingHorizontal: space.m, paddingVertical: space.s + 1, backgroundColor: pressed ? c.line : "transparent" })}
       >
         <RotatingChevron open={open} closedDeg={-90} openDeg={0}>
           <Icon name="down" size={13} color={c.ink3} />
         </RotatingChevron>
-        <Text style={[type.label, { color: c.ink, fontSize: 12 }]}>{t("turnChangesTitle")}</Text>
-        <Text style={[type.note, { color: c.ink3, fontSize: 12, flex: 1 }]}>{t("chipFiles", { count: files.length })}</Text>
+        <Text style={[type.caption, { color: c.ink, fontWeight: "600" }]}>{t("turnChangesTitle")}</Text>
+        <Text style={[type.caption, { color: c.ink3, fontWeight: "400", flex: 1 }]}>{t("chipFiles", { count: files.length })}</Text>
         <View style={{ flexDirection: "row", gap: 4 }}>
           {totalAdd > 0 ? <Text style={{ fontFamily: mono, fontSize: 11, fontWeight: "600", color: "#1B7F3A" }}>{`+${totalAdd}`}</Text> : null}
           {totalDel > 0 ? <Text style={{ fontFamily: mono, fontSize: 11, fontWeight: "600", color: c.danger }}>{`−${totalDel}`}</Text> : null}
         </View>
       </Pressable>
       {open ? (
-        <View style={{ borderTopWidth: HAIR, borderTopColor: c.line, paddingVertical: 4 }}>
+        <Animated.View entering={FadeIn.duration(DURATION.base)} style={{ borderTopWidth: HAIR, borderTopColor: c.line, paddingVertical: 4 }}>
           {files.slice(0, 12).map((file) => (
             <Pressable
               key={file.path}
@@ -429,12 +443,13 @@ function TurnChangesCard({ files, onOpenReview }: { files: readonly TurnChangedF
               <Icon name="file" size={13} color={c.ink2} />
               <Text numberOfLines={1} ellipsizeMode="middle" style={{ fontFamily: mono, fontSize: 12, color: c.ink, flex: 1 }}>{file.path}</Text>
               <View style={{ flexDirection: "row", gap: 4 }}>
-                {file.additions > 0 ? <Text style={{ fontFamily: mono, fontSize: 11, color: "#1B7F3A" }}>{`+${file.additions}`}</Text> : null}
-                {file.deletions > 0 ? <Text style={{ fontFamily: mono, fontSize: 11, color: c.danger }}>{`−${file.deletions}`}</Text> : null}
+                {file.additions > 0 ? <Text style={{ fontFamily: mono, fontSize: 11, color: "#1B7F3A", fontVariant: ["tabular-nums"] }}>{`+${file.additions}`}</Text> : null}
+                {file.deletions > 0 ? <Text style={{ fontFamily: mono, fontSize: 11, color: c.danger, fontVariant: ["tabular-nums"] }}>{`−${file.deletions}`}</Text> : null}
               </View>
+              {onOpenReview ? <Icon name="next" size={12} color={c.ink3} /> : null}
             </Pressable>
           ))}
-        </View>
+        </Animated.View>
       ) : null}
     </View>
   );
@@ -474,7 +489,7 @@ function ToolStepCard({
         accessibilityState={hasDetails ? { expanded: open } : undefined}
         accessibilityLabel={joinLabel(toolWord(name), step.summary, failed ? t("stepFailed") : "")}
         disabled={!hasDetails}
-        onPress={() => setOpen((v) => !v)}
+        onPress={() => { feel.select(); setOpen((v) => !v); }}
         hitSlop={4}
         style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space.s, minHeight: 30, opacity: pressed && hasDetails ? 0.6 : 1 })}
       >
@@ -740,6 +755,10 @@ const grow = () => {
 };
 /** A message just sent rises out of the composer it left, settling as it arrives. */
 const SENT = FadeInUp.duration(DURATION.base + 60).easing(CRISP_EASE).withInitialValues({ opacity: 0, transform: [{ translateY: 18 }] });
+/** A reply beginning while the reader watches surfaces gently, a shorter distance than what they sent. */
+const REPLY = FadeInUp.duration(DURATION.base).easing(CRISP_EASE).withInitialValues({ opacity: 0, transform: [{ translateY: 8 }] });
+/** The parts of a reply that appear as it is being written; each keeps its id while it streams. */
+const ARRIVING: ReadonlySet<Entry["kind"]> = new Set(["liveThinking", "live", "working", "problem"]);
 export type TranscriptHandle = { /** Back to the end, and along with it from there. */ latest(): void };
 
 /**
@@ -788,6 +807,9 @@ export function Transcript({
   const from = useRef(0);
   const returning = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dragged = useRef(false);
+  /** What was already there when the conversation opened arrived with the screen, not after it. */
+  const settled = useRef(false);
+  useEffect(() => { settled.current = true; }, []);
   const { height } = useWindowDimensions();
   const [reading, setReading] = useState(false);
   const [away, setAway] = useState(false);
@@ -933,7 +955,9 @@ export function Transcript({
           const above = entries[entries.length - index - 2];
           // Work and its answer belong together; a new request starts a new part.
           const gap = !above ? 0 : item.kind === "user" || item.kind === "pending" ? space.xxl : above.kind === "user" || above.kind === "pending" ? space.xl : space.m;
-          return <View style={{ paddingTop: gap }}>{draw(item, index)}</View>;
+          // Always an Animated.View, so the row never remounts when `settled` flips; `entering` only acts on mount.
+          const entering = !still && settled.current && ARRIVING.has(item.kind) ? REPLY : undefined;
+          return <Animated.View entering={entering} style={{ paddingTop: gap }}>{draw(item, index)}</Animated.View>;
         }}
         // Upside down: the header is what the reader sees at the bottom. It also fills up what a short conversation leaves free.
         ListHeaderComponent={<View style={{ height: bottom + space.l }} />} ListHeaderComponentStyle={{ flexGrow: 1 }} ListFooterComponent={footer ?? undefined} onEndReached={onOlder} onEndReachedThreshold={0.6} {...underBars(bottom, top)}

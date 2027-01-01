@@ -7,7 +7,7 @@ import type { MachineLink } from "@/machines/link";
 import { errorCode } from "@/machines/remote-conversation";
 import { serviceAt } from "@/models/makers";
 import { space, type, useTheme } from "@/theme";
-import { Empty, Group, IconButton, Row, Toggle } from "@/ui/controls";
+import { Empty, Group, IconButton, Row, Skeleton, Toggle } from "@/ui/controls";
 import { ScalePressable, SoftEnter } from "@/ui/motion";
 import { column, underBars } from "@/ui/Screen";
 import { ServiceMark } from "@/ui/ServiceMark";
@@ -225,7 +225,7 @@ export function CapabilitiesTab({ link, top, bottom }: { link: MachineLink; top:
 
       <SoftEnter key={tab}>
       {tab === "providers" ? (
-        providers === null ? <ActivityIndicator color={c.ink3} style={{ padding: space.xxl }} /> : !providers.length ? <Empty icon="agent" text={t("noItems")} /> : (
+        providers === null ? <Skeleton rows={3} /> : !providers.length ? <Empty icon="agent" text={t("noItems")} /> : (
           <Group>
             {providers.map((p, index) => (
               <Row
@@ -253,7 +253,7 @@ export function CapabilitiesTab({ link, top, bottom }: { link: MachineLink; top:
       ) : null}
 
       {tab === "mcp" ? (
-        mcps === null ? <ActivityIndicator color={c.ink3} style={{ padding: space.xxl }} /> : !mcps.servers.length ? <Empty icon="tool" text={t("noItems")} /> : (
+        mcps === null ? <Skeleton rows={3} /> : !mcps.servers.length ? <Empty icon="tool" text={t("noItems")} /> : (
           <Group>
             {mcps.servers.map((m, index) => {
               const st = mcps.statuses.get(m.id);
@@ -288,7 +288,7 @@ export function CapabilitiesTab({ link, top, bottom }: { link: MachineLink; top:
       ) : null}
 
       {tab === "skills" ? (
-        skills === null ? <ActivityIndicator color={c.ink3} style={{ padding: space.xxl }} /> : !skills.length ? <Empty icon="sparkles" text={t("noItems")} /> : (
+        skills === null ? <Skeleton rows={3} /> : !skills.length ? <Empty icon="sparkles" text={t("noItems")} /> : (
           <Group>
             {skills.map((s, index) => (
               <Row
@@ -307,7 +307,7 @@ export function CapabilitiesTab({ link, top, bottom }: { link: MachineLink; top:
       ) : null}
 
       {tab === "plugins" ? (
-        plugins === null ? <ActivityIndicator color={c.ink3} style={{ padding: space.xxl }} /> : !plugins.length ? <Empty icon="sliders" text={t("noItems")} /> : (
+        plugins === null ? <Skeleton rows={3} /> : !plugins.length ? <Empty icon="sliders" text={t("noItems")} /> : (
           <Group>
             {plugins.map((p, index) => (
               <Row
@@ -335,7 +335,7 @@ export function CapabilitiesTab({ link, top, bottom }: { link: MachineLink; top:
       ) : null}
 
       {tab === "subagents" ? (
-        subagents === null ? <ActivityIndicator color={c.ink3} style={{ padding: space.xxl }} /> : !subagents.length ? <Empty icon="agent" text={t("noItems")} /> : (
+        subagents === null ? <Skeleton rows={3} /> : !subagents.length ? <Empty icon="agent" text={t("noItems")} /> : (
           <Group>
             {subagents.map((s, index) => (
               <Row

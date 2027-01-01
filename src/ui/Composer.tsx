@@ -11,7 +11,7 @@ import { mono, radius, space, type, useTheme } from "@/theme";
 import { HAIR, useFieldLook } from "./controls";
 import { Fade, GLASS, GlassPanel } from "./Glass";
 import { Icon, type IconName } from "./Icon";
-import { DURATION, PRESS_SPRING, usePressScale } from "./motion";
+import { CRISP_EASE, DURATION, PRESS_SPRING, usePressScale } from "./motion";
 import { GUTTER, column, useBarInset, useLow, useRest } from "./Screen";
 
 /** The height of one line at the bottom, whatever it holds: a composer at rest, a search field, the way to a new conversation. */
@@ -104,7 +104,9 @@ function RoundButton({ icon, label, onPress, disabled, quiet }: { icon: IconName
       <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: Boolean(disabled) }} disabled={disabled} onPress={onPress} onPressIn={onPressIn} onPressOut={onPressOut} hitSlop={6}
         style={({ pressed }) => ({ width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center", backgroundColor: c.fill, overflow: "hidden", opacity: pressed ? 0.82 : 1 })}>
         <Animated.View pointerEvents="none" style={[{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, borderRadius: 17, backgroundColor: c.ink }, fillStyle]} />
-        {icon === "stop" ? <View style={{ width: 11, height: 11, borderRadius: 3, backgroundColor: ink }} /> : <Icon name={icon} size={19} color={ink} weight={2.3} />}
+        <Animated.View key={`${icon}-${solid ? "solid" : "soft"}`} entering={still ? undefined : FadeIn.duration(DURATION.quick)}>
+          {icon === "stop" ? <View style={{ width: 11, height: 11, borderRadius: 3, backgroundColor: ink }} /> : <Icon name={icon} size={19} color={ink} weight={2.3} />}
+        </Animated.View>
       </Pressable>
     </Animated.View>
   );
@@ -288,6 +290,15 @@ export function Composer({
     }
   };
   const stop = onStop ? () => { feel.hold(); onStop(); } : undefined;
+  const stillSwap = useReducedMotion();
+  /** Send, stop and steer trade places by growing and shrinking where they stand, never by cutting. */
+  const swap = stillSwap
+    ? { entering: undefined, exiting: undefined, layout: undefined }
+    : {
+        entering: ZoomIn.duration(DURATION.quick).easing(CRISP_EASE).withInitialValues({ transform: [{ scale: 0.6 }] }),
+        exiting: ZoomOut.duration(DURATION.instant),
+        layout: LinearTransition.duration(DURATION.base).easing(CRISP_EASE),
+      };
 
   return (
     <View>
@@ -435,13 +446,23 @@ export function Composer({
               {extra}
             </View>
           ) : null}
-          <View style={{ flexDirection: "row", alignItems: "center", gap: space.s }}>
-            {stop ? <RoundButton icon="stop" label={t("stop")} onPress={stop} quiet={hasContent} /> : null}
-            {stop && onSteer && hasContent ? (
-              <RoundButton icon="zap" label={t("steer")} disabled={!ready} quiet onPress={() => void submit("steer")} />
+          <Animated.View layout={swap.layout} style={{ flexDirection: "row", alignItems: "center", gap: space.s }}>
+            {stop ? (
+              <Animated.View key="stop" entering={swap.entering} exiting={swap.exiting} layout={swap.layout}>
+                <RoundButton icon="stop" label={t("stop")} onPress={stop} quiet={hasContent} />
+              </Animated.View>
             ) : null}
-            {stop && !hasContent ? null : <RoundButton icon="send" label={t("send")} disabled={!ready} onPress={() => void submit("send")} />}
-          </View>
+            {stop && onSteer && hasContent ? (
+              <Animated.View key="steer" entering={swap.entering} exiting={swap.exiting} layout={swap.layout}>
+                <RoundButton icon="zap" label={t("steer")} disabled={!ready} quiet onPress={() => void submit("steer")} />
+              </Animated.View>
+            ) : null}
+            {stop && !hasContent ? null : (
+              <Animated.View key="send" entering={swap.entering} exiting={swap.exiting} layout={swap.layout}>
+                <RoundButton icon="send" label={t("send")} disabled={!ready} onPress={() => void submit("send")} />
+              </Animated.View>
+            )}
+          </Animated.View>
         </View>
       </View>
     </View>

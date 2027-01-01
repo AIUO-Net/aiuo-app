@@ -2,7 +2,7 @@ import * as Clipboard from "expo-clipboard";
 import { feel } from "@/ui/feel";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Linking, View } from "react-native";
+import { Linking, View } from "react-native";
 
 import { errorText, t } from "@/i18n";
 import { takeOver } from "@/lib/handoff";
@@ -18,12 +18,12 @@ import { makerOf } from "@/models/makers";
 import { LAN_TEMPORARY_PROJECT, type LanModelCatalog, type LanThinking } from "@/racp";
 import { space, useTheme } from "@/theme";
 import { Choice, Composer, Dock, LINE, type ComposerHandle, type ComposerSuggestion } from "@/ui/Composer";
-import { Button, Empty, GlassGroup, Row } from "@/ui/controls";
+import { Button, Empty, GlassGroup, OlderSkeleton, Row, ThreadSkeleton } from "@/ui/controls";
 import { Decision, canDecide } from "@/ui/Decision";
 import { Icon } from "@/ui/Icon";
 import { MediaProvider } from "@/ui/ImageViewer";
 import { Levels, ModelSheet, levelName } from "@/ui/ModelSheet";
-import { ScalePressable } from "@/ui/motion";
+import { ScalePressable, Unveil } from "@/ui/motion";
 import { Notice } from "@/ui/Notice";
 import { troubleText } from "@/ui/Places";
 import { ProjectPickerSheet } from "@/ui/ProjectPickerSheet";
@@ -352,6 +352,7 @@ function Talk({ link, machine, sessionId }: { link: MachineLink; machine: Machin
       ? { action: t("reconnect"), onAction: reconnectNow }
       : null;
   const empty = phase === "loading" && !entries.length;
+  const [waited] = useState(empty);
   const body = phase === "gone" ? <View style={{ flex: 1, paddingTop: top }}><Empty text={t("gone")} /></View> : empty && !online && status !== "connecting" ? (
     <View style={{ flex: 1, justifyContent: "center" }}>
       <Empty
@@ -369,8 +370,9 @@ function Talk({ link, machine, sessionId }: { link: MachineLink; machine: Machin
   ) : (
     <Body>
       {empty
-        ? <View style={{ flex: 1, justifyContent: "center" }}><ActivityIndicator accessibilityLabel={t("loading")} color={c.ink3} /></View>
+        ? <ThreadSkeleton bottom={foot} />
         : (
+          <Unveil after={waited} style={{ flex: 1 }}>
           <MediaProvider caller={link} scope={machine.id} sessionId={sessionId} projectId={known?.projectId ?? null}>
             <Transcript
               ref={list}
@@ -379,7 +381,7 @@ function Talk({ link, machine, sessionId }: { link: MachineLink; machine: Machin
               top={top}
               bottom={foot}
               onOlder={state.hasOlder ? () => void talk.loadOlder() : undefined}
-              footer={state.hasOlder ? <ActivityIndicator accessibilityLabel={t("older")} color={c.ink3} style={{ padding: space.l }} /> : null}
+              footer={state.hasOlder ? <OlderSkeleton /> : null}
               onRetry={(id) => void talk.retry(id)}
               onDiscard={(id) => talk.discard(id)}
               onEditMessage={!closed && canEditMessages && view ? requestEditMessage : undefined}
@@ -391,6 +393,7 @@ function Talk({ link, machine, sessionId }: { link: MachineLink; machine: Machin
               onStopSubagent={canStopSubagent ? () => void talk.stopSubagent().then(() => toast(t("subagentStoppedToast")), report) : undefined}
             />
           </MediaProvider>
+          </Unveil>
         )}
       <Dock dense={decision !== null} onSize={setFoot}>
         {state.offlineCache && !online ? <Notice icon="clock" text={t("offlineCachedNotice")} /> : null}

@@ -20,7 +20,9 @@ import { Foot, LINE } from "./Composer";
 import { Button, Empty, GlassButton, GlassGroup, HAIR, Row, Search, Tag } from "./controls";
 import { Fade, GLASS, Glass, Ground } from "./Glass";
 import { Icon, type IconName } from "./Icon";
-import { Breathe, ScalePressable, SoftEnter } from "./motion";
+import Animated, { LinearTransition, ZoomIn, ZoomOut } from "react-native-reanimated";
+
+import { Breathe, CRISP_EASE, DURATION, PRESS_SPRING, ScalePressable, SoftEnter } from "./motion";
 import { Places, troubleText } from "./Places";
 import { ProjectPickerSheet } from "./ProjectPickerSheet";
 import { QuickComposeBar, QuickComposeSheets, useQuickCompose } from "./QuickCompose";
@@ -31,6 +33,10 @@ import { Needed, Running } from "./Signs";
 import { toast } from "./toast";
 import { toolIcon } from "./tool-copy";
 import { PHONE, usePlaces } from "./use-places";
+
+const DOCK_BUTTON_IN = ZoomIn.duration(DURATION.base).easing(CRISP_EASE);
+const DOCK_BUTTON_OUT = ZoomOut.duration(DURATION.quick);
+const DOCK_GLIDE = LinearTransition.springify().damping(PRESS_SPRING.damping).stiffness(PRESS_SPRING.stiffness).mass(PRESS_SPRING.mass);
 
 /** A phone conversation in the shape the shared list understands. */
 const localSession = ({ id, title, updatedAt, busy, waiting, pinned }: { id: string; title: string; updatedAt: number; busy: boolean; waiting?: boolean; pinned?: boolean }): LanSession => ({
@@ -1052,29 +1058,35 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
             ) : (
               <View style={{ flexDirection: "row", gap: space.s + 2 }}>
                 {searching ? (
-                  <Glass style={{ flex: 1, flexDirection: "row", alignItems: "center", borderRadius: LINE / 2, paddingRight: space.xs }}>
-                    <Search onGlass autoFocus value={query} onChange={setQuery} placeholder={target ? t("searchIn", { name: target.name }) : t("search")} />
-                    <Pressable accessibilityRole="button" accessibilityLabel={t("cancel")} onPress={stopSearch} hitSlop={6} style={({ pressed }) => ({ paddingHorizontal: space.m, height: 38, justifyContent: "center", opacity: pressed ? 0.6 : 1 })}>
-                      <Text style={[type.label, { color: c.ink }]}>{t("cancel")}</Text>
-                    </Pressable>
-                  </Glass>
+                  <SoftEnter key="dock-search" duration={DURATION.quick} style={{ flex: 1 }}>
+                    <Glass style={{ flex: 1, flexDirection: "row", alignItems: "center", borderRadius: LINE / 2, paddingRight: space.xs }}>
+                      <Search onGlass autoFocus value={query} onChange={setQuery} placeholder={target ? t("searchIn", { name: target.name }) : t("search")} />
+                      <ScalePressable scaleTo={0.94} accessibilityRole="button" accessibilityLabel={t("cancel")} onPress={() => { feel.tap(); stopSearch(); }} hitSlop={6} style={({ pressed }) => ({ paddingHorizontal: space.m, height: 38, justifyContent: "center", opacity: pressed ? 0.6 : 1 })}>
+                        <Text style={[type.label, { color: c.ink }]}>{t("cancel")}</Text>
+                      </ScalePressable>
+                    </Glass>
+                  </SoftEnter>
                 ) : aside ? (
                   <>
-                    <GlassButton size={LINE} name="search" label={t("search")} onPress={() => setSearching(true)} />
+                    <GlassButton size={LINE} name="search" label={t("search")} onPress={() => { feel.tap(); setSearching(true); }} />
                     <Glass interactive style={{ flex: 1, borderRadius: LINE / 2 }}>
-                      <Pressable accessibilityRole="button" accessibilityLabel={t("newTitle")} onPress={begin}
+                      <ScalePressable scaleTo={0.98} containerStyle={{ flex: 1 }} accessibilityRole="button" accessibilityLabel={t("newTitle")} onPress={() => { feel.tap(); begin(); }}
                         style={({ pressed }) => ({ minHeight: LINE, paddingLeft: space.xl, paddingRight: space.s, borderRadius: LINE / 2, flexDirection: "row", alignItems: "center", gap: space.m, backgroundColor: pressed && !GLASS ? c.fill : undefined })}>
-                        <Text numberOfLines={1} style={{ color: c.ink2, flex: 1, fontSize: 16, lineHeight: 22 }}>{compose}</Text>
+                        <Text numberOfLines={1} style={[type.row, { color: c.ink2, flex: 1, fontWeight: "400" }]}>{compose}</Text>
                         <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: c.ink, alignItems: "center", justifyContent: "center" }}><Icon name="compose" size={18} color={c.onInk} weight={2} /></View>
-                      </Pressable>
+                      </ScalePressable>
                     </Glass>
                   </>
                 ) : (
                   <>
                     {!quickCompose.active && quickCompose.sheet === null ? (
-                      <GlassButton size={LINE} name="search" label={t("search")} onPress={() => setSearching(true)} />
+                      <Animated.View key="dock-search-button" entering={DOCK_BUTTON_IN} exiting={DOCK_BUTTON_OUT}>
+                        <GlassButton size={LINE} name="search" label={t("search")} onPress={() => { feel.tap(); setSearching(true); }} />
+                      </Animated.View>
                     ) : null}
-                    <QuickComposeBar state={quickCompose} />
+                    <Animated.View layout={DOCK_GLIDE} style={{ flex: 1, flexDirection: "row" }}>
+                      <QuickComposeBar state={quickCompose} />
+                    </Animated.View>
                   </>
                 )}
               </View>
