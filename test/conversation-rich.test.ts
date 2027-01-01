@@ -1,7 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("@/i18n", () => ({
+  errorText: (code: string) => code,
+  t: (key: string) => key,
+}));
 
 import { parseInline, parseMarkdown } from "@/lib/markdown";
 import { colorizeMathSvg, renderTexToSvg } from "@/lib/math";
+import { remoteEntries } from "@/machines/entries";
 import {
   buildImageFileName, clearMediaCache, decodeBase64, decodeSvgDataUrl, encodeBase64, extensionForImageMime,
   extractBlobRef, isLikelySvgUri, parseDataImageUri, resolveImageUri, sniffImageMime, svgDimensions,
@@ -9,6 +15,7 @@ import {
   type MediaCaller,
 } from "@/machines/media";
 import { mergeSnapshotItems, richMessageFromItem } from "@/machines/messages";
+import type { ConversationState } from "@/machines/remote-conversation";
 import { buildToolPresentation, extractToolImages } from "@/machines/tool-presentation";
 import { layoutTranscript } from "@/machines/transcript";
 
@@ -147,6 +154,72 @@ describe("RACP rich message hydration & transcript layout", () => {
       id: "x", itemType: "message", status: "completed", createdAt: "",
       content: { id: "x", role: "assistant", content: "secret", modelSystem: { version: 1, messageJson: "{}" } },
     })).toBeNull();
+  });
+
+  it("deduplicates running tools between snapshot activeItems and live step", () => {
+    const { messages } = mergeSnapshotItems(
+      [
+        {
+          id: "u1", itemType: "message", status: "completed", createdAt: "2027-01-01T00:00:01Z",
+          content: { id: "u1", role: "user", content: "Generate cat" },
+        },
+        {
+          id: "t-done", itemType: "tool", status: "completed", createdAt: "2027-01-01T00:00:02Z",
+          content: { id: "t-done", role: "tool", toolName: "Read", toolCallId: "tc-done", toolStatus: "success", toolArgs: { path: "cat.jpg" } },
+        },
+      ],
+      [
+        {
+          id: "active-done", itemType: "tool", status: "streaming", createdAt: "2027-01-01T00:00:02Z",
+          content: { id: "active-done", role: "tool", toolName: "Read", toolCallId: "tc-done", toolStatus: "running" },
+        },
+        {
+          id: "active-gen", itemType: "tool", status: "streaming", createdAt: "2027-01-01T00:00:03Z",
+          content: {
+            id: "active-gen", role: "tool", toolName: "GenerateImages", toolCallId: "tc-gen",
+            toolStatus: "running", toolArgs: { items: [{ prompt: "cat" }] },
+          },
+        },
+      ],
+    );
+
+    // Completed tool is not duplicated or downgraded by stale activeItems.
+    expect(messages.filter((m) => m.toolCallId === "tc-done")).toHaveLength(1);
+    expect(messages.find((m) => m.toolCallId === "tc-done")?.toolStatus).toBe("success");
+
+    const activeView = { activeTurnId: "turn-1", waiting: null } as unknown as ConversationState["view"];
+    const entries = remoteEntries({
+      phase: "ready",
+      view: activeView,
+      messages,
+      hasOlder: false,
+      live: null,
+      liveThinking: null,
+      step: { id: "tc-gen", name: "GenerateImages", detail: "", args: { items: [{ prompt: "cat" }] }, partialResult: "50%" },
+      pending: [],
+    });
+
+    // Running GenerateImages already hydrated via activeItems must NOT render a second "working" card.
+    expect(entries.filter((e) => e.kind === "working")).toHaveLength(0);
+    const stepsEntry = entries.find((e) => e.kind === "steps");
+    expect(stepsEntry?.kind).toBe("steps");
+    if (stepsEntry?.kind === "steps") {
+      const genStep = stepsEntry.steps.find((s) => s.toolCallId === "tc-gen");
+      expect(genStep?.toolResult).toBe("50%");
+    }
+
+    // When a brand-new tool_start arrives before refresh() includes it in messages, "working" still renders immediately.
+    const earlyEntries = remoteEntries({
+      phase: "ready",
+      view: activeView,
+      messages: messages.slice(0, 1),
+      hasOlder: false,
+      live: null,
+      liveThinking: null,
+      step: { id: "tc-new", name: "GenerateImages", detail: "", args: { items: [{ prompt: "dog" }] } },
+      pending: [],
+    });
+    expect(earlyEntries.filter((e) => e.kind === "working")).toHaveLength(1);
   });
 });
 

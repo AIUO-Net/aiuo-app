@@ -294,12 +294,34 @@ export function mergeSnapshotItems(
   activeItems: readonly RacpItemLike[] = [],
 ): { messages: RichMessage[]; liveAssistant: RichMessage | null } {
   const byId = new Map<string, RichMessage>();
+  const toolIdByCallId = new Map<string, string>();
   const order: string[] = [];
+
+  const upsert = (rich: RichMessage, isActiveStreaming: boolean) => {
+    const existingToolId = rich.role === "tool" && rich.toolCallId ? toolIdByCallId.get(rich.toolCallId) : undefined;
+    const existing = byId.get(rich.id) ?? (existingToolId ? byId.get(existingToolId) : undefined);
+    // Never let a stale streaming active item downgrade an already-completed snapshot tool.
+    if (isActiveStreaming && existing && existing.status !== "streaming" && existing.toolStatus !== "running") {
+      return;
+    }
+    if (existingToolId && existingToolId !== rich.id) {
+      const idx = order.indexOf(existingToolId);
+      byId.delete(existingToolId);
+      if (idx >= 0) order[idx] = rich.id;
+      else order.push(rich.id);
+    } else if (!byId.has(rich.id)) {
+      order.push(rich.id);
+    }
+    byId.set(rich.id, rich);
+    if (rich.role === "tool" && rich.toolCallId) {
+      toolIdByCallId.set(rich.toolCallId, rich.id);
+    }
+  };
+
   for (const item of items) {
     const rich = richMessageFromItem(item);
     if (!rich) continue;
-    if (!byId.has(rich.id)) order.push(rich.id);
-    byId.set(rich.id, rich);
+    upsert(rich, false);
   }
   let liveAssistant: RichMessage | null = null;
   for (const item of activeItems) {
@@ -310,8 +332,7 @@ export function mergeSnapshotItems(
       // Don't duplicate a streaming top-level assistant message that is rendered via liveText/liveThinking.
       continue;
     }
-    if (!byId.has(rich.id)) order.push(rich.id);
-    byId.set(rich.id, rich);
+    upsert(rich, item.status === "streaming");
   }
   return { messages: order.map((id) => byId.get(id)!), liveAssistant };
 }
