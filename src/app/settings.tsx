@@ -12,7 +12,7 @@ import { machines } from "@/machines/registry";
 import { needsUser } from "@/machines/types";
 import { useLinkStates } from "@/machines/use-links";
 import { serviceAt } from "@/models/makers";
-import { defaultApprovalPolicy, mcpServers, providers, setDefaultApprovalPolicy, skills } from "@/models/registry";
+import { defaultApprovalPolicy, mcpServers, providers, setDefaultApprovalPolicy, skills, workspaceFiles } from "@/models/registry";
 import type { ApprovalPolicy } from "@/models/types";
 import { palettes, space, type, useTheme, type Palette } from "@/theme";
 import { Group, HAIR, Row, Segmented } from "@/ui/controls";
@@ -68,6 +68,7 @@ export default function Settings() {
   const services = useStore(providers);
   const mcps = useStore(mcpServers);
   const skillList = useStore(skills);
+  const wsFiles = useStore(workspaceFiles);
   const policy = useStore(defaultApprovalPolicy);
   const states = useLinkStates();
   const current = useStore(look);
@@ -121,6 +122,23 @@ export default function Settings() {
             />
             <Text style={[type.note, { color: c.ink2 }]}>{t("localApprovalNote")}</Text>
           </View>
+        </Group>
+        <Group title={t("localStorageAndWorkspace")}>
+          <Row
+            more
+            icon="folder"
+            title={t("localWorkspace")}
+            note={t("chipFiles", { count: wsFiles.length })}
+            onPress={() => router.push("/workspace")}
+          />
+          <Row
+            last
+            more
+            icon="hardDrive"
+            title={t("localStorage")}
+            note={t("localStorageNote")}
+            onPress={() => router.push("/storage")}
+          />
         </Group>
         <Group title={t("appearance")}>
           <View accessibilityRole="radiogroup" accessibilityLabel={t("appearance")} style={{ flexDirection: "row", gap: space.l, paddingTop: space.xs, paddingHorizontal: space.xl - 5 }}>

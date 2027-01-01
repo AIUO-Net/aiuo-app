@@ -8,13 +8,15 @@ import { useStore } from "@/lib/use-store";
 import type { Row as CatalogRow } from "@/machines/catalog";
 import { links, machines } from "@/machines/registry";
 import { errorCode } from "@/machines/remote-conversation";
+import { archiveChat, archivedChats, removeChat } from "@/models/registry";
 import { space, type, useTheme } from "@/theme";
 
 import { Empty, HAIR, IconButton, Search } from "./controls";
 import { Confirm, Sheet } from "./Sheet";
 import { toast } from "./toast";
+import { PHONE } from "./use-places";
 
-/** Browse, restore, or permanently delete archived sessions on paired computers. */
+/** Browse, restore, or permanently delete archived sessions on paired computers and this phone. */
 export function ArchivedSheet({
   open,
   scope,
@@ -29,6 +31,7 @@ export function ArchivedSheet({
   const { c } = useTheme();
   const current = useStore(links);
   const computers = useStore(machines);
+  const localArchived = useStore(archivedChats);
   const [query, setQuery] = useState("");
   const [rows, setRows] = useState<CatalogRow[] | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -43,38 +46,67 @@ export function ArchivedSheet({
     }
     let live = true;
     const text = query.trim();
+    const lower = text.toLowerCase();
     const delay = text ? 220 : 0;
     const timer = setTimeout(async () => {
+      const includeLocal = !scope || scope === PHONE;
+      const localRows: CatalogRow[] = includeLocal
+        ? localArchived
+          .filter((chat) => !lower || (chat.title || t("untitled")).toLowerCase().includes(lower))
+          .map((chat) => ({
+            machineId: PHONE,
+            session: {
+              id: chat.id,
+              title: chat.title,
+              projectId: null,
+              projectLabel: t("phone"),
+              pinned: false,
+              archived: true,
+              revision: "",
+              readOnly: false,
+              status: "idle" as const,
+              updatedAt: new Date(chat.updatedAt).toISOString(),
+            },
+          }))
+        : [];
+
       const asked = [...current].filter(([id, link]) => (!scope || scope === id) && link.state.get().status === "online");
-      if (!asked.length) {
-        if (live) setRows([]);
-        return;
-      }
-      const pages = await Promise.all(
-        asked.map(([machineId, link]) =>
-          link.listArchived(text ? { query: text } : {}).then(
-            ({ items }) => items.map((session) => ({ machineId, session })),
-            () => [],
+      const pages = asked.length
+        ? await Promise.all(
+          asked.map(([machineId, link]) =>
+            link.listArchived(text ? { query: text } : {}).then(
+              ({ items }) => items.map((session) => ({ machineId, session })),
+              () => [],
+            ),
           ),
-        ),
-      );
+        )
+        : [];
       if (!live) return;
-      const merged = pages.flat().sort((a, b) => (Date.parse(b.session.updatedAt) || 0) - (Date.parse(a.session.updatedAt) || 0));
+      const merged = [...localRows, ...pages.flat()].sort(
+        (a, b) => (Date.parse(b.session.updatedAt) || 0) - (Date.parse(a.session.updatedAt) || 0),
+      );
       setRows(merged);
     }, delay);
     return () => {
       live = false;
       clearTimeout(timer);
     };
-  }, [current, open, query, scope]);
+  }, [current, localArchived, open, query, scope]);
 
-  const machineName = (id: string) => computers.find((m) => m.id === id)?.name ?? "";
-  const several = !scope && computers.length > 1;
+  const machineName = (id: string) => (id === PHONE ? t("phone") : computers.find((m) => m.id === id)?.name ?? "");
+  const several = !scope && computers.length > 0;
 
   const restore = async (row: CatalogRow) => {
+    const key = `${row.machineId}/${row.session.id}`;
+    if (row.machineId === PHONE) {
+      void Haptics.selectionAsync();
+      archiveChat(row.session.id, false);
+      setRows((prev) => (prev ? prev.filter((item) => !(item.machineId === PHONE && item.session.id === row.session.id)) : prev));
+      toast(t("restoredToast"));
+      return;
+    }
     const link = current.get(row.machineId);
     if (!link) return;
-    const key = `${row.machineId}/${row.session.id}`;
     setBusyId(key);
     void Haptics.selectionAsync();
     try {
@@ -89,9 +121,15 @@ export function ArchivedSheet({
   };
 
   const remove = async (row: CatalogRow) => {
+    const key = `${row.machineId}/${row.session.id}`;
+    if (row.machineId === PHONE) {
+      removeChat(row.session.id);
+      setRows((prev) => (prev ? prev.filter((item) => !(item.machineId === PHONE && item.session.id === row.session.id)) : prev));
+      toast(t("deletedToast"));
+      return;
+    }
     const link = current.get(row.machineId);
     if (!link) return;
-    const key = `${row.machineId}/${row.session.id}`;
     setBusyId(key);
     try {
       await link.deleteSession(row.session.id);
@@ -126,10 +164,15 @@ export function ArchivedSheet({
             renderItem={({ item, index }) => {
               const { machineId, session } = item;
               const key = `${machineId}/${session.id}`;
-              const link = current.get(machineId);
-              const canDelete = Boolean(link?.supports("session/delete"));
+              const isLocal = machineId === PHONE;
+              const link = isLocal ? null : current.get(machineId);
+              const canDelete = isLocal || Boolean(link?.supports("session/delete"));
               const busy = busyId === key;
-              const note = [several ? machineName(machineId) : "", session.projectLabel ?? t("temporary"), when(session.updatedAt)].filter(Boolean).join(" · ");
+              const note = [
+                several ? machineName(machineId) : "",
+                isLocal ? "" : (session.projectLabel ?? t("temporary")),
+                when(session.updatedAt),
+              ].filter(Boolean).join(" · ");
               return (
                 <Pressable
                   accessibilityRole="button"

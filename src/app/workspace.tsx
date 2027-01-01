@@ -158,7 +158,7 @@ export default function WorkspaceScreen() {
           <View style={{ flexDirection: "row", paddingHorizontal: space.xl, paddingBottom: space.m }}>
             <Search value={query} onChange={setQuery} placeholder={t("workspaceSearch")} />
           </View>
-        ) : null}
+        ) : undefined}
         ListEmptyComponent={(
           <Empty
             icon="folder"

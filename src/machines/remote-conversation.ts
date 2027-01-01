@@ -161,8 +161,8 @@ export class RemoteConversation {
         const machineId = this.link.machine?.id;
         if (machineId) this.cache()?.remove(machineId, this.sessionId);
         this.state.set((state) => ({ ...state, phase: "gone", offlineCache: false }));
-      } else if (this.leave && this.state.get().phase === "loading") {
-        this.hydrateFromCache();
+      } else if (this.leave && (this.state.get().phase === "loading" || this.state.get().offlineCache)) {
+        if (!this.state.get().offlineCache) this.hydrateFromCache();
         this.schedule(AGAIN_MS);
       }
     } finally {
