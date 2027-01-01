@@ -218,6 +218,40 @@ export function Skeleton({ rows = 4, mark = true }: { rows?: number; mark?: bool
   );
 }
 
+/**
+ * A conversation on its way: the rhythm of one — your message on the right, the
+ * reply as lines of text on the left — settled at the bottom where the latest
+ * turn will land, so the real transcript replaces it without the eye moving.
+ */
+export function ThreadSkeleton({ bottom = 0 }: { bottom?: number }) {
+  const { c } = useTheme();
+  const bubble = (share: number) => (
+    <View style={{ alignSelf: "flex-end", width: `${share * 100}%`, height: 40, borderRadius: radius.l, borderBottomRightRadius: 6, borderCurve: "continuous", backgroundColor: c.fill }} />
+  );
+  const reply = (shares: number[]) => (
+    <View style={{ gap: 9 }}>
+      {shares.map((share, index) => (
+        <View key={index} style={{ width: `${share * 100}%`, height: 12, borderRadius: 5, backgroundColor: c.fill }} />
+      ))}
+    </View>
+  );
+  return (
+    <Breathe style={{ flex: 1 }}>
+      <View
+        accessible
+        accessibilityLabel={t("loading")}
+        accessibilityState={{ busy: true }}
+        style={{ flex: 1, justifyContent: "flex-end", gap: space.xl, paddingHorizontal: space.l, paddingBottom: bottom + space.xl }}
+      >
+        {bubble(0.56)}
+        {reply([0.92, 0.86, 0.58])}
+        {bubble(0.38)}
+        {reply([0.88, 0.72])}
+      </View>
+    </Breathe>
+  );
+}
+
 /** A state in place of content: what is so, and the one thing to do about it. */
 export function Empty({ icon, text, note, action }: { icon?: IconName; text: string; note?: string; action?: ReactNode }) {
   const { c } = useTheme();

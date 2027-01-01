@@ -126,6 +126,18 @@ export function Rise({ children, order = 0, style }: { children: ReactNode; orde
   return <Animated.View entering={entering} style={style}>{children}</Animated.View>;
 }
 
+/**
+ * Content taking over from its placeholder dissolves in where the placeholder stood,
+ * without moving: the eye stays put and the shapes simply become real. When the
+ * content was already there as the screen arrived, the push itself was the
+ * transition, so `after` is false and nothing animates a second time.
+ */
+export function Unveil({ children, after, style }: { children: ReactNode; after: boolean; style?: StyleProp<ViewStyle> }) {
+  const still = useReducedMotion();
+  const entering = still || !after ? undefined : FadeIn.duration(DURATION.base).easing(CRISP_EASE);
+  return <Animated.View entering={entering} style={style}>{children}</Animated.View>;
+}
+
 /** Shapes that stand for content still on its way breathe slowly, so waiting never looks frozen. */
 export function Breathe({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
   const still = useReducedMotion();
