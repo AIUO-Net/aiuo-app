@@ -387,10 +387,10 @@ export function WorkspaceSheet({
                         onPress={() => void toggleReviewTurn(turn.id)}
                         style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space.s, paddingHorizontal: space.m, paddingVertical: space.s + 2, opacity: pressed ? 0.65 : 1 })}
                       >
-                        <Text numberOfLines={1} style={[type.label, { color: c.ink, flex: 1, fontSize: 13 }]}>
+                        <Text numberOfLines={1} style={[type.label, { color: c.ink, flex: 1 }]}>
                           {turn.title || t("untitled")}
                         </Text>
-                        <Text style={[type.note, { color: c.ink3, fontSize: 12 }]}>{t("chipFiles", { count: turn.changeCount })}</Text>
+                        <Text style={[type.caption, { color: c.ink3 }]}>{t("chipFiles", { count: turn.changeCount })}</Text>
                         <RotatingChevron open={isOpen}>
                           <Icon name="down" size={13} color={c.ink3} />
                         </RotatingChevron>
@@ -408,11 +408,11 @@ export function WorkspaceSheet({
                                 style={{ flexDirection: "row", alignItems: "center", gap: space.s, paddingHorizontal: space.m, paddingVertical: 6 }}
                               >
                                 <Icon name="file" size={13} color={c.ink2} />
-                                <Text numberOfLines={1} ellipsizeMode="middle" style={{ fontFamily: mono, fontSize: 12, color: item.rolledBack ? c.ink3 : c.ink, flex: 1 }}>
+                                <Text numberOfLines={1} ellipsizeMode="middle" style={[type.codeSmall, { color: item.rolledBack ? c.ink3 : c.ink, flex: 1 }]}>
                                   {item.path}
                                 </Text>
                                 {item.rolledBack ? (
-                                  <Text style={[type.note, { color: c.ink3, fontSize: 11 }]}>{t("rolledBackBadge")}</Text>
+                                  <Text style={[type.micro, { color: c.ink3 }]}>{t("rolledBackBadge")}</Text>
                                 ) : canRollback ? (
                                   <Pressable
                                     accessibilityRole="button"
@@ -431,7 +431,7 @@ export function WorkspaceSheet({
                                     })}
                                   >
                                     <Icon name="undo" size={12} color={c.danger} />
-                                    <Text style={[type.label, { color: c.danger, fontSize: 11 }]}>{t("rollbackChange")}</Text>
+                                    <Text style={[type.micro, { color: c.danger }]}>{t("rollbackChange")}</Text>
                                   </Pressable>
                                 ) : null}
                               </View>
@@ -467,12 +467,12 @@ export function WorkspaceSheet({
                       style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space.s, paddingHorizontal: space.m, paddingVertical: space.m, opacity: pressed && expandable ? 0.65 : 1 })}
                     >
                       <Icon name="file" size={15} color={c.ink2} />
-                      <Text numberOfLines={1} ellipsizeMode="middle" style={{ fontFamily: mono, fontSize: 12, color: c.ink, flex: 1 }}>
+                      <Text numberOfLines={1} ellipsizeMode="middle" style={[type.codeSmall, { color: c.ink, flex: 1 }]}>
                         {file.path}
                       </Text>
                       <View style={{ flexDirection: "row", gap: 4 }}>
-                        {file.additions > 0 ? <Text style={{ fontFamily: mono, fontSize: 11, fontWeight: "600", color: "#1B7F3A" }}>{`+${file.additions}`}</Text> : null}
-                        {file.deletions > 0 ? <Text style={{ fontFamily: mono, fontSize: 11, fontWeight: "600", color: c.danger }}>{`−${file.deletions}`}</Text> : null}
+                        {file.additions > 0 ? <Text style={[type.count, { fontFamily: mono, fontWeight: "600", color: "#1B7F3A" }]}>{`+${file.additions}`}</Text> : null}
+                        {file.deletions > 0 ? <Text style={[type.count, { fontFamily: mono, fontWeight: "600", color: c.danger }]}>{`−${file.deletions}`}</Text> : null}
                       </View>
                       {expandable ? (
                         <RotatingChevron open={isOpen}>
@@ -485,7 +485,7 @@ export function WorkspaceSheet({
                         <View style={{ paddingVertical: space.xs, minWidth: "100%" }}>
                           {file.hunks.map((hunk, hIdx) => (
                             <View key={hIdx}>
-                              <Text style={{ fontFamily: mono, fontSize: 11, color: c.ink3, paddingHorizontal: space.m, paddingVertical: 2 }}>{hunk.header}</Text>
+                              <Text style={[type.count, { fontFamily: mono, color: c.ink3, paddingHorizontal: space.m, paddingVertical: 2 }]}>{hunk.header}</Text>
                               {hunk.lines.map((line, lIdx) => (
                                 <View
                                   key={lIdx}
@@ -496,10 +496,10 @@ export function WorkspaceSheet({
                                     backgroundColor: line.type === "add" ? c.added : line.type === "delete" ? c.dangerWash : undefined,
                                   }}
                                 >
-                                  <Text style={{ fontFamily: mono, fontSize: 11, width: 14, color: line.type === "add" ? "#1B7F3A" : line.type === "delete" ? c.danger : c.ink3 }}>
+                                  <Text style={[type.count, { fontFamily: mono, width: 14, color: line.type === "add" ? "#1B7F3A" : line.type === "delete" ? c.danger : c.ink3 }]}>
                                     {line.type === "add" ? "+" : line.type === "delete" ? "−" : " "}
                                   </Text>
-                                  <Text selectable style={{ fontFamily: mono, fontSize: 11, color: c.ink }}>{line.text}</Text>
+                                  <Text selectable style={[type.count, { fontFamily: mono, color: c.ink }]}>{line.text}</Text>
                                 </View>
                               ))}
                             </View>
@@ -520,14 +520,14 @@ export function WorkspaceSheet({
           <View style={{ flex: 1, paddingHorizontal: space.xl, gap: space.s }}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: space.s }}>
               <IconButton name="back" label={t("back")} size={18} box={36} onPress={() => setPreview(null)} />
-              <Text numberOfLines={1} ellipsizeMode="middle" style={{ fontFamily: mono, fontSize: 12, color: c.ink, flex: 1 }}>{preview.path}</Text>
+              <Text numberOfLines={1} ellipsizeMode="middle" style={[type.codeSmall, { color: c.ink, flex: 1 }]}>{preview.path}</Text>
               {preview.content ? <CopyButton text={preview.content} size={15} /> : null}
             </View>
             <ScrollView style={{ flex: 1, borderRadius: radius.m, backgroundColor: c.fill }} contentContainerStyle={{ padding: space.m }}>
               {preview.loading ? (
                 <ActivityIndicator color={c.ink3} style={{ padding: space.xl }} />
               ) : preview.kind === "text" && preview.content !== undefined ? (
-                <Text selectable style={{ fontFamily: mono, fontSize: 12, lineHeight: 18, color: c.ink }}>{preview.content}</Text>
+                <Text selectable style={[type.codeSmall, { color: c.ink }]}>{preview.content}</Text>
               ) : (
                 <Text style={[type.note, { color: c.ink2 }]}>{t(preview.kind === "tooLarge" ? "fileTooLarge" : "fileBinary")}</Text>
               )}
@@ -551,7 +551,7 @@ export function WorkspaceSheet({
               >
                 <Icon name="back" size={16} color={c.ink2} />
                 <Text style={[type.label, { color: c.ink2 }]}>{t("parentFolder")}</Text>
-                <Text numberOfLines={1} ellipsizeMode="head" style={{ fontFamily: mono, fontSize: 12, color: c.ink3, flex: 1 }}>{relPath}</Text>
+                <Text numberOfLines={1} ellipsizeMode="head" style={[type.codeSmall, { color: c.ink3, flex: 1 }]}>{relPath}</Text>
               </Pressable>
             ) : null}
             {filesLoading && !entries ? (

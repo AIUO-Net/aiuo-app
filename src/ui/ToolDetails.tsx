@@ -34,15 +34,15 @@ export function ToolChipsRow({ chips }: { chips: readonly ToolChip[] }) {
           const bad = chip.code !== 0;
           return (
             <View key={index} style={{ paddingHorizontal: 6, paddingVertical: 1.5, borderRadius: 6, backgroundColor: bad ? c.dangerWash : c.fill }}>
-              <Text style={{ fontFamily: mono, fontSize: 11, fontWeight: "600", color: bad ? c.danger : c.ink2 }}>{`exit ${chip.code}`}</Text>
+              <Text style={[type.count, { fontFamily: mono, fontWeight: "600", color: bad ? c.danger : c.ink2 }]}>{`exit ${chip.code}`}</Text>
             </View>
           );
         }
         if (chip.kind === "diff") {
           return (
             <View key={index} style={{ flexDirection: "row", gap: 4, paddingHorizontal: 6, paddingVertical: 1.5, borderRadius: 6, backgroundColor: c.fill }}>
-              {chip.added > 0 ? <Text style={{ fontFamily: mono, fontSize: 11, fontWeight: "600", color: "#1B7F3A" }}>{`+${chip.added}`}</Text> : null}
-              {chip.removed > 0 ? <Text style={{ fontFamily: mono, fontSize: 11, fontWeight: "600", color: c.danger }}>{`−${chip.removed}`}</Text> : null}
+              {chip.added > 0 ? <Text style={[type.count, { fontFamily: mono, fontWeight: "600", color: "#1B7F3A" }]}>{`+${chip.added}`}</Text> : null}
+              {chip.removed > 0 ? <Text style={[type.count, { fontFamily: mono, fontWeight: "600", color: c.danger }]}>{`−${chip.removed}`}</Text> : null}
             </View>
           );
         }
@@ -54,13 +54,13 @@ export function ToolChipsRow({ chips }: { chips: readonly ToolChip[] }) {
               : t("chipLines", { count: chip.count });
           return (
             <View key={index} style={{ paddingHorizontal: 6, paddingVertical: 1.5, borderRadius: 6, backgroundColor: c.fill }}>
-              <Text style={{ fontSize: 11, color: c.ink2, fontVariant: ["tabular-nums"] }}>{label}</Text>
+              <Text style={[type.count, { color: c.ink2, fontVariant: ["tabular-nums"] }]}>{label}</Text>
             </View>
           );
         }
         return (
           <View key={index} style={{ paddingHorizontal: 6, paddingVertical: 1.5, borderRadius: 6, backgroundColor: c.fill }}>
-            <Text style={{ fontSize: 11, color: c.ink2 }}>{t("chipTruncated")}</Text>
+            <Text style={[type.count, { color: c.ink2 }]}>{t("chipTruncated")}</Text>
           </View>
         );
       })}
@@ -72,7 +72,7 @@ function SectionHead({ role, copy }: { role: ToolBlockRole; copy?: string }) {
   const { c } = useTheme();
   return (
     <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingLeft: space.m, paddingRight: space.xs, minHeight: 30, borderBottomWidth: HAIR, borderBottomColor: c.line }}>
-      <Text style={[type.note, { color: c.ink2, fontSize: 11, fontWeight: "600" }]}>{t(ROLE_LABELS[role])}</Text>
+      <Text style={[type.micro, { color: c.ink2 }]}>{t(ROLE_LABELS[role])}</Text>
       {copy ? <CopyButton text={copy} size={14} /> : null}
     </View>
   );
@@ -95,7 +95,7 @@ function BlockView({ block }: { block: ToolBlock }) {
         <SectionHead role={block.role} copy={block.text} />
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ maxHeight: 260 }} nestedScrollEnabled>
           <ScrollView showsVerticalScrollIndicator={false} nestedScrollEnabled contentContainerStyle={{ padding: space.m }}>
-            <Text selectable style={[type.code, { fontSize: 12, lineHeight: 18, color: block.tone === "error" ? c.danger : c.ink }]}>{block.text}</Text>
+            <Text selectable style={[type.codeSmall, { color: block.tone === "error" ? c.danger : c.ink }]}>{block.text}</Text>
           </ScrollView>
         </ScrollView>
       </View>
@@ -118,10 +118,10 @@ function BlockView({ block }: { block: ToolBlock }) {
                   backgroundColor: line.kind === "added" ? c.added : line.kind === "removed" ? c.dangerWash : undefined,
                 }}
               >
-                <Text style={{ fontFamily: mono, fontSize: 12, lineHeight: 18, width: 16, color: line.kind === "added" ? "#1B7F3A" : line.kind === "removed" ? c.danger : c.ink3 }}>
+                <Text style={[type.codeSmall, { width: 16, color: line.kind === "added" ? "#1B7F3A" : line.kind === "removed" ? c.danger : c.ink3 }]}>
                   {line.kind === "added" ? "+" : line.kind === "removed" ? "−" : " "}
                 </Text>
-                <Text selectable style={{ fontFamily: mono, fontSize: 12, lineHeight: 18, color: c.ink }}>{line.text}</Text>
+                <Text selectable style={[type.codeSmall, { color: c.ink }]}>{line.text}</Text>
               </View>
             ))}
             {block.hidden > 0 ? (
@@ -141,7 +141,7 @@ function BlockView({ block }: { block: ToolBlock }) {
         <SectionHead role="files" copy={block.paths.join("\n")} />
         <View style={{ padding: space.m, gap: 3 }}>
           {block.paths.map((path, index) => (
-            <Text key={index} selectable numberOfLines={1} ellipsizeMode="middle" style={{ fontFamily: mono, fontSize: 12, lineHeight: 18, color: c.ink }}>
+            <Text key={index} selectable numberOfLines={1} ellipsizeMode="middle" style={[type.codeSmall, { color: c.ink }]}>
               {path}
             </Text>
           ))}
@@ -159,11 +159,11 @@ function BlockView({ block }: { block: ToolBlock }) {
         <View style={{ padding: space.m, gap: space.s }}>
           {block.groups.map((group, index) => (
             <View key={index} style={{ gap: 2 }}>
-              <Text numberOfLines={1} ellipsizeMode="middle" style={{ fontFamily: mono, fontSize: 12, fontWeight: "600", color: c.ink }}>{group.path}</Text>
+              <Text numberOfLines={1} ellipsizeMode="middle" style={[type.codeSmall, { fontWeight: "600", color: c.ink }]}>{group.path}</Text>
               {group.lines.slice(0, 12).map((line, lIdx) => (
                 <View key={lIdx} style={{ flexDirection: "row", gap: space.s }}>
-                  <Text style={{ fontFamily: mono, fontSize: 11, lineHeight: 17, color: c.ink3, minWidth: 32, textAlign: "right", fontVariant: ["tabular-nums"] }}>{line.line}</Text>
-                  <Text selectable numberOfLines={2} style={{ fontFamily: mono, fontSize: 11, lineHeight: 17, color: c.ink2, flex: 1 }}>{line.text}</Text>
+                  <Text style={[type.count, { fontFamily: mono, lineHeight: 17, color: c.ink3, minWidth: 32, textAlign: "right", fontVariant: ["tabular-nums"] }]}>{line.line}</Text>
+                  <Text selectable numberOfLines={2} style={[type.count, { fontFamily: mono, lineHeight: 17, color: c.ink2, flex: 1 }]}>{line.text}</Text>
                 </View>
               ))}
             </View>
@@ -199,8 +199,8 @@ function BlockView({ block }: { block: ToolBlock }) {
         <View style={{ padding: space.m, gap: space.xs }}>
           {block.rows.map((row, index) => (
             <View key={index} style={{ flexDirection: "row", gap: space.s }}>
-              <Text style={{ fontFamily: mono, fontSize: 12, color: c.ink2, minWidth: 68 }}>{row.label}</Text>
-              <Text selectable style={{ fontFamily: mono, fontSize: 12, color: c.ink, flex: 1 }}>{row.value}</Text>
+              <Text style={[type.codeSmall, { color: c.ink2, minWidth: 68 }]}>{row.label}</Text>
+              <Text selectable style={[type.codeSmall, { color: c.ink, flex: 1 }]}>{row.value}</Text>
             </View>
           ))}
         </View>

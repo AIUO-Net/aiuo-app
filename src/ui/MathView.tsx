@@ -3,7 +3,7 @@ import { ScrollView, Text, View } from "react-native";
 import { SvgXml } from "react-native-svg";
 
 import { colorizeMathSvg, renderTexToSvg } from "@/lib/math";
-import { mono, radius, space, useTheme } from "@/theme";
+import { mono, radius, space, type, useTheme } from "@/theme";
 
 const EX_PX_DISPLAY = 9.2;
 const EX_PX_INLINE = 8.0;
@@ -17,7 +17,7 @@ export const MathBlock = memo(function MathBlock({ tex }: { tex: string }) {
   if (!rendered || !xml) {
     return (
       <View style={{ backgroundColor: c.fill, borderRadius: radius.m, paddingHorizontal: space.m, paddingVertical: space.s }}>
-        <Text selectable style={{ fontFamily: mono, fontSize: 13, lineHeight: 20, color: c.ink }}>{tex}</Text>
+        <Text selectable style={[type.code, { color: c.ink }]}>{tex}</Text>
       </View>
     );
   }

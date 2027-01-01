@@ -1,7 +1,7 @@
 import { feel } from "./feel";
 import { useRouter } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, FlatList, View } from "react-native";
+import { FlatList, View } from "react-native";
 
 import { errorText, t } from "@/i18n";
 import { handOver } from "@/lib/handoff";
@@ -27,7 +27,7 @@ import { LAN_TEMPORARY_PROJECT, type LanModelOption, type LanProject } from "@/r
 import { space, useTheme } from "@/theme";
 
 import { Choice, Composer, Dock, LINE } from "./Composer";
-import { Button, Empty, Row, Search } from "./controls";
+import { Button, Empty, Row, Search, Skeleton } from "./controls";
 import { ModelSheet } from "./ModelSheet";
 import { Places, troubleText } from "./Places";
 import { Bar, Body, Screen, column, underBars, useBarInset } from "./Screen";
@@ -147,7 +147,7 @@ export function NewConversation({ on, initialProject, pane = false, focus = true
   const missing = phone && !lines?.length ? <Empty icon="agent" text={t("noModels")} action={<Button icon="plus" label={t("addProvider")} onPress={() => router.push("/provider/new")} />} />
     : !phone && !online ? <Empty icon={place.status === "connecting" ? "retry" : "unplug"} text={troubleText(place.status, place.name)} />
       : !lines && problem ? <Empty text={problem} action={<Button label={t("retry")} onPress={() => setAttempt((count) => count + 1)} />} />
-        : !lines ? <ActivityIndicator accessibilityLabel={t("loading")} color={c.ink3} style={{ padding: space.xxl }} />
+        : !lines ? <Skeleton />
           : <Empty icon="search" text={t("noMatches")} />;
   const barNote = phone
     ? usable?.modelId ?? t("phone")

@@ -1,6 +1,6 @@
 import * as Clipboard from "expo-clipboard";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, FlatList, Keyboard, Text, View } from "react-native";
+import { FlatList, Keyboard, Text, View } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -22,7 +22,7 @@ import { normalizeWorkspacePath } from "@/models/tools";
 import type { WorkspaceFile } from "@/models/types";
 import { space, type, useTheme } from "@/theme";
 import { Foot, LINE } from "@/ui/Composer";
-import { Button, Empty, Field, GlassButton, Row, Search, Segmented } from "@/ui/controls";
+import { Button, Empty, Field, GlassButton, Row, Search, Segmented, Skeleton } from "@/ui/controls";
 import { Bar, OverForm, Screen, column, underBars, useBarInset, useLow } from "@/ui/Screen";
 import { Confirm } from "@/ui/Sheet";
 import { toast } from "@/ui/toast";
@@ -365,7 +365,7 @@ export default function WorkspaceScreen() {
             </View>
           )}
           ListEmptyComponent={loadingDir
-            ? <ActivityIndicator color={c.ink3} style={{ padding: space.xxl }} />
+            ? <Skeleton />
             : <Empty icon="folder" text={dirError ?? t("emptyFolder")} />}
           renderItem={({ item, index }) => (
             <Row

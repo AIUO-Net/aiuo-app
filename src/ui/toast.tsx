@@ -116,7 +116,7 @@ function ToastCard({ entry, still }: { entry: ToastEntry; still: boolean }) {
         {entry.action ? (
           <ScalePressable scaleTo={0.94} accessibilityRole="button" accessibilityLabel={entry.action.label} onPress={runAction} hitSlop={8}
             style={({ pressed }) => ({ paddingHorizontal: space.m, paddingVertical: 6, borderRadius: radius.m, backgroundColor: pressed ? `${c.onInk}2E` : `${c.onInk}1F` })}>
-            <Text style={[type.label, { color: c.onInk, fontSize: 13 }]}>{entry.action.label}</Text>
+            <Text style={[type.label, { color: c.onInk }]}>{entry.action.label}</Text>
           </ScalePressable>
         ) : null}
       </Animated.View>

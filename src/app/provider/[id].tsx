@@ -1,6 +1,7 @@
 import { useLocalSearchParams } from "expo-router";
-import { useEffect, useState } from "react";
-import { ActivityIndicator, Keyboard, Linking, Pressable, ScrollView, Text, View } from "react-native";
+import { useEffect, useState, type ReactNode } from "react";
+import { ActivityIndicator, Keyboard, Linking, Pressable, ScrollView, Text, View, type ViewStyle } from "react-native";
+import Animated from "react-native-reanimated";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -17,6 +18,8 @@ import type { Protocol, Provider } from "@/models/types";
 import { space, type, useTheme } from "@/theme";
 import { Foot, LINE } from "@/ui/Composer";
 import { Button, Field, Group, IconButton, Row, Search, Segmented } from "@/ui/controls";
+import { feel } from "@/ui/feel";
+import { usePressScale } from "@/ui/motion";
 import { Bar, OverForm, Screen, column, underBars, useBarInset, useLeave, useLow } from "@/ui/Screen";
 import { ServiceMark } from "@/ui/ServiceMark";
 import { Confirm } from "@/ui/Sheet";
@@ -117,17 +120,12 @@ function Form({ initial, custom, saved }: { initial: Provider; custom: boolean; 
           {problem?.network ? <Button label={t("openSystemSettings")} onPress={() => void Linking.openSettings()} /> : null}
           <View style={{ gap: space.xs }}>
             <Text style={[type.note, { color: c.ink2, lineHeight: 19 }]}>{t("providerPrivacyNote")}</Text>
-            <Pressable
-              accessibilityRole="link"
-              hitSlop={8}
-              onPress={() => void Linking.openURL(PRIVACY_POLICY_URL).catch(() => undefined)}
-              style={({ pressed }) => ({ alignSelf: "flex-start", opacity: pressed ? 0.6 : 1 })}
-            >
+            <PressText role="link" hitSlop={8} onPress={() => void Linking.openURL(PRIVACY_POLICY_URL).catch(() => undefined)} style={{ alignSelf: "flex-start" }}>
               <Text style={[type.note, { color: c.ink, fontWeight: "500" }]}>{t("privacyPolicy")} ›</Text>
-            </Pressable>
+            </PressText>
           </View>
         </View>
-        {problem && !problem.at ? <Text accessibilityLiveRegion="polite" selectable style={[type.note, { color: c.danger, paddingHorizontal: space.xl, fontSize: 14, lineHeight: 20 }]}>{problem.text}</Text> : null}
+        {problem && !problem.at ? <Text accessibilityLiveRegion="polite" selectable style={[type.callout, { color: c.danger, paddingHorizontal: space.xl }]}>{problem.text}</Text> : null}
         <Group {...(all.length ? { title: models.length ? t("chosenModels", { count: models.length }) : t("model") } : {})} {...(listed ? { action: <Again busy={busy} onPress={() => void load()} /> } : {})}>
           {all.length > 8 ? <View style={{ flexDirection: "row", paddingHorizontal: space.xl, paddingBottom: space.xs }}><Search value={query} onChange={setQuery} placeholder={t("searchModels")} /></View> : null}
           {matching.slice(0, SHOWN).map((id) => {
@@ -158,7 +156,17 @@ function Form({ initial, custom, saved }: { initial: Provider; custom: boolean; 
 function Again({ busy, onPress }: { busy: boolean; onPress(): void }) {
   const { c } = useTheme();
   if (busy) return <ActivityIndicator size="small" color={c.ink3} style={{ paddingHorizontal: space.s }} />;
-  return <Pressable accessibilityRole="button" hitSlop={10} onPress={onPress} style={({ pressed }) => ({ paddingHorizontal: space.s, opacity: pressed ? 0.6 : 1 })}><Text style={[type.label, { color: c.ink }]}>{t("fetchModels")}</Text></Pressable>;
+  return <PressText role="button" hitSlop={10} onPress={onPress} style={{ paddingHorizontal: space.s }}><Text style={[type.label, { color: c.ink }]}>{t("fetchModels")}</Text></PressText>;
+}
+
+/** Text that acts, answering the finger like every other control. */
+function PressText({ role, hitSlop, onPress, style, children }: { role: "button" | "link"; hitSlop: number; onPress(): void; style?: ViewStyle; children: ReactNode }) {
+  const { animatedStyle, onPressIn, onPressOut } = usePressScale(0.95);
+  return (
+    <Pressable accessibilityRole={role} hitSlop={hitSlop} onPress={() => { feel.tap(); onPress(); }} onPressIn={onPressIn} onPressOut={onPressOut} style={style}>
+      {({ pressed }) => <Animated.View style={[{ opacity: pressed ? 0.7 : 1 }, animatedStyle]}>{children}</Animated.View>}
+    </Pressable>
+  );
 }
 
 export default function ProviderScreen() {
