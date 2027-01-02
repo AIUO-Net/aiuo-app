@@ -8,6 +8,7 @@ import type { LocalToolApproval, LocalToolDecision } from "@/models/types";
 import { mono, space, type, useTheme } from "@/theme";
 
 import { Button, HAIR, Tag } from "./controls";
+import { CopyButton } from "./Markdown";
 import { Needed } from "./Signs";
 import { toolRequest } from "./tool-copy";
 
@@ -88,12 +89,11 @@ export function LocalDecision({ approval, onDecide }: { approval: LocalToolAppro
             const labelKey = `arg_${key}`;
             const formatted = typeof value === "string" ? value : JSON.stringify(value, null, 2);
             return (
-              <View key={key} style={{ borderRadius: 14, borderCurve: "continuous", backgroundColor: c.fill, borderWidth: HAIR, borderColor: cardBorder, overflow: "hidden" }}>
-                {entries.length > 1 ? (
-                  <View style={{ paddingHorizontal: 14, height: 32, justifyContent: "center", borderBottomWidth: HAIR, borderBottomColor: cardBorder }}>
-                    <Text style={[type.micro, { color: c.ink3, fontWeight: "500" }]}>{has(labelKey) ? t(labelKey) : key}</Text>
-                  </View>
-                ) : null}
+              <View key={key} style={{ borderRadius: 14, borderCurve: "continuous", backgroundColor: c.fill, borderWidth: HAIR, borderColor: approval.risk === "high" ? c.danger : cardBorder, overflow: "hidden" }}>
+                <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingLeft: 14, paddingRight: 6, height: 32, borderBottomWidth: HAIR, borderBottomColor: cardBorder }}>
+                  <Text style={[type.micro, { color: c.ink3, fontWeight: "500" }]}>{has(labelKey) ? t(labelKey) : key}</Text>
+                  <CopyButton text={formatted} size={13} box={28} />
+                </View>
                 <View style={{ paddingHorizontal: 14, paddingVertical: 12 }}>
                   <Text selectable style={[type.codeSmall, { fontFamily: mono, lineHeight: 19, color: c.ink }]}>
                     {formatted.slice(0, 2000)}

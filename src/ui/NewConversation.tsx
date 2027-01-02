@@ -1,6 +1,6 @@
 import { feel } from "./feel";
 import { useRouter } from "expo-router";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FlatList, Text, View } from "react-native";
 
 import { errorText, t } from "@/i18n";
@@ -24,13 +24,15 @@ import {
 } from "@/machines/catalog-data";
 import { links } from "@/machines/registry";
 import { errorCode } from "@/machines/remote-conversation";
+import { resolvePromptTemplate } from "@/app/prompts";
 import { makerOf, type ServiceId } from "@/models/makers";
-import { defaultModel, ensureModelsDevCatalog, modelsDevStatus, phoneModels, providers, startChat } from "@/models/registry";
+import { filterPromptTemplates } from "@/models/prompts";
+import { defaultModel, ensureModelsDevCatalog, modelsDevStatus, phoneModels, promptTemplates, providers, startChat } from "@/models/registry";
 import type { ModelRef } from "@/models/types";
 import { LAN_TEMPORARY_PROJECT, type LanModelOption, type LanProject } from "@/racp";
 import { space, type, useTheme } from "@/theme";
 
-import { Choice, Composer, Dock, LINE } from "./Composer";
+import { Choice, Composer, Dock, LINE, type ComposerSuggestion } from "./Composer";
 import { Button, Empty, HAIR, Row, Search, Skeleton } from "./controls";
 import { ModelSheet, useNewSessionModel } from "./ModelSheet";
 import type { RemoteModelOption } from "@/machines/remote-models";
@@ -51,6 +53,7 @@ export function NewConversation({ on, initialProject, pane = false, focus = true
   const top = useBarInset();
   const places = usePlaces();
   const services = useStore(providers);
+  const savedPrompts = useStore(promptTemplates);
   useStore(modelsDevStatus);
   useEffect(() => { ensureModelsDevCatalog(); }, []);
   const [chosen, setChosen] = useState(() => on ?? readLastPlace());
@@ -147,6 +150,18 @@ export function NewConversation({ on, initialProject, pane = false, focus = true
     });
     if (!findModelOption(remoteOptions, ref)?.thinking || sameModelRef(activeRemoteOption, ref)) setModelSheet(false);
   };
+  const promptSuggestions = useCallback((trigger: "/" | "@", q: string): ComposerSuggestion[] => {
+    if (trigger !== "/") return [];
+    const resolved = savedPrompts.map((p) => ({ ...p, ...resolvePromptTemplate(p) }));
+    return filterPromptTemplates(resolved, q).map((p) => ({
+      id: `prompt:${p.id}`,
+      label: `/${p.shortcut}`,
+      description: p.title,
+      insertText: p.body,
+      icon: "zap" as const,
+    }));
+  }, [savedPrompts]);
+
   const send = async (message: string): Promise<boolean> => {
     writeLastPlace(place.id);
     if (phone) {
@@ -252,7 +267,7 @@ export function NewConversation({ on, initialProject, pane = false, focus = true
           />
           {ready || creating ? (
             <Dock onSize={setFoot}>
-              <Composer id="new" autoFocus={focus && ready} expanded={modelSheet} placeholder={phone ? t("askHint") : project ? t("taskIn", { name: project }) : t("taskHint")} disabled={!ready || creating} onSend={send}>
+              <Composer id="new" autoFocus={focus && ready} expanded={modelSheet} placeholder={phone ? t("askHint") : project ? t("taskIn", { name: project }) : t("taskHint")} disabled={!ready || creating} suggestions={promptSuggestions} onSend={send}>
                 {(short) => (!phone && activeRemoteOption ? (
                   <Choice short={short} mark={remoteMaker ? <ServiceMark id={remoteMaker} size={15} color={c.ink2} /> : null} name={t("model")} label={activeRemoteOption.label} disabled={!online || creating} onPress={() => setModelSheet(true)} />
                 ) : null)}

@@ -1,6 +1,6 @@
 import { feel } from "./feel";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, Image, Linking, Modal, Platform, Pressable, ScrollView, Share, Text, View, useWindowDimensions } from "react-native";
+import { Image, Linking, Modal, Platform, Pressable, ScrollView, Share, Text, View, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SvgXml } from "react-native-svg";
 
@@ -21,6 +21,7 @@ import {
 import { nativeDeviceFiles, saveImageToPhotos } from "@/models/native-device-files";
 import { TAP, radius, space, type, useTheme } from "@/theme";
 
+import { AiuoLoader } from "./AiuoLoader";
 import { GlassButton } from "./controls";
 import { Icon } from "./Icon";
 
@@ -281,7 +282,7 @@ export function ResolvedImage({
         alignItems: "center",
         justifyContent: "center",
       }}>
-        <ActivityIndicator size="small" color={c.ink3} />
+        <AiuoLoader size={22} glow />
       </View>
     );
   }
@@ -575,7 +576,7 @@ function ImageLightbox({
                 justifyContent: "center",
               }}
             >
-              <ActivityIndicator size="small" color="#FFFFFF" />
+              <AiuoLoader size={20} tone="mono" color="#FFFFFF" />
             </View>
           ) : (
             <GlassButton night name="download" label={t("saveImage")} onPress={() => void handleSave()} />

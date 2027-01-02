@@ -1,0 +1,6 @@
+{
+  "name": "aiuo-background-session",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local Expo module that keeps active on-device AI conversations alive in the background (Android foreground dataSync service + WakeLock and App Store compliant iOS UIBackgroundTask)"
+}

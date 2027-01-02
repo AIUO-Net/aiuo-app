@@ -116,6 +116,8 @@ export type Chat = {
   pinned?: boolean;
   archived?: boolean;
   approvalPolicy?: ApprovalPolicy;
+  /** Optional per-conversation system instructions for local phone chats. */
+  systemPrompt?: string;
   /** Compact plain-text snippet of the most recent message, when available. */
   preview?: string;
 };
@@ -187,6 +189,15 @@ export type MessagePage = {
   oldestSeq: number | null;
 };
 
+export type DailyUsageBucket = {
+  date: string;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  totalTokens: number;
+  turnCount: number;
+};
+
 /** Where conversations of this phone are kept. */
 export interface ChatStore {
   chats(options?: { archived?: boolean }): Chat[];
@@ -202,6 +213,7 @@ export interface ChatStore {
   fork?(sourceChatId: string, targetChatId: string, title?: string, throughMessageId?: string): Chat | null;
   searchMessages?(query: string): Array<{ chatId: string; snippet: string }>;
   stats?(): StorageStats;
+  usageHistory?(days?: number): DailyUsageBucket[];
   pruneToolResults?(maxChars?: number): number;
   clearWorkspace?(): number;
   clearRemoteCache?(): number;

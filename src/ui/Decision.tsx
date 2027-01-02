@@ -10,7 +10,7 @@ import { mono, radius, space, type, useTheme } from "@/theme";
 
 import { Button, HAIR, Segmented, Tag, useFieldLook } from "./controls";
 import { Icon } from "./Icon";
-import { Markdown } from "./Markdown";
+import { CopyButton, Markdown } from "./Markdown";
 import { useLow } from "./Screen";
 import { Needed } from "./Signs";
 import { toast } from "./toast";
@@ -192,12 +192,11 @@ function ToolPanel({ talk, online, request }: Common & { request: LanToolApprova
       {plain.map(({ name, text }) => {
         const key = `arg_${name}`;
         return (
-          <View key={name} style={{ borderRadius: 14, borderCurve: "continuous", backgroundColor: c.fill, borderWidth: HAIR, borderColor: cardBorder, overflow: "hidden" }}>
-            {plain.length > 1 ? (
-              <View style={{ paddingHorizontal: 14, height: 32, justifyContent: "center", borderBottomWidth: HAIR, borderBottomColor: cardBorder }}>
-                <Text style={[type.micro, { color: c.ink3, fontWeight: "500" }]}>{has(key) ? t(key) : name}</Text>
-              </View>
-            ) : null}
+          <View key={name} style={{ borderRadius: 14, borderCurve: "continuous", backgroundColor: c.fill, borderWidth: HAIR, borderColor: risk === "high" ? c.danger : cardBorder, overflow: "hidden" }}>
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingLeft: 14, paddingRight: 6, height: 32, borderBottomWidth: HAIR, borderBottomColor: cardBorder }}>
+              <Text style={[type.micro, { color: c.ink3, fontWeight: "500" }]}>{has(key) ? t(key) : name}</Text>
+              <CopyButton text={text} size={13} box={28} />
+            </View>
             <View style={{ paddingHorizontal: 14, paddingVertical: 12 }}>
               <Text selectable style={[type.codeSmall, { fontFamily: mono, lineHeight: 19, color: c.ink }]}>{text}</Text>
             </View>

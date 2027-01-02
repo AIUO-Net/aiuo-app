@@ -7,10 +7,18 @@ const MAX_OUTPUT_TOKENS = 8_192;
 
 export type ServiceErrorCode = "NETWORK" | "KEY_REJECTED" | "NOT_FOUND" | "LIMITED" | "SERVICE_DOWN" | "REQUEST_REJECTED";
 export class ServiceError extends Error {
+  readonly status?: number;
+  readonly headers?: Readonly<Record<string, string>>;
   /** `message` is the service's own explanation, when it gave one. */
-  constructor(readonly code: ServiceErrorCode, message = "") {
+  constructor(
+    readonly code: ServiceErrorCode,
+    message = "",
+    meta?: { status?: number; headers?: Readonly<Record<string, string>> },
+  ) {
     super(message);
     this.name = "ServiceError";
+    if (meta?.status !== undefined) this.status = meta.status;
+    if (meta?.headers) this.headers = meta.headers;
   }
 }
 
@@ -227,7 +235,11 @@ export function isContextOverflowError(error: unknown): boolean {
 }
 
 /** What a failed answer means. Bodies differ by vendor; most carry `error.message`. */
-export function serviceError(status: number, body: string): ServiceError {
+export function serviceError(
+  status: number,
+  body: string,
+  headers?: Readonly<Record<string, string>>,
+): ServiceError {
   let message = "";
   try {
     const parsed = JSON.parse(body) as { error?: { message?: unknown } | string; message?: unknown };
@@ -236,9 +248,12 @@ export function serviceError(status: number, body: string): ServiceError {
   } catch {
     // An HTML error page explains nothing to a reader.
   }
-  const code = status === 401 || status === 403 ? "KEY_REJECTED" : status === 404 ? "NOT_FOUND" : status === 402 || status === 429 ? "LIMITED"
-    : status >= 500 ? "SERVICE_DOWN" : "REQUEST_REJECTED";
-  return new ServiceError(code, message);
+  const code = status === 401 || status === 403 ? "KEY_REJECTED"
+    : status === 404 ? "NOT_FOUND"
+    : status === 402 || status === 429 ? "LIMITED"
+    : status === 408 || status >= 500 ? "SERVICE_DOWN"
+    : "REQUEST_REJECTED";
+  return new ServiceError(code, message, { status, ...(headers ? { headers } : {}) });
 }
 
 export type Piece = { text?: string; end?: "stop" | "length" };

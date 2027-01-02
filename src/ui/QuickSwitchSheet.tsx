@@ -26,15 +26,19 @@ const localSession = ({ id, title, updatedAt, busy, pinned }: { id: string; titl
   id, title, projectId: null, pinned: Boolean(pinned), archived: false, revision: "", readOnly: false, status: busy ? "running" : "idle", updatedAt: new Date(updatedAt).toISOString(),
 });
 
-/** Check whether any OTHER conversation across paired computers currently needs user approval/input. */
+/** Check whether any OTHER conversation (remote computer or local phone) currently needs user approval/input. */
 export function useOtherWaitingCount(currentMachineId: string, currentSessionId: string): number {
   const states = useLinkStates();
+  const local = useStore(chats);
   let count = 0;
   for (const [machineId, state] of states) {
     if (state.status !== "online") continue;
     for (const sessionId of Object.keys(state.waiting)) {
       if (machineId !== currentMachineId || sessionId !== currentSessionId) count += 1;
     }
+  }
+  for (const chat of local) {
+    if (chat.waiting && (currentMachineId !== PHONE || chat.id !== currentSessionId)) count += 1;
   }
   return count;
 }
@@ -78,8 +82,16 @@ export function QuickSwitchSheet({
         map.set(`${machineId}/${sessionId}`, item.detail || item.title || t("waiting"));
       }
     }
+    for (const chat of local) {
+      if (chat.waiting) map.set(`${PHONE}/${chat.id}`, t("waiting"));
+    }
     return map;
-  }, [states]);
+  }, [local, states]);
+
+  const runningCount = useMemo(
+    () => rows.filter(({ session }) => session.status === "running").length,
+    [rows],
+  );
 
   const placeName = (id: string) => places.find((p) => p.id === id)?.name ?? "";
   const several = places.length > 1;
@@ -108,7 +120,18 @@ export function QuickSwitchSheet({
   const softBorder = dark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.06)";
 
   return (
-    <Sheet open={open} docked centered title={t("switchSession")} onClose={onClose} tall={rows.length > 5}>
+    <Sheet
+      open={open}
+      docked
+      centered
+      title={t("switchSession")}
+      note={[
+        waiting.size > 0 ? t("switchWaitingCount", { count: waiting.size }) : "",
+        runningCount > 0 ? t("switchRunningCount", { count: runningCount }) : "",
+      ].filter(Boolean).join(" · ") || undefined}
+      onClose={onClose}
+      tall={rows.length > 5}
+    >
       <View style={{ paddingHorizontal: space.l, paddingBottom: space.s, gap: space.s }}>
         {rows.length > 6 ? (
           <View style={{ flexDirection: "row" }}>

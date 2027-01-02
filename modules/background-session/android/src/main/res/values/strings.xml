@@ -1,0 +1,6 @@
+<resources>
+  <string name="aiuo_bg_channel_name">Local conversation runner</string>
+  <string name="aiuo_bg_channel_desc">Keeps active on-device conversations running when the app moves to the background.</string>
+  <string name="aiuo_bg_default_title">Running local task</string>
+  <string name="aiuo_bg_default_body">Keeping your on-device conversation active in the background.</string>
+</resources>

@@ -137,6 +137,7 @@ export function buildLocalSystemPrompt(options: {
   skills: readonly SkillRecord[];
   mcpServers: readonly McpServerConfig[];
   activeSkill?: SkillRecord | null;
+  customInstructions?: string | null;
   hasRootShell?: boolean;
   hasAccessibility?: boolean;
   deviceFilesStatus?: DeviceFilesStatus | null;
@@ -188,6 +189,15 @@ export function buildLocalSystemPrompt(options: {
       `<active_skill name="${options.activeSkill.name}">`,
       options.activeSkill.content.trim(),
       "</active_skill>",
+    );
+  }
+
+  if (options.customInstructions?.trim()) {
+    lines.push(
+      "",
+      "<user_instructions>",
+      options.customInstructions.trim(),
+      "</user_instructions>",
     );
   }
 

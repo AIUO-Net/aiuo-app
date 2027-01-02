@@ -1,14 +1,16 @@
 import { feel } from "../feel";
 import { useRouter } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
-import { FlatList, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
+import { FlatList, Pressable, ScrollView, Text, View } from "react-native";
 
 import { errorText, t } from "@/i18n";
 import { newId } from "@/lib/id";
 import type { MachineLink } from "@/machines/link";
 import { errorCode } from "@/machines/remote-conversation";
-import type { LanProject } from "@/racp";
+import type { LanProject, RacpResult } from "@/racp";
 import { mono, radius, space, type, useTheme } from "@/theme";
+import { AiuoLoadingStage } from "@/ui/AiuoLoader";
+import { AiuoRefresh } from "@/ui/AiuoRefresh";
 import { Button, Empty, Field, HAIR, IconButton, InsetGroup, Row, Segmented, Skeleton } from "@/ui/controls";
 import { Icon } from "@/ui/Icon";
 import { RenameSheet } from "@/ui/RenameSheet";
@@ -17,6 +19,7 @@ import { Confirm, Sheet } from "@/ui/Sheet";
 import { toast } from "@/ui/toast";
 
 type BrowseState = { path: string; parent?: string; entries: Array<{ name: string; path: string }> };
+type MemoryEntry = NonNullable<RacpResult<"project/memoryGet">["memory"]["entries"]>[number];
 
 function FolderBrowserSheet({
   open,
@@ -131,15 +134,26 @@ export function ProjectsTab({ link, top, bottom }: { link: MachineLink; top: num
   const [pathsById, setPathsById] = useState<Map<string, string>>(new Map());
   const [pulling, setPulling] = useState(false);
   const [selected, setSelected] = useState<LanProject | null>(null);
-  const [sheet, setSheet] = useState<"action" | "rename" | "remove" | "browse" | "clone" | "cloneDir" | null>(null);
+  const [sheet, setSheet] = useState<"action" | "rename" | "remove" | "browse" | "clone" | "cloneDir" | "memory" | "instructions" | null>(null);
   const [cloneUrl, setCloneUrl] = useState("");
   const [cloneParent, setCloneParent] = useState("");
   const [cloning, setCloning] = useState(false);
+
+  // Project memory & instructions editor state
+  const [memoryEntries, setMemoryEntries] = useState<MemoryEntry[]>([]);
+  const [memoryLoading, setMemoryLoading] = useState(false);
+  const [memorySaving, setMemorySaving] = useState(false);
+  const [instructionsText, setInstructionsText] = useState("");
+  const [instructionsPath, setInstructionsPath] = useState<string | null>(null);
+  const [instructionsLoading, setInstructionsLoading] = useState(false);
+  const [instructionsSaving, setInstructionsSaving] = useState(false);
 
   const canOrganize = link.supports("project/organize");
   const canBrowse = link.supports("project/browse") && link.supports("project/register");
   const canRemove = link.supports("project/remove");
   const canClone = link.supports("project/clone") && link.supports("project/browse");
+  const canMemory = link.supports("project/memoryGet") && link.supports("project/memorySave");
+  const canProjectInstructions = link.supports("agent/instructionsGet") && link.supports("agent/instructionsSave");
 
   const load = useCallback(async (quiet = false) => {
     if (!quiet) setPulling(true);
@@ -216,11 +230,79 @@ export function ProjectsTab({ link, top, bottom }: { link: MachineLink; top: num
 
   const selectedPath = selected ? pathsById.get(selected.id) : undefined;
 
+  const openMemoryEditor = async (path: string) => {
+    setSheet("memory");
+    setMemoryLoading(true);
+    try {
+      const res = await link.call("project/memoryGet", { projectPath: path });
+      const entries = res.memory.entries?.length
+        ? res.memory.entries
+        : res.memory.content?.trim()
+          ? [{ id: newId(), title: selected?.label ?? "Memory", content: res.memory.content.trim() }]
+          : [];
+      setMemoryEntries(entries);
+    } catch (err) {
+      toast(errorText(errorCode(err)));
+      setMemoryEntries([]);
+    } finally {
+      setMemoryLoading(false);
+    }
+  };
+
+  const saveMemory = async () => {
+    if (!selectedPath || memorySaving) return;
+    setMemorySaving(true);
+    try {
+      const cleaned = memoryEntries
+        .map((e) => ({ id: e.id || newId(), title: e.title.trim(), content: e.content.trim() }))
+        .filter((e) => e.title || e.content);
+      await link.call("project/memorySave", { projectPath: selectedPath, entries: cleaned });
+      toast(t("memorySavedToast"));
+      setSheet(null);
+    } catch (err) {
+      toast(errorText(errorCode(err)));
+    } finally {
+      setMemorySaving(false);
+    }
+  };
+
+  const openInstructionsEditor = async (path: string) => {
+    setSheet("instructions");
+    setInstructionsLoading(true);
+    setInstructionsPath(null);
+    try {
+      const res = await link.call("agent/instructionsGet", { projectPath: path });
+      setInstructionsText(res.project?.content ?? "");
+      setInstructionsPath(res.project?.path ?? `${path}/AGENTS.md`);
+    } catch (err) {
+      toast(errorText(errorCode(err)));
+      setInstructionsText("");
+    } finally {
+      setInstructionsLoading(false);
+    }
+  };
+
+  const saveInstructions = async () => {
+    if (!selectedPath || instructionsSaving) return;
+    setInstructionsSaving(true);
+    try {
+      await link.call("agent/instructionsSave", { scope: "project", projectPath: selectedPath, content: instructionsText });
+      toast(t("instructionsSavedToast"));
+      setSheet(null);
+    } catch (err) {
+      toast(errorText(errorCode(err)));
+    } finally {
+      setInstructionsSaving(false);
+    }
+  };
+
   return (
     <View style={{ flex: 1 }}>
+      <AiuoRefresh refreshing={pulling} onRefresh={() => void load()} top={top}>
+        {(refreshProps) => (
       <ScrollView
         {...underBars(top, bottom)}
-        refreshControl={<RefreshControl refreshing={pulling} onRefresh={() => void load()} progressViewOffset={top} tintColor={c.ink3} colors={[c.ink]} progressBackgroundColor={c.surface} />}
+        {...refreshProps}
         contentContainerStyle={[column, { paddingTop: top + space.m, paddingBottom: bottom + space.xxl, gap: space.l }]}
       >
         {(canBrowse || canClone) ? (
@@ -287,6 +369,8 @@ export function ProjectsTab({ link, top, bottom }: { link: MachineLink; top: num
           </InsetGroup>
         )}
       </ScrollView>
+        )}
+      </AiuoRefresh>
 
       <Sheet open={sheet === "action" && selected !== null} docked centered title={selected?.label ?? ""} note={selectedPath ?? null} onClose={() => setSheet(null)}>
         {selected ? (
@@ -310,6 +394,30 @@ export function ProjectsTab({ link, top, bottom }: { link: MachineLink; top: num
                 />
               ) : null}
             </InsetGroup>
+            {selectedPath && (canMemory || canProjectInstructions) ? (
+              <InsetGroup>
+                {canMemory ? (
+                  <Row
+                    icon="layers"
+                    more
+                    title={t("projectMemory")}
+                    note={t("projectMemoryNote")}
+                    last={!canProjectInstructions}
+                    onPress={() => void openMemoryEditor(selectedPath)}
+                  />
+                ) : null}
+                {canProjectInstructions ? (
+                  <Row
+                    last
+                    icon="file"
+                    more
+                    title={t("projectInstructions")}
+                    note={t("projectInstructionsNote")}
+                    onPress={() => void openInstructionsEditor(selectedPath)}
+                  />
+                ) : null}
+              </InsetGroup>
+            ) : null}
             {canRemove && selectedPath ? (
               <InsetGroup>
                 <Row last danger icon="remove" title={t("removeProject")} onPress={() => setSheet("remove")} />
@@ -390,6 +498,116 @@ export function ProjectsTab({ link, top, bottom }: { link: MachineLink; top: num
         onClose={() => setSheet("clone")}
         onSelect={(path) => { setCloneParent(path); setSheet("clone"); }}
       />
+
+      <Sheet
+        open={sheet === "memory" && selected !== null}
+        docked
+        centered
+        tall
+        keepKeyboard
+        title={t("projectMemory")}
+        note={selected?.label ?? null}
+        onClose={() => setSheet(null)}
+      >
+        {memoryLoading ? (
+          <AiuoLoadingStage size={24} padding={space.xxl} />
+        ) : (
+          <View style={{ flex: 1 }}>
+            <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: space.l, paddingBottom: space.l, gap: space.m }}>
+              {!memoryEntries.length ? (
+                <Empty icon="layers" text={t("noItems")} />
+              ) : (
+                memoryEntries.map((entry, idx) => (
+                  <View
+                    key={entry.id}
+                    style={{
+                      borderRadius: 14,
+                      borderCurve: "continuous",
+                      borderWidth: HAIR,
+                      borderColor: c.line,
+                      backgroundColor: c.fill,
+                      padding: space.m,
+                      gap: space.s,
+                    }}
+                  >
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs }}>
+                      <View style={{ flex: 1 }}>
+                        <Field
+                          label={t("memoryTitlePlaceholder")}
+                          placeholder={t("memoryTitlePlaceholder")}
+                          value={entry.title}
+                          onChangeText={(next) => setMemoryEntries((prev) => prev.map((e, i) => (i === idx ? { ...e, title: next } : e)))}
+                        />
+                      </View>
+                      <IconButton
+                        name="remove"
+                        label={t("remove")}
+                        size={16}
+                        box={36}
+                        color={c.danger}
+                        onPress={() => {
+                          feel.warn();
+                          setMemoryEntries((prev) => prev.filter((_, i) => i !== idx));
+                        }}
+                      />
+                    </View>
+                    <Field
+                      label={t("memoryBodyPlaceholder")}
+                      placeholder={t("memoryBodyPlaceholder")}
+                      value={entry.content}
+                      multiline
+                      numberOfLines={3}
+                      onChangeText={(next) => setMemoryEntries((prev) => prev.map((e, i) => (i === idx ? { ...e, content: next } : e)))}
+                    />
+                  </View>
+                ))
+              )}
+              <Button
+                compact
+                icon="plus"
+                label={t("addMemoryEntry")}
+                onPress={() => {
+                  feel.select();
+                  setMemoryEntries((prev) => [...prev, { id: newId(), title: "", content: "" }]);
+                }}
+              />
+            </ScrollView>
+            <View style={{ paddingHorizontal: space.xl, paddingTop: space.m, borderTopWidth: HAIR, borderTopColor: c.line }}>
+              <Button compact kind="primary" label={t("save")} busy={memorySaving} disabled={memorySaving} onPress={() => void saveMemory()} />
+            </View>
+          </View>
+        )}
+      </Sheet>
+
+      <Sheet
+        open={sheet === "instructions" && selected !== null}
+        docked
+        centered
+        tall
+        keepKeyboard
+        title={t("projectInstructions")}
+        note={instructionsPath ?? selectedPath ?? null}
+        onClose={() => setSheet(null)}
+      >
+        {instructionsLoading ? (
+          <AiuoLoadingStage size={24} padding={space.xxl} />
+        ) : (
+          <View style={{ flex: 1, paddingHorizontal: space.xl, gap: space.m }}>
+            <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled">
+              <Field
+                label={t("projectInstructions")}
+                placeholder={t("customInstructionsPlaceholder")}
+                value={instructionsText}
+                onChangeText={setInstructionsText}
+                monospaced
+                multiline
+                numberOfLines={12}
+              />
+            </ScrollView>
+            <Button compact kind="primary" label={t("save")} busy={instructionsSaving} disabled={instructionsSaving} onPress={() => void saveInstructions()} />
+          </View>
+        )}
+      </Sheet>
     </View>
   );
 }

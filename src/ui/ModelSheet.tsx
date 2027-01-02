@@ -9,7 +9,7 @@ import { makerOf } from "@/models/makers";
 import { formatTokenCount } from "@/models/models-dev";
 import { radius, space, type, useTheme } from "@/theme";
 
-import { Button, Empty, HAIR, Row, Search, Skeleton } from "./controls";
+import { Button, Empty, HAIR, Row, Search, Skeleton, Tag } from "./controls";
 import { SLIDE_SPRING } from "./motion";
 import { ServiceMark } from "./ServiceMark";
 import { Sheet } from "./Sheet";
@@ -224,7 +224,15 @@ export function ModelSheet({ open, onClose, options, selected, problem, onRetry,
   // Marks tell makers apart; one repeated on every line says nothing.
   const makers = new Set(options?.map(({ modelId }) => makerOf(modelId))).size;
   return (
-    <Sheet open={open} docked centered title={t("model")} onClose={onClose} tall={(options?.length ?? 0) > 6}>
+    <Sheet
+      open={open}
+      docked
+      centered
+      title={t("model")}
+      note={options && options.length > 0 ? t("modelCount", { count: options.length }) : undefined}
+      onClose={onClose}
+      tall={(options?.length ?? 0) > 6}
+    >
       {(options?.length ?? 0) > 8 ? <View style={{ flexDirection: "row", paddingHorizontal: space.xl, paddingBottom: space.s }}><Search value={query} onChange={setQuery} placeholder={t("searchModels")} /></View> : null}
       {problem ? <Empty text={problem} action={onRetry ? <Button label={t("retry")} onPress={onRetry} /> : null} />
         : !options ? <Skeleton />
@@ -235,7 +243,6 @@ export function ModelSheet({ open, onClose, options, selected, problem, onRetry,
               renderItem={({ item, index }) => {
                 const note = [
                   services > 1 ? item.providerLabel : "",
-                  item.contextWindow ? `${formatTokenCount(item.contextWindow)} ${t("modelCtxShort")}` : "",
                   item.maxOutputTokens ? `${formatTokenCount(item.maxOutputTokens)} ${t("modelOutShort")}` : "",
                 ].filter(Boolean).join(" · ") || null;
                 return (
@@ -244,6 +251,7 @@ export function ModelSheet({ open, onClose, options, selected, problem, onRetry,
                     mark={makers > 1 ? <ServiceMark id={makerOf(item.modelId)} size={20} color={c.ink} fallback="agent" /> : undefined}
                     title={item.label}
                     note={note}
+                    right={item.contextWindow ? <Tag label={`${formatTokenCount(item.contextWindow)} ${t("modelCtxShort")}`} /> : undefined}
                     last={index === found.length - 1}
                     selected={sameModelRef(selected, item)}
                     onPress={() => onChoose(item)}

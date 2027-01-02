@@ -20,17 +20,47 @@ export type StreamFetch = (url: string, init: { method: string; headers: Record<
   body: ReadableStream<Uint8Array> | null;
 }>;
 
-export async function* streamChunks(body: ReadableStream<Uint8Array>): AsyncGenerator<Uint8Array> {
+export async function* streamChunks(
+  body: ReadableStream<Uint8Array>,
+  options?: { idleTimeoutMs?: number; onIdleTimeout?: () => void },
+): AsyncGenerator<Uint8Array> {
   const reader = body.getReader();
+  const idleTimeoutMs = options?.idleTimeoutMs ?? 0;
   try {
     for (;;) {
-      const { done, value } = await reader.read();
-      if (done) return;
-      if (value) yield value;
+      let result: ReadableStreamReadResult<Uint8Array>;
+      if (idleTimeoutMs > 0) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const idle = new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            options?.onIdleTimeout?.();
+            reject(new ServiceError("NETWORK", `stream stalled: no provider events for ${idleTimeoutMs}ms`));
+          }, idleTimeoutMs);
+        });
+        try {
+          result = await Promise.race([reader.read(), idle]);
+        } finally {
+          if (timer !== undefined) clearTimeout(timer);
+        }
+      } else {
+        result = await reader.read();
+      }
+      if (result.done) return;
+      if (result.value) yield result.value;
     }
   } finally {
     reader.cancel().catch(() => undefined);
   }
+}
+
+function captureRetryHeaders(headers?: { get?(name: string): string | null }): Record<string, string> | undefined {
+  if (!headers?.get) return undefined;
+  const out: Record<string, string> = {};
+  for (const name of ["retry-after-ms", "retry-after"]) {
+    const val = headers.get(name);
+    if (val) out[name] = val;
+  }
+  return Object.keys(out).length ? out : undefined;
 }
 
 const unreachable = (error: unknown) => (error instanceof ServiceError ? error : new ServiceError("NETWORK"));
@@ -67,6 +97,8 @@ export async function streamTurn(
     system?: string;
     tools?: ChatRequestOptions["tools"];
     maxOutputTokens?: number;
+    /** Zero-event idle timeout in ms (`0` or omitted disables watchdog). */
+    idleTimeoutMs?: number;
     onText?(text: string): void;
     onThinking?(thinking: string): void;
   },
@@ -80,10 +112,27 @@ export async function streamTurn(
   let text = "";
   let thinking = "";
   let end: "stop" | "length" | "tool_calls" = "stop";
+  const idleTimeoutMs = options.idleTimeoutMs ?? 0;
+  const attemptAbort = idleTimeoutMs > 0 ? new AbortController() : null;
+  let stalled = false;
+  const forwardAbort = attemptAbort ? () => attemptAbort.abort() : null;
+  if (attemptAbort && forwardAbort) {
+    if (options.signal.aborted) attemptAbort.abort();
+    else options.signal.addEventListener("abort", forwardAbort, { once: true });
+  }
   try {
-    const response = await fetch(url, { method: "POST", headers, body: body!, signal: options.signal });
-    if (!response.ok || !response.body) throw serviceError(response.status, await response.text());
-    for await (const data of eventData(streamChunks(response.body))) {
+    const fetchSignal = attemptAbort ? attemptAbort.signal : options.signal;
+    const response = await fetch(url, { method: "POST", headers, body: body!, signal: fetchSignal });
+    if (!response.ok || !response.body) {
+      throw serviceError(response.status, await response.text(), captureRetryHeaders(response.headers));
+    }
+    for await (const data of eventData(streamChunks(response.body, {
+      idleTimeoutMs,
+      onIdleTimeout: () => {
+        stalled = true;
+        attemptAbort?.abort();
+      },
+    }))) {
       const delta = acc.push(provider.protocol, data);
       if (delta.text) {
         text += delta.text;
@@ -104,7 +153,12 @@ export async function streamTurn(
     const usage = acc.usage();
     return { end, text, thinking, toolCalls, ...(usage ? { usage } : {}) };
   } catch (error) {
+    if (stalled && !options.signal.aborted) {
+      throw new ServiceError("NETWORK", `stream stalled: no provider events for ${idleTimeoutMs}ms`);
+    }
     throw unreachable(error);
+  } finally {
+    if (forwardAbort) options.signal.removeEventListener("abort", forwardAbort);
   }
 }
 

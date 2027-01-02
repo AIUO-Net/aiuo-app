@@ -1,3 +1,4 @@
+import * as Clipboard from "expo-clipboard";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Linking, Pressable, ScrollView, Text, View, useWindowDimensions } from "react-native";
 import Animated, { FadeIn, useReducedMotion } from "react-native-reanimated";
@@ -10,6 +11,7 @@ import { space, type, useTheme } from "@/theme";
 
 import { Button, HAIR } from "./controls";
 import { feel } from "./feel";
+import { toast } from "./toast";
 import { Icon } from "./Icon";
 import { CopyButton, Markdown } from "./Markdown";
 import { Sheet } from "./Sheet";
@@ -474,6 +476,19 @@ function TextDetailBody({ label, text }: { label: string; text: string }) {
   );
 }
 
+function formatActivityTrace(group: TurnActivityGroup): string {
+  return group.items.map((item, idx) => {
+    const num = `${idx + 1}.`;
+    if (item.kind === "tool") {
+      const dur = item.durationMs ? ` (${formatActivityDuration(item.durationMs)})` : "";
+      return `${num} [${item.status}] ${item.title}${dur}`;
+    }
+    if (item.kind === "search") return `${num} [search] ${item.title}`;
+    if (item.kind === "thinking") return `${num} [thinking] ${item.excerpt || item.text.slice(0, 120)}`;
+    return `${num} [note] ${item.excerpt || item.text.slice(0, 120)}`;
+  }).join("\n");
+}
+
 /**
  * Antigravity-style "Turn activity" bottom drawer showing the vertical timeline of
  * tools, thinking steps, searches, and progress notes for one turn, with smooth
@@ -516,7 +531,20 @@ export function TurnActivitySheet({
   );
 
   const detailMeta = selectedItem ? itemRightMeta(selectedItem) : null;
+  const timelineNote = shown
+    ? [
+      t("steps", { count: shown.items.length }),
+      shown.durationMs >= 1000 ? formatActivityDuration(shown.durationMs) : "",
+    ].filter(Boolean).join(" · ")
+    : undefined;
   const drawerMinHeight = Math.round(height * 0.48);
+
+  const copyTrace = () => {
+    if (!shown?.items.length) return;
+    feel.select();
+    void Clipboard.setStringAsync(formatActivityTrace(shown));
+    toast(t("copied"));
+  };
 
   return (
     <Sheet
@@ -525,7 +553,7 @@ export function TurnActivitySheet({
       centered
       minHeight={drawerMinHeight}
       title={selectedItem ? itemDetailTitle(selectedItem) : t("turnActivityTitle")}
-      note={selectedItem ? detailMeta?.text : undefined}
+      note={selectedItem ? detailMeta?.text : timelineNote}
       onBack={selectedItem ? () => { feel.select(); setSelectedItemId(null); } : undefined}
       onClose={onClose}
     >
@@ -572,6 +600,11 @@ export function TurnActivitySheet({
                 onSelect={() => setSelectedItemId(item.id)}
               />
             ))}
+            {shown && shown.items.length > 0 ? (
+              <View style={{ paddingHorizontal: space.xl, paddingTop: space.m }}>
+                <Button compact icon="copy" label={t("copyActivityTrace")} onPress={copyTrace} />
+              </View>
+            ) : null}
           </ScrollView>
         </Animated.View>
       )}

@@ -1,7 +1,7 @@
 import { feel } from "@/ui/feel";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { Linking, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
+import { Linking, Pressable, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Line } from "react-native-svg";
 
@@ -23,6 +23,7 @@ import { errorCode } from "@/machines/remote-conversation";
 import { needsUser, type LinkStatus, type Machine } from "@/machines/types";
 import { deviceAccessLevel, type LanModelOption } from "@/racp";
 import { mono, space, type, useTheme } from "@/theme";
+import { AiuoRefresh } from "@/ui/AiuoRefresh";
 import { Button, Empty, Field, HAIR, IconButton, InsetGroup, LinkState, Row, RowAction, Segmented, Tag, Toggle } from "@/ui/controls";
 import { CapabilitiesTab } from "@/ui/desktop/CapabilitiesTab";
 import { ProjectsTab } from "@/ui/desktop/ProjectsTab";
@@ -36,6 +37,7 @@ import { RenameSheet } from "@/ui/RenameSheet";
 import { Bar, Screen, column, underBars, useBarInset, useLeave } from "@/ui/Screen";
 import { Confirm, Sheet } from "@/ui/Sheet";
 import { toast } from "@/ui/toast";
+import { UsageAnalyticsCard, type UsageHistoryPoint } from "@/ui/UsageAnalyticsCard";
 
 const LEVELS = ["view", "operate", "approve", "full"] as const;
 const PERM_MODES = ["ask", "accept-edits", "auto"] as const;
@@ -216,10 +218,10 @@ function Details({ machine, link, first, initialTab }: { machine: Machine; link:
     const list: TabId[] = ["overview"];
     if (link.supports("project/catalog")) list.push("projects");
     if (link.supports("backgroundTask/list") || link.supports("scheduled/list")) list.push("tasks");
-    if (link.supports("provider/list") || link.supports("mcp/list") || link.supports("skill/list") || link.supports("plugin/list") || link.supports("subagent/list")) {
+    if (link.supports("provider/list") || link.supports("mcp/list") || link.supports("skill/list") || link.supports("plugin/list") || link.supports("market/browse") || link.supports("market/search") || link.supports("subagent/list")) {
       list.push("capabilities");
     }
-    if (link.supports("device/list") || link.supports("update/getState") || link.supports("storage/get")) {
+    if (link.supports("device/list") || link.supports("update/getState") || link.supports("storage/get") || link.supports("agent/instructionsGet") || link.supports("configSync/getState")) {
       list.push("system");
     }
     return list;
@@ -236,10 +238,54 @@ function Details({ machine, link, first, initialTab }: { machine: Machine; link:
   const [remoteModels, setRemoteModels] = useState<LanModelOption[] | null>(null);
   const [resolvedDefaultRef, setResolvedDefaultRef] = useState<ModelRef | null>(null);
   const [notifs, setNotifs] = useState<{ items: DesktopNotification[]; unread: number } | null>(null);
+  const [usageRange, setUsageRange] = useState<"7d" | "30d">("7d");
+  const [usagePoints, setUsagePoints] = useState<UsageHistoryPoint[] | null>(null);
+  const [usageLoading, setUsageLoading] = useState(false);
+  const [pingMs, setPingMs] = useState<number | null>(null);
+  const [pinging, setPinging] = useState(false);
   const modelVersion = useStore(remoteModelsVersion)[machine.id] ?? 0;
 
   const canSettings = online && link.supports("setting/get") && link.supports("setting/set");
   const canNotifs = online && link.supports("notification/list");
+  const canUsageHistory = online && link.supports("stat/getTokenUsageHistory");
+  const canPing = online && link.supports("connection/ping");
+
+  const measurePing = useCallback(async () => {
+    if (!canPing) return;
+    setPinging(true);
+    const t0 = Date.now();
+    try {
+      await link.call("connection/ping", {});
+      setPingMs(Math.max(1, Date.now() - t0));
+    } catch {
+      setPingMs(null);
+    } finally {
+      setPinging(false);
+    }
+  }, [canPing, link]);
+
+  const loadUsageHistory = useCallback(async (range: "7d" | "30d") => {
+    if (!canUsageHistory) return;
+    setUsageLoading(true);
+    try {
+      const days = range === "30d" ? 30 : 7;
+      const endDate = Date.now();
+      const startDate = endDate - (days - 1) * 86_400_000;
+      const res = await link.call("stat/getTokenUsageHistory", { startDate, endDate, bucket: "day" });
+      setUsagePoints((res.items ?? []).map((item) => ({
+        date: item.date,
+        inputTokens: item.inputTokens,
+        outputTokens: item.outputTokens,
+        totalTokens: item.totalTokens,
+        cacheReadTokens: item.cacheReadTokens,
+        turnCount: item.turnCount,
+      })));
+    } catch {
+      // leave previous points intact on transient error
+    } finally {
+      setUsageLoading(false);
+    }
+  }, [canUsageHistory, link]);
 
   const loadOverview = useCallback(async (quiet = false) => {
     if (!online) return;
@@ -264,12 +310,15 @@ function Details({ machine, link, first, initialTab }: { machine: Machine; link:
         setRemoteModels(modRes.items);
         setResolvedDefaultRef(modRes.defaultRef);
       }
+      if (canUsageHistory) void loadUsageHistory(usageRange);
+      if (canPing) void measurePing();
     } finally {
       setPulling(false);
     }
-  }, [canNotifs, canSettings, link, online]);
+  }, [canNotifs, canPing, canSettings, canUsageHistory, link, loadUsageHistory, measurePing, online, usageRange]);
 
   useEffect(() => { if (online && tab === "overview") void loadOverview(true); }, [loadOverview, modelVersion, online, tab]);
+  useEffect(() => { if (canUsageHistory && tab === "overview") void loadUsageHistory(usageRange); }, [canUsageHistory, loadUsageHistory, tab, usageRange]);
 
   const patchSettings = async (patch: Partial<DesktopSettingsSummary>) => {
     const prev = settings;
@@ -382,9 +431,11 @@ function Details({ machine, link, first, initialTab }: { machine: Machine; link:
 
         {tab === "overview" ? (
           <SoftEnter key="overview" style={{ flex: 1 }}>
+          <AiuoRefresh refreshing={pulling} onRefresh={() => void loadOverview()} top={contentTop} enabled={online}>
+            {(refreshProps) => (
           <ScrollView
             {...underBars(contentTop, insets.bottom)}
-            refreshControl={online ? <RefreshControl refreshing={pulling} onRefresh={() => void loadOverview()} progressViewOffset={contentTop} tintColor={c.ink3} colors={[c.ink]} progressBackgroundColor={c.surface} /> : undefined}
+            {...refreshProps}
             contentContainerStyle={[column, { paddingTop: contentTop, paddingBottom: insets.bottom + space.xxl, gap: space.xl }]}
           >
             <Wire machine={machine} status={status} compact={online && (canSettings || canNotifs)} />
@@ -473,6 +524,15 @@ function Details({ machine, link, first, initialTab }: { machine: Machine; link:
               </InsetGroup>
             ) : null}
 
+            {canUsageHistory ? (
+              <UsageAnalyticsCard
+                points={usagePoints ?? []}
+                range={usageRange}
+                onRangeChange={setUsageRange}
+                loading={usageLoading && usagePoints === null}
+              />
+            ) : null}
+
             <InsetGroup>
               <Row icon="rename" title={t("machineName")} more onPress={() => setSheet("rename")} right={value(machine.name, true)} />
               <Row
@@ -484,7 +544,16 @@ function Details({ machine, link, first, initialTab }: { machine: Machine; link:
                 onPress={() => setSheet("address")}
                 right={value(address)}
               />
-              {roles.length ? <Row icon="shield" title={t("access")} last={!version} right={<Access level={deviceAccessLevel(roles)} />} /> : null}
+              {roles.length ? <Row icon="shield" title={t("access")} last={!version && !canPing} right={<Access level={deviceAccessLevel(roles)} />} /> : null}
+              {canPing ? (
+                <Row
+                  icon="zap"
+                  title={t("connectionLatency")}
+                  last={!version}
+                  right={<RowAction busy={pinging} label={pingMs !== null ? t("connectionLatencyMs", { ms: pingMs }) : t("connectionPingNow")} />}
+                  onPress={pinging ? undefined : () => { feel.select(); void measurePing(); }}
+                />
+              ) : null}
               {version ? <Row icon="desktop" title={t("version")} last right={value(version)} /> : null}
             </InsetGroup>
 
@@ -492,6 +561,8 @@ function Details({ machine, link, first, initialTab }: { machine: Machine; link:
               <Row icon="remove" danger last title={t("removeMachine")} onPress={() => setSheet("remove")} />
             </InsetGroup>
           </ScrollView>
+            )}
+          </AiuoRefresh>
           </SoftEnter>
         ) : tab === "projects" ? (
           <SoftEnter key="projects" style={{ flex: 1 }}><ProjectsTab link={link} top={contentTop} bottom={insets.bottom} /></SoftEnter>

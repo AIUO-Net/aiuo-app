@@ -2,7 +2,7 @@ import * as Clipboard from "expo-clipboard";
 import { feel } from "@/ui/feel";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ScrollView, Share, StyleSheet, Text, View } from "react-native";
+import { Pressable, ScrollView, Share, StyleSheet, Text, View } from "react-native";
 
 import { errorText, t } from "@/i18n";
 import { newId } from "@/lib/id";
@@ -14,6 +14,8 @@ import { layoutTranscript } from "@/machines/transcript";
 import type { LocalConversation, LocalState } from "@/models/local-conversation";
 import { makerOf } from "@/models/makers";
 import { formatTokenCount } from "@/models/models-dev";
+import { resolvePromptTemplate } from "@/app/prompts";
+import { filterPromptTemplates } from "@/models/prompts";
 import {
   archiveChat,
   defaultApprovalPolicy,
@@ -26,6 +28,7 @@ import {
   openChat,
   phoneModels,
   pinChat,
+  promptTemplates,
   providers,
   rememberModel,
   removeChat,
@@ -35,8 +38,9 @@ import {
 } from "@/models/registry";
 import type { ApprovalPolicy, ChatAttachment, ChatMessage } from "@/models/types";
 import { space, type, useTheme } from "@/theme";
+import { ChatSearchBar } from "@/ui/ChatSearchBar";
 import { Choice, Composer, Dock, LINE, type ComposerHandle, type ComposerSuggestion } from "@/ui/Composer";
-import { Empty, GlassGroup, HAIR, InsetGroup, OlderSkeleton, Row, Segmented } from "@/ui/controls";
+import { Button, Empty, Field, GlassGroup, HAIR, InsetGroup, OlderSkeleton, Row, Segmented } from "@/ui/controls";
 import { MediaProvider } from "@/ui/ImageViewer";
 import { LocalDecision } from "@/ui/LocalDecision";
 import { ModelSheet } from "@/ui/ModelSheet";
@@ -49,7 +53,8 @@ import { ServiceMark } from "@/ui/ServiceMark";
 import { Confirm, Sheet } from "@/ui/Sheet";
 import { toast } from "@/ui/toast";
 import { Transcript, type Entry, type TranscriptHandle } from "@/ui/Transcript";
-import { findTurnActivity } from "@/ui/turn-activity";
+import { findMatchingEntryIds } from "@/ui/transcript-search";
+import { findTurnActivity, groupTranscriptEntries } from "@/ui/turn-activity";
 import { TurnActivitySheet } from "@/ui/TurnActivitySheet";
 import { UsageSheet } from "@/ui/UsageSheet";
 import { PHONE } from "@/ui/use-places";
@@ -135,12 +140,27 @@ function localEntries({ messages, live, liveThinking, step, approval, error }: L
   if (liveThinking) entries.push({ kind: "liveThinking", id: "live-thinking", text: liveThinking });
   if (live) entries.push({ kind: "live", id: "live", text: live });
   if (!approval && (step || (live === "" && !liveThinking))) {
+    let stepName = t("working");
+    if (step) {
+      if (step.name === "BackgroundResume") {
+        stepName = t("resumingFromBackground");
+      } else if (step.name === "Retrying") {
+        const meta = (step.args ?? {}) as { delaySeconds?: number; attempt?: number; maxAttempts?: number };
+        stepName = t("retryingModel", {
+          delaySeconds: meta.delaySeconds ?? 1,
+          attempt: meta.attempt ?? 1,
+          maxAttempts: meta.maxAttempts ?? 10,
+        });
+      } else {
+        stepName = step.name;
+      }
+    }
     entries.push({
       kind: "working",
       id: "working",
-      name: step?.name ?? t("working"),
+      name: stepName,
       detail: step?.detail ?? "",
-      ...(step?.args !== undefined ? { args: step.args } : {}),
+      ...(step?.args !== undefined && step.name !== "Retrying" ? { args: step.args } : {}),
     });
   }
   if (error) entries.push({ kind: "problem", id: "problem", title: errorText(error.code), detail: error.message, retry: true });
@@ -157,15 +177,20 @@ function Talk({ talk }: { talk: LocalConversation }) {
   useEffect(() => { ensureModelsDevCatalog(); }, []);
   const fallbackPolicy = useStore(defaultApprovalPolicy);
   const localSkills = useStore(skills);
+  const localPrompts = useStore(promptTemplates);
   const localWorkspaceFiles = useStore(workspaceFiles);
   const top = useBarInset();
   const wide = useWide();
   const list = useRef<TranscriptHandle>(null);
   const composer = useRef<ComposerHandle>(null);
   const [foot, setFoot] = useState(LINE);
-  const [sheet, setSheet] = useState<"more" | "rename" | "model" | "switch" | "remove" | null>(null);
+  const [sheet, setSheet] = useState<"more" | "rename" | "instructions" | "model" | "switch" | "remove" | null>(null);
   const [usageMessage, setUsageMessage] = useState<RichMessage | null>(null);
   const [activityId, setActivityId] = useState<string | null>(null);
+  const [finding, setFinding] = useState(false);
+  const [findQuery, setFindQuery] = useState("");
+  const [findIdx, setFindIdx] = useState(0);
+  const [promptDraft, setPromptDraft] = useState("");
   const pendingResendRef = useRef<
     | { kind: "edit"; messageId: string; text: string; done(confirmed: boolean): void }
     | { kind: "regenerate"; messageId: string }
@@ -174,6 +199,13 @@ function Talk({ talk }: { talk: LocalConversation }) {
   >(null);
   const [resendConfirmOpen, setResendConfirmOpen] = useState(false);
   const entries = useMemo(() => localEntries(state), [state]);
+  const displayEntries = useMemo(() => groupTranscriptEntries(entries), [entries]);
+  const findMatches = useMemo(() => (finding ? findMatchingEntryIds(displayEntries, findQuery) : []), [displayEntries, findQuery, finding]);
+  const safeFindIdx = findMatches.length ? Math.min(findIdx, findMatches.length - 1) : 0;
+  const highlightedId = finding && findMatches.length ? findMatches[safeFindIdx]! : null;
+  useEffect(() => {
+    if (highlightedId) list.current?.scrollToEntry(highlightedId);
+  }, [highlightedId]);
   const activeActivity = useMemo(() => (activityId ? findTurnActivity(entries, activityId) : null), [activityId, entries]);
   const { chat, live, liveThinking, step, approval, hasOlder } = state;
   const provider = services.find((p) => p.id === chat.model.providerId) ?? null;
@@ -303,7 +335,7 @@ function Talk({ talk }: { talk: LocalConversation }) {
   const localSuggestions = useCallback((trigger: "/" | "@", query: string): ComposerSuggestion[] => {
     const needle = query.trim().toLowerCase();
     if (trigger === "/") {
-      return localSkills
+      const skillItems: ComposerSuggestion[] = localSkills
         .filter((s) => s.enabled && (!needle || s.name.toLowerCase().includes(needle) || s.description.toLowerCase().includes(needle)))
         .map((s) => ({
           id: `skill:${s.id}`,
@@ -312,6 +344,18 @@ function Talk({ talk }: { talk: LocalConversation }) {
           insertText: `/${s.name} `,
           icon: "sparkles" as const,
         }));
+      const resolvedPrompts = localPrompts.map((p) => {
+        const { title, body } = resolvePromptTemplate(p);
+        return { ...p, title, body };
+      });
+      const promptItems: ComposerSuggestion[] = filterPromptTemplates(resolvedPrompts, query).map((p) => ({
+        id: `prompt:${p.id}`,
+        label: `/${p.shortcut}`,
+        description: p.title,
+        insertText: p.body,
+        icon: "zap" as const,
+      }));
+      return [...skillItems, ...promptItems];
     }
     return localWorkspaceFiles
       .filter((f) => !needle || f.path.toLowerCase().includes(needle))
@@ -321,7 +365,7 @@ function Talk({ talk }: { talk: LocalConversation }) {
         insertText: `@${f.path} `,
         icon: "file" as const,
       }));
-  }, [localSkills, localWorkspaceFiles]);
+  }, [localPrompts, localSkills, localWorkspaceFiles]);
 
   const doCompact = () => {
     close();
@@ -361,8 +405,9 @@ function Talk({ talk }: { talk: LocalConversation }) {
               ref={list}
               entries={entries}
               busy={busy}
-              top={top}
+              top={top + (finding ? 58 : 0)}
               bottom={foot}
+              highlightEntryId={highlightedId}
               onOlder={hasOlder ? () => talk.loadOlder() : undefined}
               footer={hasOlder ? <OlderSkeleton /> : null}
               onRetry={requestRetryLast}
@@ -375,6 +420,17 @@ function Talk({ talk }: { talk: LocalConversation }) {
               onInspectActivity={(group) => setActivityId(group.id)}
             />
           </MediaProvider>
+          <ChatSearchBar
+            open={finding}
+            top={top}
+            query={findQuery}
+            matchCount={findMatches.length}
+            matchIndex={safeFindIdx}
+            onChangeQuery={(next) => { setFindQuery(next); setFindIdx(0); }}
+            onPrev={() => setFindIdx((i) => (findMatches.length ? (i - 1 + findMatches.length) % findMatches.length : 0))}
+            onNext={() => setFindIdx((i) => (findMatches.length ? (i + 1) % findMatches.length : 0))}
+            onClose={() => { setFinding(false); setFindQuery(""); setFindIdx(0); }}
+          />
           {entries.length === 0 && !busy ? (
             <View pointerEvents="none" style={[StyleSheet.absoluteFill, { justifyContent: "center", paddingTop: top, paddingBottom: foot }]}>
               <Empty icon="sparkles" text={t("emptyChat")} note={t("emptyChatNote", { model: chat.model.modelId })} />
@@ -452,6 +508,14 @@ function Talk({ talk }: { talk: LocalConversation }) {
           </InsetGroup>
 
           <InsetGroup>
+            <Row icon="search" title={t("findInChat")} onPress={() => { close(); setFinding(true); }} />
+            <Row
+              icon="sparkles"
+              more
+              title={t("customInstructions")}
+              note={chat.systemPrompt ? chat.systemPrompt.slice(0, 48) : t("customInstructionsNote")}
+              onPress={() => { setPromptDraft(chat.systemPrompt ?? ""); setSheet("instructions"); }}
+            />
             <Row icon="folder" more title={t("localWorkspace")} onPress={() => { close(); router.push("/workspace"); }} />
             <Row icon="copy" title={t("copyConversation")} onPress={() => void copyWholeConversation()} />
             <Row icon="compact" title={t("compactContext")} onPress={doCompact} />
@@ -476,6 +540,69 @@ function Talk({ talk }: { talk: LocalConversation }) {
       <UsageSheet message={usageMessage} onClose={() => setUsageMessage(null)} />
       <TurnActivitySheet activity={activeActivity} onClose={() => setActivityId(null)} />
       <RenameSheet open={sheet === "rename"} value={chat.title} onClose={close} onSave={(name) => { renameChat(chat.id, name); toast(t("renamedToast")); }} />
+      <Sheet open={sheet === "instructions"} docked centered title={t("customInstructions")} onClose={close} keepKeyboard>
+        <View style={{ paddingHorizontal: space.l, paddingTop: space.xs, gap: space.m }}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.s }}>
+            {([
+              ["presetConcise", "presetConciseBody"],
+              ["presetReviewer", "presetReviewerBody"],
+              ["presetTranslator", "presetTranslatorBody"],
+            ] as const).map(([labelKey, bodyKey]) => (
+              <Pressable
+                key={labelKey}
+                accessibilityRole="button"
+                onPress={() => { feel.select(); setPromptDraft(t(bodyKey)); }}
+                style={({ pressed }) => ({
+                  height: 30,
+                  paddingHorizontal: 12,
+                  borderRadius: 15,
+                  borderWidth: HAIR,
+                  borderColor: c.line,
+                  backgroundColor: pressed ? c.pressed : c.fill,
+                  alignItems: "center",
+                  justifyContent: "center",
+                })}
+              >
+                <Text style={[type.caption, { color: c.ink, fontWeight: "600", includeFontPadding: false }]}>{t(labelKey)}</Text>
+              </Pressable>
+            ))}
+          </View>
+          <Field
+            titled
+            label={t("customInstructions")}
+            value={promptDraft}
+            onChangeText={setPromptDraft}
+            multiline
+            placeholder={t("customInstructionsPlaceholder")}
+            style={{ minHeight: 140 }}
+          />
+          <View style={{ flexDirection: "row", gap: 10 }}>
+            {chat.systemPrompt ? (
+              <Button
+                compact
+                label={t("clear")}
+                onPress={() => {
+                  talk.setSystemPrompt("");
+                  close();
+                  toast(t("customInstructionsSaved"));
+                }}
+                style={{ flex: 1 }}
+              />
+            ) : null}
+            <Button
+              compact
+              kind="primary"
+              label={t("save")}
+              onPress={() => {
+                talk.setSystemPrompt(promptDraft);
+                close();
+                toast(t("customInstructionsSaved"));
+              }}
+              style={{ flex: 1.5 }}
+            />
+          </View>
+        </View>
+      </Sheet>
     </View>
   );
 }

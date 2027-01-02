@@ -1,6 +1,7 @@
 import { fetch } from "expo/fetch";
 import { Platform } from "react-native";
 
+import { localBackgroundLifecycle } from "@/lib/background-session";
 import { newId } from "@/lib/id";
 import { createStore } from "@/lib/store";
 import { readJson, secrets, writeJson } from "@/lib/storage";
@@ -11,12 +12,23 @@ import { androidAccessibility } from "./android-accessibility";
 import { androidShell } from "./android-shell";
 import { openChatStore } from "./chat-db";
 import type { DeviceFilesStatus, DevicePickFolderResult } from "./device-files";
-import { exportAllBackupJson, exportChatJson, exportChatMarkdown } from "./export";
+import {
+  applyBackupImport,
+  exportAllBackupJson,
+  exportChatJson,
+  exportChatMarkdown,
+  parseBackupJson,
+  previewBackupImport,
+  type BackupImportPreview,
+  type BackupImportResult,
+  type ParsedBackup,
+} from "./export";
 import { LocalConversation, type LocalDeps } from "./local-conversation";
 import { discoverMcpTools } from "./mcp";
 import { ModelsDevCatalog, type ModelMetadata } from "./models-dev";
 import bundledModelsDev from "./models-dev-snapshot.json";
 import { nativeDeviceFiles } from "./native-device-files";
+import { normalizePromptShortcut, STARTER_PROMPT_TEMPLATES, type PromptTemplate } from "./prompts";
 import { listModels, type StreamFetch } from "./service";
 import type { RootStatus } from "./shell";
 import { fetchSkillFromUrl, parseSkillMarkdown } from "./skills";
@@ -38,6 +50,8 @@ const LAST_MODEL = "last-model";
 const MCP_SERVERS = "mcp-servers";
 const SKILLS = "skills";
 const APPROVAL_POLICY = "local-approval-policy";
+const LOCAL_GLOBAL_INSTRUCTIONS = "local-global-instructions";
+const PROMPT_TEMPLATES = "prompt-templates";
 const ANDROID_ROOT_ENABLED = "android-root-enabled";
 const ANDROID_A11Y_ENABLED = "android-a11y-enabled";
 const DEVICE_FILES_ENABLED = "device-files-enabled";
@@ -50,6 +64,10 @@ export const providers = createStore<readonly Provider[]>(readJson<Provider[]>(P
 export const mcpServers = createStore<readonly McpServerConfig[]>(readJson<McpServerConfig[]>(MCP_SERVERS, []));
 export const skills = createStore<readonly SkillRecord[]>(readJson<SkillRecord[]>(SKILLS, []));
 export const defaultApprovalPolicy = createStore<ApprovalPolicy>(readJson<ApprovalPolicy>(APPROVAL_POLICY, "tiered"));
+export const localGlobalInstructions = createStore<string>(readJson<string>(LOCAL_GLOBAL_INSTRUCTIONS, ""));
+export const promptTemplates = createStore<readonly PromptTemplate[]>(
+  readJson<PromptTemplate[] | null>(PROMPT_TEMPLATES, null) ?? [...STARTER_PROMPT_TEMPLATES],
+);
 export const androidRootEnabled = createStore<boolean>(readJson<boolean>(ANDROID_ROOT_ENABLED, false));
 export const androidRootStatus = createStore<RootStatus | null>(null);
 export const androidShellSupported = (): boolean => androidShell.supported;
@@ -191,11 +209,14 @@ const deps: LocalDeps = {
   provider: findProvider,
   key: async (id: string) => await secrets.get(keyOf(id)) ?? "",
   changed,
+  lifecycle: localBackgroundLifecycle,
+  retry: { enabled: true },
   agent: {
     workspace,
     mcpServers: () => mcpServers.get(),
     mcpSecret: async (id: string) => await secrets.get(mcpKeyOf(id)) ?? "",
     skills: () => skills.get(),
+    globalInstructions: () => localGlobalInstructions.get(),
     defaultApprovalPolicy: () => defaultApprovalPolicy.get(),
     modelMeta: (provider, modelId) => modelsDev.lookup(modelId, provider),
     rootShell: () => (androidRootEnabled.get() && androidShell.supported ? androidShell : null),
@@ -210,6 +231,50 @@ const deps: LocalDeps = {
 export function setDefaultApprovalPolicy(policy: ApprovalPolicy): void {
   writeJson(APPROVAL_POLICY, policy);
   defaultApprovalPolicy.set(policy);
+}
+
+export function setLocalGlobalInstructions(text: string): void {
+  const cleaned = text.trim();
+  writeJson(LOCAL_GLOBAL_INSTRUCTIONS, cleaned);
+  localGlobalInstructions.set(cleaned);
+}
+
+export function savePromptTemplate(input: { id?: string; title: string; shortcut?: string; body: string }): PromptTemplate {
+  const title = input.title.trim();
+  const body = input.body;
+  const shortcut = normalizePromptShortcut(input.shortcut ?? "", title);
+  const existing = input.id ? promptTemplates.get().find((p) => p.id === input.id) : undefined;
+  const record: PromptTemplate = {
+    id: existing?.id ?? input.id ?? newId(),
+    title: title || `/${shortcut}`,
+    shortcut,
+    body,
+    updatedAt: Date.now(),
+  };
+  const next = existing
+    ? promptTemplates.get().map((p) => (p.id === record.id ? record : p))
+    : [record, ...promptTemplates.get()];
+  writeJson(PROMPT_TEMPLATES, next);
+  promptTemplates.set(next);
+  return record;
+}
+
+export function removePromptTemplate(id: string): void {
+  const next = promptTemplates.get().filter((p) => p.id !== id);
+  writeJson(PROMPT_TEMPLATES, next);
+  promptTemplates.set(next);
+}
+
+/** Restore any deleted built-in starter prompt templates without overwriting user templates. */
+export function restoreStarterPromptTemplates(): number {
+  const current = promptTemplates.get();
+  const existingIds = new Set(current.map((p) => p.id));
+  const missing = STARTER_PROMPT_TEMPLATES.filter((p) => !existingIds.has(p.id));
+  if (!missing.length) return 0;
+  const next = [...current, ...missing];
+  writeJson(PROMPT_TEMPLATES, next);
+  promptTemplates.set(next);
+  return missing.length;
 }
 
 export async function saveProvider(provider: Provider, key: string | null): Promise<void> {
@@ -254,6 +319,10 @@ export function localStorageStats(): StorageStats {
   return store.stats!();
 }
 
+export function localUsageHistory(days = 7) {
+  return store.usageHistory?.(days) ?? [];
+}
+
 export function pruneLocalToolResults(maxChars = 600): number {
   const count = store.pruneToolResults!(maxChars);
   // Reload open conversations so pruned tool payloads stay in sync.
@@ -286,6 +355,19 @@ export function exportLocalChatJson(chatId: string): string | null {
 
 export function exportAllLocalBackup(): string {
   return exportAllBackupJson(store, workspace.list());
+}
+
+export function inspectLocalBackup(raw: string): { backup: ParsedBackup; preview: BackupImportPreview } | { error: "invalid_json" | "unsupported_format" } {
+  const parsed = parseBackupJson(raw);
+  if ("error" in parsed) return parsed;
+  return { backup: parsed, preview: previewBackupImport(store, parsed) };
+}
+
+export function importLocalBackup(backup: ParsedBackup): BackupImportResult {
+  const result = applyBackupImport(store, workspace, backup);
+  refreshWorkspaceFiles();
+  changed();
+  return result;
 }
 
 // ── MCP Servers ──────────────────────────────────────────────────────────────

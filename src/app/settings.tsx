@@ -23,9 +23,11 @@ import {
   defaultApprovalPolicy,
   deviceFilesEnabled,
   deviceFilesStatus,
+  localGlobalInstructions,
   mcpServers,
   openAndroidA11ySettings,
   pickIosAuthorizedFolder,
+  promptTemplates,
   providers,
   refreshAndroidA11yStatus,
   refreshDeviceFilesStatus,
@@ -35,17 +37,19 @@ import {
   setAndroidRootEnabled,
   setDefaultApprovalPolicy,
   setDeviceFilesEnabled,
+  setLocalGlobalInstructions,
   skills,
   workspaceFiles,
 } from "@/models/registry";
 import type { ApprovalPolicy } from "@/models/types";
 import { palettes, space, type, useTheme, type Palette } from "@/theme";
-import { HAIR, IconButton, InsetGroup, LinkState, Row, RowAction, Segmented, Toggle } from "@/ui/controls";
+import { Button, Field, HAIR, IconButton, InsetGroup, LinkState, Row, RowAction, Segmented, Toggle } from "@/ui/controls";
 import { Mark } from "@/ui/Mark";
 import { ScalePressable } from "@/ui/motion";
 import { STATUS_COPY } from "@/ui/Places";
 import { Bar, Screen, column, underBars, useBarInset } from "@/ui/Screen";
 import { ServiceMark } from "@/ui/ServiceMark";
+import { Sheet } from "@/ui/Sheet";
 import { toast } from "@/ui/toast";
 
 const [WIDTH, HEIGHT] = [88, 132];
@@ -96,8 +100,12 @@ export default function Settings() {
   const services = useStore(providers);
   const mcps = useStore(mcpServers);
   const skillList = useStore(skills);
+  const prompts = useStore(promptTemplates);
+  const globalInstructions = useStore(localGlobalInstructions);
   const wsFiles = useStore(workspaceFiles);
   const policy = useStore(defaultApprovalPolicy);
+  const [globalPromptOpen, setGlobalPromptOpen] = useState(false);
+  const [globalPromptDraft, setGlobalPromptDraft] = useState("");
   const rootOn = useStore(androidRootEnabled);
   const rootStatus = useStore(androidRootStatus);
   const a11yOn = useStore(androidA11yEnabled);
@@ -205,6 +213,27 @@ export default function Settings() {
             />
           ))}
           <Row last icon="plus" title={t("addSkill")} onPress={() => router.push("/skill/new")} />
+        </InsetGroup>
+
+        <InsetGroup title={t("promptsAndInstructions")}>
+          <Row
+            more
+            icon="zap"
+            title={t("promptTemplatesTitle")}
+            note={t("promptTemplatesCount", { count: prompts.length })}
+            onPress={() => router.push("/prompts")}
+          />
+          <Row
+            last
+            more
+            icon="sparkles"
+            title={t("localGlobalInstructions")}
+            note={globalInstructions || t("localGlobalInstructionsEmpty")}
+            onPress={() => {
+              setGlobalPromptDraft(globalInstructions);
+              setGlobalPromptOpen(true);
+            }}
+          />
         </InsetGroup>
 
         <InsetGroup title={t("localApproval")} note={Platform.OS === "ios" ? t("localApprovalNoteIos") : t("localApprovalNote")}>
@@ -371,6 +400,67 @@ export default function Settings() {
           <Text style={[type.caption, { color: c.ink3, fontWeight: "400", fontVariant: ["tabular-nums"] }]}>AIUO {APP_VERSION}</Text>
         </View>
       </ScrollView>
+
+      <Sheet
+        open={globalPromptOpen}
+        docked
+        centered
+        keepKeyboard
+        title={t("localGlobalInstructions")}
+        note={t("localGlobalInstructionsNote")}
+        onClose={() => setGlobalPromptOpen(false)}
+      >
+        <View style={{ paddingHorizontal: space.xl, gap: space.m }}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.xs }}>
+            {(["Concise", "Reviewer", "Translator"] as const).map((preset) => (
+              <ScalePressable
+                key={preset}
+                scaleTo={0.96}
+                onPress={() => {
+                  feel.select();
+                  setGlobalPromptDraft(t(`preset${preset}Body` as "presetConciseBody"));
+                }}
+                style={{
+                  paddingHorizontal: 11,
+                  paddingVertical: 6,
+                  borderRadius: 999,
+                  backgroundColor: c.fill,
+                  borderWidth: HAIR,
+                  borderColor: c.line,
+                }}
+              >
+                <Text style={[type.caption, { color: c.ink2, fontWeight: "500" }]}>
+                  {t(`preset${preset}` as "presetConcise")}
+                </Text>
+              </ScalePressable>
+            ))}
+          </View>
+          <Field
+            label={t("localGlobalInstructions")}
+            placeholder={t("customInstructionsPlaceholder")}
+            value={globalPromptDraft}
+            onChangeText={setGlobalPromptDraft}
+            multiline
+            numberOfLines={5}
+          />
+          <View style={{ flexDirection: "row", gap: space.s }}>
+            {globalPromptDraft.trim() ? (
+              <Button compact label={t("clear")} onPress={() => { feel.select(); setGlobalPromptDraft(""); }} />
+            ) : null}
+            <Button
+              compact
+              kind="primary"
+              label={t("save")}
+              onPress={() => {
+                setLocalGlobalInstructions(globalPromptDraft);
+                setGlobalPromptOpen(false);
+                toast(t("customInstructionsSaved"));
+              }}
+              style={{ flex: 1 }}
+            />
+          </View>
+        </View>
+      </Sheet>
     </Screen>
   );
 }

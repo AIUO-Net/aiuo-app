@@ -12,6 +12,7 @@ import type {
   ChatMessage,
   ChatStore,
   CompactionMeta,
+  DailyUsageBucket,
   MessagePage,
   StorageStats,
   TokenUsage,
@@ -31,6 +32,7 @@ type ChatRow = {
   pinned?: number;
   archived?: number;
   approval?: string | null;
+  system_prompt?: string | null;
   last_text?: string | null;
 };
 type MessageRow = {
@@ -98,6 +100,7 @@ const toChat = (row: ChatRow): Chat => {
     pinned: Boolean(row.pinned),
     archived: Boolean(row.archived),
     ...(isApprovalPolicy(row.approval) ? { approvalPolicy: row.approval } : {}),
+    ...(row.system_prompt?.trim() ? { systemPrompt: row.system_prompt } : {}),
     ...(preview ? { preview } : {}),
   };
 };
@@ -182,6 +185,8 @@ const MIGRATIONS = [`
     chunk_index INTEGER PRIMARY KEY,
     payload TEXT NOT NULL
   );
+`, `
+  ALTER TABLE chat ADD COLUMN system_prompt TEXT;
 `];
 
 function initFts(db: ReturnType<typeof openDatabaseSync>): boolean {
@@ -401,12 +406,12 @@ export function openChatStore(name = "chats.db"): ChatStore & { workspace: Works
       const row = db.getFirstSync<ChatRow>("SELECT * FROM chat WHERE id = ?", id);
       return row ? toChat(row) : null;
     },
-    save({ id, title, model, updatedAt, pinned, archived, approvalPolicy }) {
+    save({ id, title, model, updatedAt, pinned, archived, approvalPolicy, systemPrompt }) {
       db.runSync(
-        `INSERT INTO chat (id, title, provider_id, model_id, updated_at, pinned, archived, approval) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO chat (id, title, provider_id, model_id, updated_at, pinned, archived, approval, system_prompt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET title = excluded.title, provider_id = excluded.provider_id, model_id = excluded.model_id,
-           updated_at = excluded.updated_at, pinned = excluded.pinned, archived = excluded.archived, approval = excluded.approval`,
-        id, title, model.providerId, model.modelId, updatedAt, pinned ? 1 : 0, archived ? 1 : 0, approvalPolicy ?? null,
+           updated_at = excluded.updated_at, pinned = excluded.pinned, archived = excluded.archived, approval = excluded.approval, system_prompt = excluded.system_prompt`,
+        id, title, model.providerId, model.modelId, updatedAt, pinned ? 1 : 0, archived ? 1 : 0, approvalPolicy ?? null, systemPrompt?.trim() ? systemPrompt : null,
       );
     },
     archive(id, archived) {
@@ -437,8 +442,8 @@ export function openChatStore(name = "chats.db"): ChatStore & { workspace: Works
         );
       db.withTransactionSync(() => {
         db.runSync(
-          "INSERT INTO chat (id, title, provider_id, model_id, updated_at, pinned, archived, approval) VALUES (?, ?, ?, ?, ?, 0, 0, ?)",
-          targetChatId, forkedTitle, src.provider_id, src.model_id, now, src.approval ?? null,
+          "INSERT INTO chat (id, title, provider_id, model_id, updated_at, pinned, archived, approval, system_prompt) VALUES (?, ?, ?, ?, ?, 0, 0, ?, ?)",
+          targetChatId, forkedTitle, src.provider_id, src.model_id, now, src.approval ?? null, src.system_prompt ?? null,
         );
         for (const row of rows) {
           db.runSync(
@@ -577,6 +582,35 @@ export function openChatStore(name = "chats.db"): ChatStore & { workspace: Works
         remoteCacheSessions: rcStats?.count ?? 0,
         remoteCacheBytes: rcStats?.bytes ?? 0,
       };
+    },
+    usageHistory(days = 7): DailyUsageBucket[] {
+      const span = Math.max(1, Math.min(90, Math.round(days)));
+      const now = new Date();
+      const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (span - 1)).getTime();
+      const rows = db.getAllSync<{ created_at: number; meta: string | null }>(
+        "SELECT created_at, meta FROM message WHERE role = 'assistant' AND created_at >= ? AND meta IS NOT NULL",
+        start,
+      );
+      const buckets = new Map<string, DailyUsageBucket>();
+      for (let i = 0; i < span; i += 1) {
+        const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (span - 1 - i));
+        const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+        buckets.set(key, { date: key, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, totalTokens: 0, turnCount: 0 });
+      }
+      for (const row of rows) {
+        const meta = parseMeta(row.meta);
+        if (!meta.usage) continue;
+        const d = new Date(row.created_at);
+        const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+        const bucket = buckets.get(key);
+        if (!bucket) continue;
+        bucket.inputTokens += meta.usage.input ?? 0;
+        bucket.outputTokens += meta.usage.output ?? 0;
+        bucket.cacheReadTokens += meta.usage.cacheRead ?? 0;
+        bucket.totalTokens += meta.usage.total ?? ((meta.usage.input ?? 0) + (meta.usage.output ?? 0));
+        bucket.turnCount += 1;
+      }
+      return [...buckets.values()];
     },
     pruneToolResults(maxChars = 600): number {
       const rows = db.getAllSync<{ seq: number; text: string; meta: string | null }>(

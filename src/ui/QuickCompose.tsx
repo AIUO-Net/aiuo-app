@@ -1,6 +1,6 @@
 import { feel } from "./feel";
 import { useRouter } from "expo-router";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FlatList, Text, View } from "react-native";
 
 import { errorText, joinLabel, t } from "@/i18n";
@@ -24,13 +24,15 @@ import {
 } from "@/machines/catalog-data";
 import { links } from "@/machines/registry";
 import { errorCode } from "@/machines/remote-conversation";
+import { resolvePromptTemplate } from "@/app/prompts";
 import { makerOf } from "@/models/makers";
-import { defaultModel, ensureModelsDevCatalog, modelsDevStatus, phoneModels, providers, rememberModel, startChat } from "@/models/registry";
+import { filterPromptTemplates } from "@/models/prompts";
+import { defaultModel, ensureModelsDevCatalog, modelsDevStatus, phoneModels, promptTemplates, providers, rememberModel, startChat } from "@/models/registry";
 import type { ModelRef } from "@/models/types";
 import { LAN_TEMPORARY_PROJECT, type LanModelOption, type LanProject } from "@/racp";
 import { radius, space, type, useTheme } from "@/theme";
 
-import { Choice, Composer, LINE } from "./Composer";
+import { Choice, Composer, LINE, type ComposerSuggestion } from "./Composer";
 import { Button, Empty, HAIR, Row, Search, Skeleton } from "./controls";
 import { GlassPanel } from "./Glass";
 import { Icon } from "./Icon";
@@ -240,10 +242,22 @@ export type QuickComposeState = ReturnType<typeof useQuickCompose>;
 /** Inline home composer: starts a new conversation directly on `/` without a `/new` screen hop. */
 export function QuickComposeBar({ state }: { state: QuickComposeState }) {
   const { c } = useTheme();
+  const savedPrompts = useStore(promptTemplates);
   const { place, phone, online, activeRemoteOption, usableLocalModel, ready, creating, sheet, setSheet, placeholder, targetLabel, setActive, send } = state;
   const activeModelLabel = phone ? usableLocalModel?.modelId ?? null : activeRemoteOption?.label ?? null;
   const activeMaker = activeModelLabel ? makerOf(phone ? usableLocalModel!.modelId : activeRemoteOption!.modelId) : null;
   const expanded = sheet !== null;
+  const promptSuggestions = useCallback((trigger: "/" | "@", q: string): ComposerSuggestion[] => {
+    if (trigger !== "/") return [];
+    const resolved = savedPrompts.map((p) => ({ ...p, ...resolvePromptTemplate(p) }));
+    return filterPromptTemplates(resolved, q).map((p) => ({
+      id: `prompt:${p.id}`,
+      label: `/${p.shortcut}`,
+      description: p.title,
+      insertText: p.body,
+      icon: "zap" as const,
+    }));
+  }, [savedPrompts]);
 
   return (
     <GlassPanel radius={expanded || state.active ? radius.panel : LINE / 2} style={{ flex: 1, flexShrink: 1 }} contentStyle={{ flexShrink: 1 }}>
@@ -252,6 +266,7 @@ export function QuickComposeBar({ state }: { state: QuickComposeState }) {
         placeholder={placeholder}
         disabled={!ready || creating}
         expanded={expanded}
+        suggestions={promptSuggestions}
         onOpenChange={setActive}
         onSend={send}
       >

@@ -12,17 +12,24 @@ import {
   clearOfflineRemoteCache,
   ensureModelsDevCatalog,
   exportAllLocalBackup,
+  importLocalBackup,
+  inspectLocalBackup,
   localStorageStats,
+  localUsageHistory,
   modelsDevStatus,
   pruneLocalToolResults,
   refreshModelsDevCatalog,
 } from "@/models/registry";
-import type { StorageStats } from "@/models/types";
+import type { BackupImportPreview, ParsedBackup } from "@/models/export";
+import type { DailyUsageBucket, StorageStats } from "@/models/types";
 import { space, type, useTheme } from "@/theme";
-import { HAIR, InsetGroup, Row, RowAction } from "@/ui/controls";
+import { Button, HAIR, InsetGroup, Row, RowAction } from "@/ui/controls";
+import { feel } from "@/ui/feel";
+import { pickDraftAttachment } from "@/ui/QueueBar";
 import { Bar, Screen, column, underBars, useBarInset } from "@/ui/Screen";
-import { Confirm } from "@/ui/Sheet";
+import { Confirm, Sheet } from "@/ui/Sheet";
 import { toast } from "@/ui/toast";
+import { UsageAnalyticsCard } from "@/ui/UsageAnalyticsCard";
 
 const showSize = (bytes: number): string => (bytes <= 0 ? "0 B" : formatBytes(bytes));
 
@@ -32,6 +39,9 @@ export default function StorageScreen() {
   const top = useBarInset();
   const insets = useSafeAreaInsets();
   const [stats, setStats] = useState<StorageStats>(() => localStorageStats());
+  const [usageRange, setUsageRange] = useState<"7d" | "30d">("7d");
+  const [usagePoints, setUsagePoints] = useState<DailyUsageBucket[]>(() => localUsageHistory(7));
+  const [pendingImport, setPendingImport] = useState<{ backup: ParsedBackup; preview: BackupImportPreview } | null>(null);
   const catalog = useStore(modelsDevStatus);
   useEffect(() => { ensureModelsDevCatalog(); }, []);
   const [syncingCatalog, setSyncingCatalog] = useState(false);
@@ -52,9 +62,52 @@ export default function StorageScreen() {
 
   const refresh = useCallback(() => {
     setStats(localStorageStats());
-  }, []);
+    setUsagePoints(localUsageHistory(usageRange === "30d" ? 30 : 7));
+  }, [usageRange]);
 
   useFocusEffect(refresh);
+  useEffect(() => { setUsagePoints(localUsageHistory(usageRange === "30d" ? 30 : 7)); }, [usageRange]);
+
+  const stageImportRaw = (raw: string) => {
+    const inspected = inspectLocalBackup(raw);
+    if ("error" in inspected) {
+      toast(t("importBackupInvalid"));
+      return;
+    }
+    if (inspected.preview.newChats === 0 && inspected.preview.workspaceFiles === 0) {
+      toast(t("importBackupEmpty"));
+      return;
+    }
+    setPendingImport(inspected);
+  };
+
+  const importFromFile = async () => {
+    const picked = await pickDraftAttachment("file");
+    if (!picked) return;
+    if (!picked.textContent) {
+      toast(t("importBackupInvalid"));
+      return;
+    }
+    stageImportRaw(picked.textContent);
+  };
+
+  const importFromClipboard = async () => {
+    const text = await Clipboard.getStringAsync();
+    if (!text.trim()) {
+      toast(t("importBackupInvalid"));
+      return;
+    }
+    stageImportRaw(text);
+  };
+
+  const confirmImport = () => {
+    if (!pendingImport) return;
+    feel.success();
+    const res = importLocalBackup(pendingImport.backup);
+    setPendingImport(null);
+    refresh();
+    toast(t("importBackupSuccess", { chats: res.newChats, files: res.workspaceFiles }));
+  };
 
   const totalBytes = stats.messageBytes + stats.toolMetaBytes + stats.workspaceBytes + stats.remoteCacheBytes;
   const segments = [
@@ -136,6 +189,8 @@ export default function StorageScreen() {
           </View>
         </View>
 
+        <UsageAnalyticsCard points={usagePoints} range={usageRange} onRangeChange={setUsageRange} />
+
         <InsetGroup title={t("storageBreakdown")}>
           <Row
             icon="phone"
@@ -175,7 +230,9 @@ export default function StorageScreen() {
 
         <InsetGroup title={t("storageExport")}>
           <Row icon="download" title={t("exportAllShare")} note={t("exportAllNote")} onPress={() => void shareBackup()} />
-          <Row icon="copy" last title={t("exportAllCopy")} onPress={() => void copyBackup()} />
+          <Row icon="copy" title={t("exportAllCopy")} onPress={() => void copyBackup()} />
+          <Row icon="folderPlus" title={t("importBackupFile")} note={t("importBackupFileNote")} onPress={() => void importFromFile()} />
+          <Row icon="paste" last title={t("importBackupClipboard")} onPress={() => void importFromClipboard()} />
         </InsetGroup>
 
         <InsetGroup title={t("storageCleanup")}>
@@ -238,6 +295,24 @@ export default function StorageScreen() {
           toast(t("deletedToast"));
         }}
       />
+      <Sheet open={pendingImport !== null} docked centered title={t("importBackupTitle")} onClose={() => setPendingImport(null)}>
+        {pendingImport ? (
+          <View style={{ paddingTop: space.xs, gap: space.l }}>
+            <InsetGroup>
+              <Row title={t("importBackupNewChats")} right={<Text style={[type.code, { color: c.ink, fontVariant: ["tabular-nums"] }]}>{pendingImport.preview.newChats}</Text>} />
+              <Row title={t("importBackupMessages")} right={<Text style={[type.code, { color: c.ink, fontVariant: ["tabular-nums"] }]}>{pendingImport.preview.newMessages}</Text>} />
+              <Row title={t("importBackupWorkspace")} last={pendingImport.preview.skippedChats === 0} right={<Text style={[type.code, { color: c.ink, fontVariant: ["tabular-nums"] }]}>{pendingImport.preview.workspaceFiles}</Text>} />
+              {pendingImport.preview.skippedChats > 0 ? (
+                <Row last title={t("importBackupSkippedChats")} right={<Text style={[type.code, { color: c.ink3, fontVariant: ["tabular-nums"] }]}>{pendingImport.preview.skippedChats}</Text>} />
+              ) : null}
+            </InsetGroup>
+            <View style={{ flexDirection: "row", gap: 10, paddingHorizontal: space.l }}>
+              <Button compact label={t("cancel")} onPress={() => setPendingImport(null)} style={{ flex: 1 }} />
+              <Button compact kind="primary" icon="restore" label={t("importBackupConfirm")} onPress={confirmImport} style={{ flex: 1.4 }} />
+            </View>
+          </View>
+        ) : null}
+      </Sheet>
     </Screen>
   );
 }

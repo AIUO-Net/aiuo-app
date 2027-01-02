@@ -1,7 +1,7 @@
 import { feel } from "../feel";
 import { useRouter } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, RefreshControl, ScrollView, Text, View } from "react-native";
+import { ScrollView, Text, View } from "react-native";
 
 import { errorText, t } from "@/i18n";
 import { newId } from "@/lib/id";
@@ -9,7 +9,10 @@ import { when } from "@/lib/time";
 import type { MachineLink } from "@/machines/link";
 import { errorCode } from "@/machines/remote-conversation";
 import { formatDuration } from "@/machines/tool-presentation";
+import type { RacpResult } from "@/racp";
 import { mono, radius, space, type, useTheme } from "@/theme";
+import { AiuoLoadingStage } from "@/ui/AiuoLoader";
+import { AiuoRefresh } from "@/ui/AiuoRefresh";
 import { Button, Empty, Field, HAIR, IconButton, InsetGroup, Row, Segmented, Skeleton, Tag, Toggle } from "@/ui/controls";
 import { CopyButton } from "@/ui/Markdown";
 import { column, underBars } from "@/ui/Screen";
@@ -36,6 +39,8 @@ type ScheduledItem = {
   nextRunAt?: string;
 };
 
+type ScheduledTaskRun = RacpResult<"scheduled/listRuns">["runs"][number];
+
 const CADENCES = ["manual", "hourly", "daily", "weekly"] as const;
 
 export function TasksTab({ link, top, bottom }: { link: MachineLink; top: number; bottom: number }) {
@@ -50,18 +55,22 @@ export function TasksTab({ link, top, bottom }: { link: MachineLink; top: number
   const [activeTask, setActiveTask] = useState<BgTask | null>(null);
   const [taskOut, setTaskOut] = useState<{ stdout: string; stderr: string; loading: boolean }>({ stdout: "", stderr: "", loading: false });
 
-  // Create / delete scheduled task
+  // Create / inspect / delete scheduled task
   const [creating, setCreating] = useState(false);
   const [newTitle, setNewTitle] = useState("");
   const [newPrompt, setNewPrompt] = useState("");
   const [newCadence, setNewCadence] = useState<(typeof CADENCES)[number]>("daily");
   const [saving, setSaving] = useState(false);
+  const [selectedScheduled, setSelectedScheduled] = useState<ScheduledItem | null>(null);
+  const [scheduledRuns, setScheduledRuns] = useState<ScheduledTaskRun[] | null>(null);
+  const [runsLoading, setRunsLoading] = useState(false);
   const [deleting, setDeleting] = useState<ScheduledItem | null>(null);
 
   const canBg = link.supports("backgroundTask/list");
   const canBgStop = link.supports("backgroundTask/stop");
   const canBgOutput = link.supports("backgroundTask/output");
   const canScheduled = link.supports("scheduled/list");
+  const canScheduledRuns = link.supports("scheduled/listRuns");
   const canScheduledEdit = link.supports("scheduled/update");
   const canScheduledRun = link.supports("scheduled/execute");
   const canScheduledCreate = link.supports("scheduled/create");
@@ -115,12 +124,38 @@ export function TasksTab({ link, top, bottom }: { link: MachineLink; top: number
     }
   };
 
+  const loadRuns = useCallback(async (taskId: string) => {
+    if (!canScheduledRuns) {
+      setScheduledRuns([]);
+      return;
+    }
+    setRunsLoading(true);
+    try {
+      const res = await link.call("scheduled/listRuns", { taskId, limit: 15 });
+      setScheduledRuns(res.runs ?? []);
+    } catch (err) {
+      toast(errorText(errorCode(err)));
+      setScheduledRuns([]);
+    } finally {
+      setRunsLoading(false);
+    }
+  }, [canScheduledRuns, link]);
+
+  const openScheduledDetail = (item: ScheduledItem) => {
+    feel.select();
+    setSelectedScheduled(item);
+    setScheduledRuns(null);
+    void loadRuns(item.id);
+  };
+
   const toggleScheduled = async (item: ScheduledItem, enabled: boolean) => {
     setScheduled((prev) => prev?.map((s) => (s.id === item.id ? { ...s, enabled } : s)) ?? prev);
+    setSelectedScheduled((prev) => (prev?.id === item.id ? { ...prev, enabled } : prev));
     try {
       await link.call("scheduled/update", { id: item.id, enabled });
     } catch (err) {
       setScheduled((prev) => prev?.map((s) => (s.id === item.id ? { ...s, enabled: item.enabled } : s)) ?? prev);
+      setSelectedScheduled((prev) => (prev?.id === item.id ? { ...prev, enabled: item.enabled } : prev));
       toast(errorText(errorCode(err)));
     }
   };
@@ -136,6 +171,7 @@ export function TasksTab({ link, top, bottom }: { link: MachineLink; top: number
         },
       } : undefined);
       void load(true);
+      if (selectedScheduled?.id === item.id) void loadRuns(item.id);
     } catch (err) {
       toast(errorText(errorCode(err)));
     }
@@ -168,6 +204,7 @@ export function TasksTab({ link, top, bottom }: { link: MachineLink; top: number
       await link.call("scheduled/delete", { id: item.id });
       toast(t("deletedToast"));
       void load(true);
+      if (selectedScheduled?.id === item.id) void loadRuns(item.id);
     } catch (err) {
       toast(errorText(errorCode(err)));
     }
@@ -183,9 +220,11 @@ export function TasksTab({ link, top, bottom }: { link: MachineLink; top: number
 
   return (
     <View style={{ flex: 1 }}>
+      <AiuoRefresh refreshing={pulling} onRefresh={() => void load()} top={top}>
+        {(refreshProps) => (
       <ScrollView
         {...underBars(top, bottom)}
-        refreshControl={<RefreshControl refreshing={pulling} onRefresh={() => void load()} progressViewOffset={top} tintColor={c.ink3} colors={[c.ink]} progressBackgroundColor={c.surface} />}
+        {...refreshProps}
         contentContainerStyle={[column, { paddingTop: top + space.m, paddingBottom: bottom + space.xxl, gap: space.xl }]}
       >
         {canBg ? (
@@ -253,7 +292,7 @@ export function TasksTab({ link, top, bottom }: { link: MachineLink; top: number
                         ) : null}
                       </View>
                     }
-                    onPress={canScheduledDelete ? () => setDeleting(item) : undefined}
+                    onPress={() => openScheduledDetail(item)}
                   />
                 );
               })
@@ -261,6 +300,8 @@ export function TasksTab({ link, top, bottom }: { link: MachineLink; top: number
           </InsetGroup>
         ) : null}
       </ScrollView>
+        )}
+      </AiuoRefresh>
 
       {/* Background task live output sheet */}
       <Sheet open={activeTask !== null} docked centered title={t("taskOutput")} note={activeTask ? `${activeTask.command} · ${stateLabel(activeTask)}` : null} onClose={() => setActiveTask(null)} tall>
@@ -277,7 +318,7 @@ export function TasksTab({ link, top, bottom }: { link: MachineLink; top: number
             </View>
             <ScrollView style={{ flex: 1, borderRadius: 14, borderCurve: "continuous", borderWidth: HAIR, borderColor: cardBorder, backgroundColor: dark ? c.plate : c.rail }} contentContainerStyle={{ padding: space.m + 2 }}>
               {taskOut.loading && !combinedOut ? (
-                <ActivityIndicator color={c.ink3} style={{ padding: space.l }} />
+                <AiuoLoadingStage size={20} padding={space.l} />
               ) : combinedOut ? (
                 <Text selectable style={[type.codeSmall, { color: c.ink }]}>{combinedOut}</Text>
               ) : (
@@ -285,6 +326,101 @@ export function TasksTab({ link, top, bottom }: { link: MachineLink; top: number
               )}
             </ScrollView>
           </View>
+        ) : null}
+      </Sheet>
+
+      {/* Scheduled task detail & run history sheet */}
+      <Sheet
+        open={selectedScheduled !== null}
+        docked
+        centered
+        tall={canScheduledRuns}
+        title={selectedScheduled?.title || selectedScheduled?.prompt || ""}
+        note={selectedScheduled ? t(`cadence_${selectedScheduled.cadence}` as "cadence_daily") : null}
+        onClose={() => setSelectedScheduled(null)}
+      >
+        {selectedScheduled ? (
+          <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingTop: space.xs, paddingBottom: space.l, gap: space.m }}>
+            <InsetGroup>
+              <View style={{ padding: space.l, gap: space.m }}>
+                <Text selectable style={[type.callout, { color: c.ink, lineHeight: 21 }]}>{selectedScheduled.prompt}</Text>
+                <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.m }}>
+                  {canScheduledRun ? (
+                    <Button
+                      compact
+                      kind="primary"
+                      icon="play"
+                      label={t("runNow")}
+                      onPress={() => void executeScheduled(selectedScheduled)}
+                      style={{ flex: 1 }}
+                    />
+                  ) : null}
+                  {canScheduledEdit ? (
+                    <Toggle
+                      label={selectedScheduled.title || selectedScheduled.prompt}
+                      value={selectedScheduled.enabled}
+                      onChange={(next) => void toggleScheduled(selectedScheduled, next)}
+                    />
+                  ) : null}
+                </View>
+              </View>
+            </InsetGroup>
+
+            {canScheduledRuns ? (
+              <InsetGroup
+                title={t("taskRunHistory")}
+                action={<IconButton name="retry" label={t("retry")} size={15} box={32} onPress={() => void loadRuns(selectedScheduled.id)} />}
+              >
+                {runsLoading && scheduledRuns === null ? (
+                  <AiuoLoadingStage size={20} padding={space.l} />
+                ) : !scheduledRuns?.length ? (
+                  <Text style={[type.note, { color: c.ink3, paddingHorizontal: space.l, paddingVertical: space.l }]}>{t("taskNoRuns")}</Text>
+                ) : (
+                  scheduledRuns.map((run, index) => {
+                    const durMs = run.endedAt ? Math.max(0, Date.parse(run.endedAt) - Date.parse(run.startedAt)) : 0;
+                    const note = [
+                      durMs > 0 ? formatDuration(durMs) : "",
+                      run.errorCode ?? "",
+                      run.sessionId ? t("taskOpenSession") : "",
+                    ].filter(Boolean).join(" · ");
+                    const tone = run.status === "error" ? "danger" : run.status === "running" ? "signal" : "quiet";
+                    return (
+                      <Row
+                        key={run.id}
+                        icon={run.status === "error" ? "warning" : run.status === "completed" ? "check" : "clock"}
+                        title={when(run.startedAt)}
+                        note={note || null}
+                        more={Boolean(run.sessionId)}
+                        last={index === scheduledRuns.length - 1}
+                        right={<Tag tone={tone} label={t(`runStatus_${run.status}` as "runStatus_completed")} />}
+                        onPress={run.sessionId ? () => {
+                          const targetId = run.sessionId!;
+                          setSelectedScheduled(null);
+                          router.push(`/s/${encodeURIComponent(link.machine.id)}/${encodeURIComponent(targetId)}`);
+                        } : undefined}
+                      />
+                    );
+                  })
+                )}
+              </InsetGroup>
+            ) : null}
+
+            {canScheduledDelete ? (
+              <InsetGroup>
+                <Row
+                  last
+                  danger
+                  icon="remove"
+                  title={t("deleteScheduled")}
+                  onPress={() => {
+                    const target = selectedScheduled;
+                    setSelectedScheduled(null);
+                    setDeleting(target);
+                  }}
+                />
+              </InsetGroup>
+            ) : null}
+          </ScrollView>
         ) : null}
       </Sheet>
 

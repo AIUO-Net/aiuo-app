@@ -1,6 +1,6 @@
 import { feel } from "./feel";
 import { useEffect, useState } from "react";
-import { ActivityIndicator, FlatList, Pressable, Text, View } from "react-native";
+import { FlatList, Pressable, Text, View } from "react-native";
 
 import { errorText, joinLabel, t } from "@/i18n";
 import { when } from "@/lib/time";
@@ -11,7 +11,8 @@ import { errorCode } from "@/machines/remote-conversation";
 import { archiveChat, archivedChats, removeChat } from "@/models/registry";
 import { space, type, useTheme } from "@/theme";
 
-import { Empty, HAIR, IconButton, Search, Skeleton } from "./controls";
+import { AiuoLoader } from "./AiuoLoader";
+import { Button, Empty, HAIR, IconButton, Search, Skeleton } from "./controls";
 import { Confirm, Sheet } from "./Sheet";
 import { toast } from "./toast";
 import { PHONE } from "./use-places";
@@ -36,6 +37,7 @@ export function ArchivedSheet({
   const [rows, setRows] = useState<CatalogRow[] | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [removing, setRemoving] = useState<CatalogRow | null>(null);
+  const [clearingAll, setClearingAll] = useState(false);
 
   useEffect(() => {
     if (!open) {
@@ -143,10 +145,35 @@ export function ArchivedSheet({
   };
 
   const showSearch = Boolean(query.trim()) || (rows?.length ?? 0) > 6;
+  const localVisible = (rows ?? []).filter((r) => r.machineId === PHONE);
+  const showBulkLocal = !query.trim() && localVisible.length >= 2;
+
+  const restoreAllLocalChats = () => {
+    feel.select();
+    const ids = localVisible.map((r) => r.session.id);
+    for (const id of ids) archiveChat(id, false);
+    setRows((prev) => (prev ? prev.filter((r) => r.machineId !== PHONE) : prev));
+    toast(t("restoredAllToast", { count: ids.length }));
+  };
+
+  const clearAllLocalChats = () => {
+    const ids = localVisible.map((r) => r.session.id);
+    for (const id of ids) removeChat(id);
+    setRows((prev) => (prev ? prev.filter((r) => r.machineId !== PHONE) : prev));
+    toast(t("deletedToast"));
+  };
 
   return (
     <>
-      <Sheet open={open && !removing} docked centered title={t("archivedSessions")} onClose={onClose} tall={(rows?.length ?? 0) > 4}>
+      <Sheet
+        open={open && !removing && !clearingAll}
+        docked
+        centered
+        title={t("archivedSessions")}
+        note={rows && rows.length > 0 ? t("archivedCount", { count: rows.length }) : undefined}
+        onClose={onClose}
+        tall={(rows?.length ?? 0) > 4}
+      >
         {showSearch ? (
           <View style={{ flexDirection: "row", paddingHorizontal: space.xl, paddingBottom: space.s }}>
             <Search value={query} onChange={setQuery} placeholder={t("search")} />
@@ -186,7 +213,7 @@ export function ArchivedSheet({
                       {note ? <Text numberOfLines={1} style={[type.note, { color: c.ink2 }]}>{note}</Text> : null}
                     </View>
                     {busy ? (
-                      <ActivityIndicator size="small" color={c.ink3} style={{ paddingHorizontal: space.s }} />
+                      <View style={{ paddingHorizontal: space.s }}><AiuoLoader size={15} /></View>
                     ) : (
                       <View style={{ flexDirection: "row", alignItems: "center" }}>
                         {!session.projectArchived ? (
@@ -203,6 +230,12 @@ export function ArchivedSheet({
             }}
           />
         )}
+        {showBulkLocal ? (
+          <View style={{ flexDirection: "row", gap: space.s, paddingHorizontal: space.xl, paddingTop: space.m, borderTopWidth: HAIR, borderTopColor: c.line }}>
+            <Button compact icon="restore" label={t("restoreAllLocal")} onPress={restoreAllLocalChats} style={{ flex: 1 }} />
+            <Button compact kind="danger" icon="remove" label={t("clearLocalArchive")} onPress={() => setClearingAll(true)} style={{ flex: 1 }} />
+          </View>
+        ) : null}
       </Sheet>
       <Confirm
         open={removing !== null}
@@ -211,6 +244,14 @@ export function ArchivedSheet({
         action={t("deleteIt")}
         onClose={() => setRemoving(null)}
         onConfirm={() => { if (removing) void remove(removing); }}
+      />
+      <Confirm
+        open={clearingAll}
+        title={t("clearLocalArchive")}
+        text={t("clearLocalArchiveConfirm", { count: localVisible.length })}
+        action={t("deleteIt")}
+        onClose={() => setClearingAll(false)}
+        onConfirm={clearAllLocalChats}
       />
     </>
   );

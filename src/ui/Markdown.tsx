@@ -144,23 +144,56 @@ function tokenizeCode(source: string, lang: string): Array<{ kind: TokenKind; te
 
 function Code({ lang, text }: { lang: string; text: string }) {
   const { c, dark } = useTheme();
+  const [wrapped, setWrapped] = useState(false);
   const tokens = useMemo(() => tokenizeCode(text, lang), [lang, text]);
+  const lineCount = useMemo(() => (text ? text.split("\n").length : 0), [text]);
   const colors: Record<TokenKind, string> = dark
     ? { plain: c.ink, comment: "#7D8590", string: "#A5D6FF", keyword: "#FF7B72", number: "#79C0FF", type: "#FFA657" }
     : { plain: c.ink, comment: "#6E7781", string: "#0A3069", keyword: "#CF222E", number: "#0550AE", type: "#953800" };
+  const rendered = (
+    <Text selectable style={[type.code, { color: c.ink }]}>
+      {tokens.map((tok, index) => (
+        tok.kind === "plain" ? tok.text : <Text key={index} style={{ color: colors[tok.kind] }}>{tok.text}</Text>
+      ))}
+    </Text>
+  );
   return (
     <View style={{ backgroundColor: c.fill, borderRadius: radius.m, borderCurve: "continuous", borderWidth: HAIR, borderColor: c.line, overflow: "hidden" }}>
-      <View style={{ flexDirection: "row", alignItems: "center", paddingLeft: space.l, paddingRight: space.xs, height: 38, borderBottomWidth: HAIR, borderBottomColor: c.line }}>
-        <Text style={[type.codeSmall, { color: c.ink2, flex: 1 }]}>{lang || "text"}</Text>
+      <View style={{ flexDirection: "row", alignItems: "center", paddingLeft: space.l, paddingRight: space.xs, height: 38, borderBottomWidth: HAIR, borderBottomColor: c.line, gap: space.s }}>
+        <Text numberOfLines={1} style={[type.codeSmall, { color: c.ink2, flex: 1 }]}>
+          {lineCount > 1 ? `${lang || "text"} · ${t("codeLines", { count: lineCount })}` : (lang || "text")}
+        </Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={t(wrapped ? "codeUnwrap" : "codeWrap")}
+          onPress={() => { feel.select(); setWrapped((v) => !v); }}
+          style={({ pressed }) => ({
+            paddingHorizontal: 8,
+            height: 24,
+            borderRadius: 12,
+            backgroundColor: wrapped ? c.ink : c.surface,
+            borderWidth: wrapped ? 0 : HAIR,
+            borderColor: c.line,
+            alignItems: "center",
+            justifyContent: "center",
+            opacity: pressed ? 0.72 : 1,
+          })}
+        >
+          <Text style={[type.micro, { color: wrapped ? c.onInk : c.ink2, fontWeight: "600" }]}>
+            {t(wrapped ? "codeWrap" : "codeUnwrap")}
+          </Text>
+        </Pressable>
         <CopyButton text={text} size={15} />
       </View>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: space.l, paddingVertical: space.m }}>
-        <Text selectable style={[type.code, { color: c.ink }]}>
-          {tokens.map((tok, index) => (
-            tok.kind === "plain" ? tok.text : <Text key={index} style={{ color: colors[tok.kind] }}>{tok.text}</Text>
-          ))}
-        </Text>
-      </ScrollView>
+      {wrapped ? (
+        <View style={{ paddingHorizontal: space.l, paddingVertical: space.m }}>
+          {rendered}
+        </View>
+      ) : (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: space.l, paddingVertical: space.m }}>
+          {rendered}
+        </ScrollView>
+      )}
     </View>
   );
 }
@@ -170,23 +203,40 @@ const plain = (items: readonly Inline[]): string => items.map((item) => ("childr
 const widthOf = (text: string) => Math.min(240, Math.max(56, [...text].reduce((sum, char) => sum + (char > "\u2e80" ? 15 : 8.4), 0) + 24));
 
 function Table({ block }: { block: Extract<MdBlock, { kind: "table" }> }) {
-  const { c } = useTheme();
+  const { c, dark } = useTheme();
   const { fontScale } = useWindowDimensions();
   const widths = block.head.map((head, column) => fontScale * Math.max(widthOf(plain(head)), ...block.rows.map((row) => widthOf(plain(row[column] ?? [])))));
+  const zebra = dark ? "rgba(255,255,255,0.025)" : "rgba(0,0,0,0.02)";
   return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ borderRadius: radius.m, borderCurve: "continuous", borderWidth: HAIR, borderColor: c.line }}>
-      <View>
-        {[block.head, ...block.rows].map((row, index) => (
-          <View key={index} style={{ flexDirection: "row", backgroundColor: index === 0 ? c.fill : undefined, borderBottomWidth: index === block.rows.length ? 0 : HAIR, borderBottomColor: c.line }}>
-            {row.map((cell, column) => (
-              <Text key={column} selectable style={{ width: widths[column], paddingHorizontal: space.m, paddingVertical: space.s, fontSize: 14, lineHeight: 20, color: c.ink, textAlign: block.align[column], fontWeight: index ? "400" : "600" }}>
-                <Spans items={cell} />
-              </Text>
-            ))}
-          </View>
-        ))}
+    <View style={{ borderRadius: radius.m, borderCurve: "continuous", borderWidth: HAIR, borderColor: c.line, overflow: "hidden" }}>
+      <View style={{ flexDirection: "row", alignItems: "center", paddingLeft: space.m, paddingRight: space.xs, height: 34, backgroundColor: c.fill, borderBottomWidth: HAIR, borderBottomColor: c.line }}>
+        <Text style={[type.caption, { color: c.ink3, flex: 1, fontVariant: ["tabular-nums"] }]}>
+          {t("tableRows", { count: block.rows.length })}
+        </Text>
+        <CopyButton text={block.source} size={14} box={30} />
       </View>
-    </ScrollView>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+        <View>
+          {[block.head, ...block.rows].map((row, index) => (
+            <View
+              key={index}
+              style={{
+                flexDirection: "row",
+                backgroundColor: index === 0 ? c.fill : index % 2 === 0 ? zebra : undefined,
+                borderBottomWidth: index === block.rows.length ? 0 : HAIR,
+                borderBottomColor: c.line,
+              }}
+            >
+              {row.map((cell, column) => (
+                <Text key={column} selectable style={{ width: widths[column], paddingHorizontal: space.m, paddingVertical: space.s, fontSize: 14, lineHeight: 20, color: c.ink, textAlign: block.align[column], fontWeight: index ? "400" : "600" }}>
+                  <Spans items={cell} />
+                </Text>
+              ))}
+            </View>
+          ))}
+        </View>
+      </ScrollView>
+    </View>
   );
 }
 

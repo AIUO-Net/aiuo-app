@@ -4,7 +4,7 @@ import { feel } from "@/ui/feel";
 import { useLocalSearchParams } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, AppState, Linking, Pressable, ScrollView, Text, View, useWindowDimensions } from "react-native";
+import { AppState, Linking, Pressable, ScrollView, Text, View, useWindowDimensions } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import Svg, { Defs, Mask, Path, Rect } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -17,6 +17,7 @@ import { addMachine, machines, updateMachine } from "@/machines/registry";
 import { MACHINE_KINDS, type MachineKind } from "@/machines/types";
 import type { NativePairing } from "@/racp";
 import { radius, space, type, useTheme } from "@/theme";
+import { AiuoLoader } from "@/ui/AiuoLoader";
 import { Button, Field, GlassButton, HAIR } from "@/ui/controls";
 import { GlassPanel } from "@/ui/Glass";
 import { Guide } from "@/ui/Guide";
@@ -213,7 +214,7 @@ function Pair({ link }: { link: string | undefined }) {
       {off ? null : <StatusBar style="light" />}
       {camera ? <CameraView style={{ position: "absolute", top: 0, bottom: 0, left: 0, right: 0 }} facing="back" barcodeScannerSettings={{ barcodeTypes: ["qr"] }} onBarcodeScanned={({ data }) => read(data, true)} /> : null}
       {off ? <View style={{ height: area.height - panel, paddingTop: insets.top + space.xxl, justifyContent: "center" }}><Guide /></View> : <Finder width={area.width} height={area.height} size={size} top={middle} />}
-      {pairing ? <View style={{ position: "absolute", left: 0, right: 0, top: middle, height: size, justifyContent: "center" }}><ActivityIndicator size="large" color={off ? c.ink : "#FFFFFF"} /></View> : null}
+      {pairing ? <View style={{ position: "absolute", left: 0, right: 0, top: middle, height: size, alignItems: "center", justifyContent: "center" }}><AiuoLoader size={34} glow tone={off ? "brand" : "mono"} color="#FFFFFF" /></View> : null}
       <View style={{ position: "absolute", top: insets.top + space.xs, left: GUTTER + insets.left }}><GlassButton name="close" label={t("cancel")} night={!off} onPress={leave} /></View>
       <View onLayout={({ nativeEvent }) => setPanel(nativeEvent.layout.height)} style={{ position: "absolute", left: 0, right: 0, bottom: 0, paddingHorizontal: GUTTER, paddingBottom: rest }}>
         <GlassPanel dense radius={radius.panel} style={[column, { maxWidth: 520 }]} contentStyle={{ padding: space.l, gap: space.l }}>

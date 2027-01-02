@@ -1,7 +1,7 @@
 import { feel } from "./feel";
 import { useFocusEffect, usePathname, useRouter } from "expo-router";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { BackHandler, FlatList, Linking, Pressable, RefreshControl, Text, View } from "react-native";
+import { BackHandler, FlatList, Linking, Pressable, Text, View } from "react-native";
 import { GestureDetector, ScrollView as GestureScrollView, usePanGesture } from "react-native-gesture-handler";
 import Animated, { LinearTransition, ZoomIn, ZoomOut, interpolate, runOnJS, useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
 
@@ -19,6 +19,7 @@ import { chats, pinChat, providers, removeChat, renameChat, searchLocalChats } f
 import { LAN_TEMPORARY_PROJECT, type LanSession } from "@/racp";
 import { TAP, mono, radius, space, type, useTheme } from "@/theme";
 
+import { AiuoRefresh } from "./AiuoRefresh";
 import { ArchivedSheet } from "./ArchivedSheet";
 import { Foot, LINE } from "./Composer";
 import { Button, Empty, GlassButton, GlassGroup, HAIR, InsetGroup, Row, Search, Tag } from "./controls";
@@ -1274,6 +1275,8 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
         <Body>
           <GestureDetector gesture={switchPlace}>
             <Animated.View style={[{ flex: 1 }, listMotion]}>
+              <AiuoRefresh refreshing={pulling} onRefresh={() => void refresh()} top={top}>
+                {(refreshProps) => (
               <FlatList<ListEntry>
             ref={listRef}
             data={entries}
@@ -1282,7 +1285,7 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"
             {...underBars(top, foot)}
-            refreshControl={<RefreshControl refreshing={pulling} onRefresh={() => void refresh()} progressViewOffset={top} tintColor={c.ink3} colors={[c.ink]} progressBackgroundColor={c.surface} />}
+            {...refreshProps}
             onLayout={({ nativeEvent: { layout } }) => setListViewportH(layout.height)}
             onContentSizeChange={(_, h) => setListContentH(h)}
             onEndReachedThreshold={0.5}
@@ -1385,6 +1388,8 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
               );
             }}
           />
+                )}
+              </AiuoRefresh>
             </Animated.View>
           </GestureDetector>
           {hideDock ? null : (

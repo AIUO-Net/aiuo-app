@@ -1,6 +1,6 @@
 import * as Clipboard from "expo-clipboard";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { FlatList, Keyboard, Text, View } from "react-native";
+import { FlatList, Keyboard, Share, Text, View } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -22,7 +22,7 @@ import { normalizeWorkspacePath } from "@/models/tools";
 import type { WorkspaceFile } from "@/models/types";
 import { space, type, useTheme } from "@/theme";
 import { Foot, LINE } from "@/ui/Composer";
-import { Button, Empty, Field, GlassButton, HAIR, InsetGroup, Row, Search, Segmented, Skeleton, Tag } from "@/ui/controls";
+import { Button, Empty, Field, GlassButton, GlassGroup, HAIR, InsetGroup, Row, Search, Segmented, Skeleton, Tag } from "@/ui/controls";
 import { Bar, OverForm, Screen, column, underBars, useBarInset, useLow } from "@/ui/Screen";
 import { Confirm } from "@/ui/Sheet";
 import { toast } from "@/ui/toast";
@@ -32,12 +32,20 @@ const byteLength = (text: string): number => new TextEncoder().encode(text).leng
 type Tab = "sandbox" | "device";
 const TABS: readonly Tab[] = ["sandbox", "device"];
 
+function duplicatePathOf(path: string): string {
+  const dot = path.lastIndexOf(".");
+  const slash = path.lastIndexOf("/");
+  if (dot > slash + 1) return `${path.slice(0, dot)}-copy${path.slice(dot)}`;
+  return `${path}-copy`;
+}
+
 function FileEditor({
   mode,
   initialPath,
   initialContent,
   isNew,
   onSave,
+  onDuplicate,
   onDelete,
   onClose,
 }: {
@@ -46,9 +54,11 @@ function FileEditor({
   initialContent: string;
   isNew: boolean;
   onSave(path: string, content: string): Promise<boolean> | boolean;
+  onDuplicate?(targetPath: string, content: string): void;
   onDelete?(path: string): Promise<void> | void;
   onClose(): void;
 }) {
+  const { c } = useTheme();
   const top = useBarInset();
   const low = useLow();
   const [foot, setFoot] = useState(LINE);
@@ -56,10 +66,26 @@ function FileEditor({
   const [content, setContent] = useState(initialContent);
   const [saving, setSaving] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const [discarding, setDiscarding] = useState(false);
 
   const normalizedSandbox = mode === "sandbox" ? normalizeWorkspacePath(pathInput) : pathInput.trim() || null;
   const pathError = mode === "sandbox" && pathInput.trim() && !normalizedSandbox ? t("workspaceInvalidPath") : null;
+  const dirty = pathInput !== initialPath || content !== initialContent;
   const canSave = Boolean(normalizedSandbox && !saving);
+  const lineCount = content ? content.split("\n").length : 0;
+  const metaText = t("workspaceEditorMeta", {
+    lines: lineCount,
+    chars: content.length,
+    size: formatBytes(byteLength(content)) || "0 B",
+  });
+
+  const handleClose = () => {
+    if (dirty) {
+      setDiscarding(true);
+    } else {
+      onClose();
+    }
+  };
 
   const save = async () => {
     if (!normalizedSandbox) return;
@@ -81,14 +107,30 @@ function FileEditor({
     toast(t("copied"));
   };
 
+  const shareContent = async () => {
+    if (!content) return;
+    try {
+      await Share.share({ message: content, title: initialPath.split("/").at(-1) || initialPath });
+    } catch {
+      copyContent();
+    }
+  };
+
   return (
     <Screen
       bar={(
         <Bar
           title={isNew ? t("workspaceNewFile") : initialPath.split("/").at(-1) || initialPath}
-          note={isNew ? undefined : initialPath}
-          leave={onClose}
-          right={content ? <GlassButton name="copy" label={t("copy")} onPress={copyContent} /> : null}
+          note={isNew ? metaText : initialPath}
+          leave={handleClose}
+          right={content ? (
+            <GlassGroup
+              controls={[
+                { name: "copy", label: t("copy"), onPress: copyContent },
+                { name: "download", label: t("workspaceShareFile"), onPress: () => void shareContent() },
+              ]}
+            />
+          ) : null}
         />
       )}
     >
@@ -122,8 +164,19 @@ function FileEditor({
               placeholder={t("workspaceContentHint")}
               style={{ minHeight: 280, textAlignVertical: "top" }}
             />
+            <Text style={[type.caption, { color: c.ink3, fontVariant: ["tabular-nums"] }]}>{metaText}</Text>
           </View>
         </InsetGroup>
+        {!isNew && onDuplicate ? (
+          <InsetGroup>
+            <Row
+              icon="copy"
+              last
+              title={t("workspaceDuplicateFile")}
+              onPress={() => onDuplicate(duplicatePathOf(initialPath), content)}
+            />
+          </InsetGroup>
+        ) : null}
         {!isNew && onDelete ? (
           <InsetGroup>
             <Row icon="remove" danger last title={t("workspaceDeleteFile")} onPress={() => setRemoving(true)} />
@@ -135,6 +188,14 @@ function FileEditor({
           <Button kind="primary" label={t("save")} busy={saving} disabled={!canSave} onPress={() => void save()} />
         </Foot>
       </OverForm>
+      <Confirm
+        open={discarding}
+        title={t("unsavedChangesTitle")}
+        text={t("unsavedChangesBody")}
+        action={t("unsavedDiscard")}
+        onClose={() => setDiscarding(false)}
+        onConfirm={() => { setDiscarding(false); onClose(); }}
+      />
       {!isNew && onDelete ? (
         <Confirm
           open={removing}
@@ -240,6 +301,13 @@ export default function WorkspaceScreen() {
           if (dirPath) void loadDir(dirPath);
           return true;
         }}
+        onDuplicate={editing.mode === "sandbox" ? (dupPath, dupContent) => {
+          const normalized = normalizeWorkspacePath(dupPath);
+          if (!normalized) return;
+          saveWorkspaceFile(normalized, dupContent);
+          toast(t("workspaceDuplicatedToast", { path: normalized }));
+          setEditing({ mode: "sandbox", path: normalized, content: dupContent, isNew: false });
+        } : undefined}
         onDelete={async (targetPath) => {
           if (editing.mode === "sandbox") {
             deleteWorkspaceFile(targetPath);

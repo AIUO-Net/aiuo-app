@@ -1,3 +1,4 @@
+import type { BackgroundLifecycle } from "@/lib/background-guard";
 import { newId } from "@/lib/id";
 import { createStore } from "@/lib/store";
 
@@ -22,6 +23,14 @@ import type { DeviceFilesExecutor, DeviceFilesStatus } from "./device-files";
 import { buildMcpToolBindings, callMcpTool } from "./mcp";
 import type { ModelMetadata } from "./models-dev";
 import { ServiceError, isContextOverflowError, type ServiceErrorCode } from "./protocol";
+import {
+  LocalRetryTracker,
+  STREAM_IDLE_TIMEOUT_DEFAULT_MS,
+  delayWithAbort,
+  outputLimitRepairAction,
+  type LocalRetryOptions,
+  type RetryClaim,
+} from "./provider-retry";
 import { streamTurn, type StreamFetch } from "./service";
 import { isDestructiveShellCommand, type ShellExecutor } from "./shell";
 import { buildLocalSystemPrompt, resolveSlashSkill } from "./skills";
@@ -45,6 +54,8 @@ import type {
 const MAX_AGENT_STEPS = 20;
 const INITIAL_PAGE_SIZE = 60;
 const OLDER_PAGE_SIZE = 50;
+const MAX_BACKGROUND_RESUMES_PER_STEP = 3;
+const BACKGROUND_GRACE_MS = 5_000;
 
 export type LocalError = { code: ServiceErrorCode | "NO_MODEL"; message: string };
 export type LocalStep = { name: string; detail: string; args?: unknown };
@@ -66,6 +77,7 @@ export type LocalAgentDeps = {
   mcpServers(): readonly McpServerConfig[];
   mcpSecret(serverId: string): Promise<string>;
   skills(): readonly SkillRecord[];
+  globalInstructions?(): string;
   defaultApprovalPolicy?(): ApprovalPolicy;
   modelMeta?(provider: Provider, modelId: string): ModelMetadata;
   rootShell?(): ShellExecutor | null;
@@ -82,6 +94,10 @@ export type LocalDeps = {
   provider(id: string): Provider | null;
   key(providerId: string): Promise<string>;
   changed(): void;
+  /** Optional app lifecycle bridge so OS background suspension pauses and resumes active turns cleanly. */
+  lifecycle?: BackgroundLifecycle;
+  /** Desktop-parity automatic retry for transient / rate-limit provider errors and output-limit repair. */
+  retry?: LocalRetryOptions;
   /** When present, enables phone-local tools, MCP servers, SKILL.md, models.dev budgets, compaction, and tiered approvals. */
   agent?: LocalAgentDeps;
 };
@@ -472,6 +488,16 @@ export class LocalConversation {
     this.touch({ approvalPolicy, updatedAt: this.state.get().chat.updatedAt });
   }
 
+  setSystemPrompt(systemPrompt: string): void {
+    const trimmed = systemPrompt.trim();
+    const nextChat: Chat = { ...this.state.get().chat };
+    if (trimmed) nextChat.systemPrompt = trimmed;
+    else delete nextChat.systemPrompt;
+    this.deps.store.save(nextChat);
+    this.state.set((state) => ({ ...state, chat: nextChat }));
+    this.deps.changed();
+  }
+
   private approvalPolicy(): ApprovalPolicy {
     return this.state.get().chat.approvalPolicy ?? this.deps.agent?.defaultApprovalPolicy?.() ?? "tiered";
   }
@@ -619,15 +645,29 @@ export class LocalConversation {
     this.deps.changed();
 
     const agent = this.deps.agent;
+    const lifecycle = this.deps.lifecycle;
+    const retryEnabled = this.deps.retry?.enabled ?? Boolean(this.deps.retry || agent);
+    const retryTracker = retryEnabled ? new LocalRetryTracker(this.deps.retry) : null;
+    const retrySleep = this.deps.retry?.sleep ?? delayWithAbort;
+    const idleTimeoutMs = retryEnabled ? (this.deps.retry?.idleTimeoutMs ?? STREAM_IDLE_TIMEOUT_DEFAULT_MS) : 0;
     const skills = agent ? agent.skills() : [];
     const slashMatch = agent && latestUserText ? resolveSlashSkill(latestUserText, skills) : null;
     const key = await this.deps.key(provider.id);
     let overflowRecovered = false;
+    let bgRetriesForStep = 0;
+    let outputLimitRepair = null as { kind: "clamp"; ceiling: number } | { kind: "strip" } | null;
+    let outputLimitRepaired = false;
 
     let error: LocalError | null = null;
     try {
       for (let stepIndex = 0; stepIndex < MAX_AGENT_STEPS; stepIndex += 1) {
         if (controller.signal.aborted || this.removed) break;
+
+        if (lifecycle?.isExpiring()) {
+          this.state.set((state) => ({ ...state, live: null, liveThinking: null, step: { name: "BackgroundResume", detail: "" }, approval: null }));
+          const resumed = await lifecycle.waitForForeground(controller.signal);
+          if (!resumed || controller.signal.aborted || this.removed) break;
+        }
 
         const modelId = this.state.get().chat.model.modelId;
         const bindingKey = `${provider.id}/${modelId}`;
@@ -653,11 +693,15 @@ export class LocalConversation {
         const mcpByName = new Map(mcpBindings.map((binding) => [binding.callName, binding]));
         const allowTools = meta ? meta.toolCall !== false : true;
         const toolDefs = agent && allowTools ? [...builtins.map((b) => b.def), ...mcpBindings.map((b) => b.def)] : undefined;
+        const combinedInstructions = [agent?.globalInstructions?.()?.trim(), this.state.get().chat.systemPrompt?.trim()]
+          .filter(Boolean)
+          .join("\n\n");
         const system = agent
           ? buildLocalSystemPrompt({
             skills: currentSkills,
             mcpServers: currentMcp,
             activeSkill: stepIndex === 0 ? (slashMatch?.skill ?? null) : null,
+            customInstructions: combinedInstructions || null,
             hasRootShell: Boolean(rootShell?.supported),
             hasAccessibility: Boolean(accessibility?.supported),
             deviceFilesStatus: deviceFiles?.supported ? (agent.deviceFilesStatus?.() ?? null) : null,
@@ -671,6 +715,20 @@ export class LocalConversation {
         let usage: ChatMessage["usage"];
         let toolCalls: ChatMessage["toolCalls"] = [];
         let overflowFailure: unknown = null;
+        let backgroundInterrupted = false;
+        let retryClaim: RetryClaim | null = null;
+        let nextOutputLimitRepair: { kind: "clamp"; ceiling: number } | { kind: "strip" } | null = null;
+        let stepSawBackground = Boolean(lifecycle?.isBackground() || lifecycle?.isExpiring());
+        const stepStartedAt = Date.now();
+        const unsubStepBg = lifecycle?.onBackground?.(() => {
+          stepSawBackground = true;
+        });
+
+        const effectiveMaxOutputTokens: number | undefined = outputLimitRepair?.kind === "strip"
+          ? undefined
+          : outputLimitRepair?.kind === "clamp"
+            ? (meta?.maxOutputTokens ? Math.min(meta.maxOutputTokens, outputLimitRepair.ceiling) : outputLimitRepair.ceiling)
+            : meta?.maxOutputTokens;
 
         this.state.set((state) => ({ ...state, live: "", liveThinking: null, step: null, approval: null }));
         try {
@@ -684,7 +742,8 @@ export class LocalConversation {
               signal: controller.signal,
               ...(system ? { system } : {}),
               ...(toolDefs?.length ? { tools: toolDefs } : {}),
-              ...(meta?.maxOutputTokens ? { maxOutputTokens: meta.maxOutputTokens } : {}),
+              ...(effectiveMaxOutputTokens ? { maxOutputTokens: effectiveMaxOutputTokens } : {}),
+              ...(idleTimeoutMs > 0 ? { idleTimeoutMs } : {}),
               onText: (piece) => {
                 text += piece;
                 if (piece.trim()) this.activeTurnHasOutput = true;
@@ -708,13 +767,124 @@ export class LocalConversation {
           } else if (agent && !overflowRecovered && isContextOverflowError(failure) && this.breaker.canAutoCompact("overflow", bindingKey)) {
             overflowFailure = failure;
           } else {
-            error = failure instanceof ServiceError
-              ? { code: failure.code, message: failure.message }
-              : { code: "NETWORK", message: "" };
+            const repair: ReturnType<typeof outputLimitRepairAction> = retryEnabled && !outputLimitRepaired
+              ? outputLimitRepairAction(failure, effectiveMaxOutputTokens)
+              : null;
+            if (repair) {
+              nextOutputLimitRepair = repair;
+            } else {
+              const isNetworkError = !(failure instanceof ServiceError) || failure.code === "NETWORK";
+              const lastBgAt = lifecycle?.lastBackgroundAt() ?? 0;
+              const recentBackground = Boolean(
+                lifecycle &&
+                bgRetriesForStep === 0 &&
+                lastBgAt > 0 &&
+                stepStartedAt - lastBgAt <= BACKGROUND_GRACE_MS &&
+                Date.now() - lastBgAt <= BACKGROUND_GRACE_MS * 4,
+              );
+              const interruptedByBackground = Boolean(
+                isNetworkError &&
+                lifecycle &&
+                bgRetriesForStep < MAX_BACKGROUND_RESUMES_PER_STEP &&
+                (stepSawBackground || lifecycle.isBackground() || lifecycle.isExpiring() || recentBackground),
+              );
+              if (interruptedByBackground) {
+                backgroundInterrupted = true;
+              } else {
+                const claimed = retryTracker?.claim(failure) ?? null;
+                if (claimed) {
+                  retryClaim = claimed;
+                } else {
+                  error = failure instanceof ServiceError
+                    ? { code: failure.code, message: failure.message }
+                    : { code: "NETWORK", message: "" };
+                }
+              }
+            }
           }
+        } finally {
+          unsubStepBg?.();
         }
 
         if (this.removed) return;
+
+        // One-shot output-limit repair (1:1 with PI-Desktop): clamp or strip derived maxOutputTokens without spending retry budget.
+        if (nextOutputLimitRepair) {
+          outputLimitRepair = nextOutputLimitRepair;
+          outputLimitRepaired = true;
+          stepIndex -= 1;
+          continue;
+        }
+
+        // OS suspended the network stream while backgrounded: pause and resume seamlessly in foreground.
+        if (backgroundInterrupted && lifecycle) {
+          this.state.set((state) => ({
+            ...state,
+            live: text || null,
+            liveThinking: thinking || null,
+            step: { name: "BackgroundResume", detail: "" },
+            approval: null,
+          }));
+          const resumed = await lifecycle.waitForForeground(controller.signal);
+          if (this.removed) return;
+          if (!resumed || controller.signal.aborted) {
+            if (text || thinking) {
+              this.appendMessage({
+                id: newId(),
+                role: "assistant",
+                text,
+                createdAt: Date.now(),
+                end: "stopped",
+                ...(thinking ? { thinking } : {}),
+              });
+            }
+            break;
+          }
+          bgRetriesForStep += 1;
+          stepIndex -= 1;
+          continue;
+        }
+
+        // Desktop-parity provider retry (429 rate limits, 5xx gateway faults, 408/409, transient network & stream stalls).
+        if (retryClaim) {
+          const delaySeconds = Math.max(1, Math.ceil(retryClaim.delayMs / 1000));
+          this.state.set((state) => ({
+            ...state,
+            live: text || null,
+            liveThinking: thinking || null,
+            step: {
+              name: "Retrying",
+              detail: "",
+              args: {
+                attempt: retryClaim!.attempt,
+                maxAttempts: retryClaim!.maxAttempts,
+                delaySeconds,
+              },
+            },
+            approval: null,
+          }));
+          try {
+            await retrySleep(retryClaim.delayMs, controller.signal);
+          } catch {
+            // Aborted while waiting to retry.
+          }
+          if (this.removed) return;
+          if (controller.signal.aborted) {
+            if (text || thinking) {
+              this.appendMessage({
+                id: newId(),
+                role: "assistant",
+                text,
+                createdAt: Date.now(),
+                end: "stopped",
+                ...(thinking ? { thinking } : {}),
+              });
+            }
+            break;
+          }
+          stepIndex -= 1;
+          continue;
+        }
 
         // Automatic overflow recovery: compact and retry once transparently.
         if (overflowFailure) {
@@ -730,6 +900,9 @@ export class LocalConversation {
           break;
         }
 
+        bgRetriesForStep = 0;
+        retryTracker?.reset();
+
         if (!error && (text || thinking || toolCalls.length)) {
           this.appendMessage({
             id: newId(),
@@ -740,6 +913,15 @@ export class LocalConversation {
             ...(thinking ? { thinking } : {}),
             ...(usage ? { usage } : {}),
             ...(toolCalls.length ? { toolCalls } : {}),
+          });
+        } else if (error && (text || thinking)) {
+          this.appendMessage({
+            id: newId(),
+            role: "assistant",
+            text,
+            createdAt: Date.now(),
+            end: "stopped",
+            ...(thinking ? { thinking } : {}),
           });
         }
 
@@ -810,6 +992,27 @@ export class LocalConversation {
             }
           }
 
+          if (lifecycle?.isExpiring()) {
+            this.state.set((state) => ({ ...state, live: null, liveThinking: null, approval: null, step: { name: "BackgroundResume", detail: "" } }));
+            const resumed = await lifecycle.waitForForeground(controller.signal);
+            if (this.removed) return;
+            if (!resumed || controller.signal.aborted) {
+              this.appendMessage({
+                id: newId(),
+                role: "tool",
+                text: "Tool execution stopped by user.",
+                createdAt: Date.now(),
+                toolCallId: call.id,
+                toolName: displayName,
+                toolArgs: call.arguments,
+                toolResult: { content: [{ type: "text", text: "Tool execution stopped by user." }] },
+                toolStatus: "denied",
+                failed: true,
+              });
+              break;
+            }
+          }
+
           this.state.set((state) => ({
             ...state,
             live: null,
@@ -821,13 +1024,73 @@ export class LocalConversation {
           const startedAt = Date.now();
           let outcome: { text: string; result: unknown; failed: boolean };
           if (builtin) {
-            outcome = await builtin.execute(call.arguments, {
-              workspace: agent.workspace,
-              fetch: this.deps.fetch,
-              skills: currentSkills,
-              signal: controller.signal,
-              deviceFiles,
-            });
+            let toolAttempts = 0;
+            for (;;) {
+              let toolSawBackground = Boolean(lifecycle?.isBackground() || lifecycle?.isExpiring());
+              const unsubToolBg = lifecycle?.onBackground?.(() => {
+                toolSawBackground = true;
+              });
+              try {
+                outcome = await builtin.execute(call.arguments, {
+                  workspace: agent.workspace,
+                  fetch: this.deps.fetch,
+                  skills: currentSkills,
+                  signal: controller.signal,
+                  deviceFiles,
+                });
+              } finally {
+                unsubToolBg?.();
+              }
+              const toolStatus = (outcome.result as { details?: { status?: number } } | undefined)?.details?.status;
+              const isTransientWebFailure =
+                call.name === "WebFetch" &&
+                outcome.failed &&
+                !controller.signal.aborted &&
+                !this.removed &&
+                toolAttempts < 2 &&
+                (
+                  (toolStatus !== undefined && (toolStatus === 408 || toolStatus === 429 || toolStatus >= 500)) ||
+                  (toolStatus === undefined && /^Request failed:/i.test(outcome.text))
+                );
+              const retryableWebBackground =
+                isTransientWebFailure &&
+                Boolean(lifecycle) &&
+                (toolSawBackground || lifecycle!.isBackground() || lifecycle!.isExpiring());
+              if (retryableWebBackground) {
+                toolAttempts += 1;
+                this.state.set((state) => ({ ...state, live: null, liveThinking: null, approval: null, step: { name: "BackgroundResume", detail: "" } }));
+                const resumed = await lifecycle!.waitForForeground(controller.signal);
+                if (!resumed || controller.signal.aborted || this.removed) break;
+                this.state.set((state) => ({
+                  ...state,
+                  step: { name: displayName, detail: stepDetail(displayName, call.arguments), args: call.arguments },
+                }));
+                continue;
+              }
+              if (isTransientWebFailure && retryEnabled) {
+                toolAttempts += 1;
+                const delayMs = 1_000 * 2 ** (toolAttempts - 1);
+                this.state.set((state) => ({
+                  ...state,
+                  live: null,
+                  liveThinking: null,
+                  approval: null,
+                  step: { name: "Retrying", detail: "", args: { attempt: toolAttempts, maxAttempts: 2, delaySeconds: Math.max(1, Math.ceil(delayMs / 1000)) } },
+                }));
+                try {
+                  await retrySleep(delayMs, controller.signal);
+                } catch {
+                  break;
+                }
+                if (controller.signal.aborted || this.removed) break;
+                this.state.set((state) => ({
+                  ...state,
+                  step: { name: displayName, detail: stepDetail(displayName, call.arguments), args: call.arguments },
+                }));
+                continue;
+              }
+              break;
+            }
             if (call.name === "Write" || call.name === "Edit" || call.name === "DeleteFile") agent.onWorkspaceChanged?.();
           } else if (mcp) {
             const secret = await agent.mcpSecret(mcp.server.id);

@@ -1,11 +1,12 @@
 import { feel } from "./feel";
 import { createContext, use, useEffect, useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, Platform, Pressable, StyleSheet, Switch, Text, TextInput, View, type StyleProp, type TextInputInstance, type TextInputProps, type ViewStyle } from "react-native";
+import { Platform, Pressable, StyleSheet, Switch, Text, TextInput, View, type StyleProp, type TextInputInstance, type TextInputProps, type ViewStyle } from "react-native";
 import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
 
 import { joinLabel, t } from "@/i18n";
 import { TAP, palettes, radius, space, type, useTheme } from "@/theme";
 
+import { AiuoLoader } from "./AiuoLoader";
 import { GLASS, Glass } from "./Glass";
 import { Icon, type IconName } from "./Icon";
 import { Breathe, CRISP_EASE, DURATION, Rise, SLIDE_SPRING, usePressScale } from "./motion";
@@ -88,7 +89,7 @@ export function Button({ label, onPress, kind = "secondary", icon, busy, disable
           opacity: pressed ? 0.82 : 1,
         })}
       >
-        {busy ? <ActivityIndicator size="small" color={ink} /> : icon ? <Icon name={icon} size={compact ? 17 : 18} color={ink} weight={1.75} /> : null}
+        {busy ? <AiuoLoader size={15} tone={kind === "primary" || kind === "danger" ? "mono" : "brand"} color={ink} /> : icon ? <Icon name={icon} size={compact ? 17 : 18} color={ink} weight={1.75} /> : null}
         <Text numberOfLines={1} style={[type.row, { fontSize: compact ? 14.5 : 15.5, color: ink, fontWeight: "600", flexShrink: 1, textAlign: "center", includeFontPadding: false }]}>{label}</Text>
       </Pressable>
     </Animated.View>
@@ -478,7 +479,7 @@ export function RowAction({ label, busy }: { label: string; busy?: boolean }) {
         backgroundColor: inCard ? (dark ? c.pressed : c.surface) : c.fill,
       }}
     >
-      {busy ? <ActivityIndicator size="small" color={c.ink2} /> : null}
+      {busy ? <AiuoLoader size={13} tone="brand" /> : null}
       <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={[type.label, { color: busy ? c.ink2 : c.ink, includeFontPadding: false }]}>{label}</Text>
     </View>
   );

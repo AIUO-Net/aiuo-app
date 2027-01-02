@@ -1,6 +1,6 @@
 import { feel } from "./feel";
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
-import { ActivityIndicator, Image, Keyboard, LayoutAnimation, Linking, Platform, Pressable, ScrollView, Text, TextInput, View, type TextInputInstance } from "react-native";
+import { Image, Keyboard, LayoutAnimation, Linking, Platform, Pressable, ScrollView, Text, TextInput, View, type TextInputInstance } from "react-native";
 import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import Animated, { FadeIn, FadeOut, LinearTransition, ZoomIn, ZoomOut, interpolate, useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
 
@@ -17,6 +17,7 @@ import {
 import type { DraftAttachment } from "@/machines/attachments";
 import { mono, radius, space, type, useTheme } from "@/theme";
 
+import { AiuoLoader } from "./AiuoLoader";
 import { HAIR, useFieldLook } from "./controls";
 import { Fade, GLASS, GlassPanel } from "./Glass";
 import { Icon, type IconName } from "./Icon";
@@ -681,7 +682,7 @@ export function Composer({
             <View style={{ flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.s + 2 }}>
               {voicePhase === "transcribing" ? (
                 <>
-                  <ActivityIndicator size="small" color={c.ink2} />
+                  <AiuoLoader size={16} />
                   <Text style={[type.note, { color: c.ink2 }]}>{t("voiceTranscribing")}</Text>
                 </>
               ) : (
@@ -754,6 +755,11 @@ export function Composer({
             </View>
           ) : null}
           <Animated.View layout={swap.layout} style={{ flexDirection: "row", alignItems: "center", gap: space.s }}>
+            {twoRows && text.trim().length >= 300 ? (
+              <Text style={[type.micro, { color: c.ink3, fontVariant: ["tabular-nums"] }]}>
+                {t("draftTokenEstimate", { count: Math.max(1, Math.ceil(text.trim().length / 3.6)) })}
+              </Text>
+            ) : null}
             {voiceEnabled ? (
               <Animated.View key="mic" entering={swap.entering} exiting={swap.exiting} layout={swap.layout}>
                 <RoundButton icon="mic" label={t("voiceInput")} disabled={disabled} quiet onPress={() => void startVoice()} />

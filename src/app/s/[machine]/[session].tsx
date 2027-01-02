@@ -16,9 +16,15 @@ import { showEndpoint } from "@/machines/pairing";
 import { RemoteConversation, errorCode } from "@/machines/remote-conversation";
 import { checkRemoteSpeechAvailable, supportsRemoteSpeech, transcribeRemoteAudio } from "@/machines/speech";
 import { needsUser, type Machine } from "@/machines/types";
+import { resolvePromptTemplate } from "@/app/prompts";
 import { makerOf } from "@/models/makers";
+import { filterPromptTemplates } from "@/models/prompts";
+import { promptTemplates } from "@/models/registry";
 import { LAN_TEMPORARY_PROJECT, type LanModelCatalog, type LanThinking } from "@/racp";
 import { space, type, useTheme } from "@/theme";
+import { ChatSearchBar } from "@/ui/ChatSearchBar";
+import { LiveBrowserSheet } from "@/ui/LiveBrowserSheet";
+import { RemoteTerminalSheet } from "@/ui/RemoteTerminalSheet";
 import { Choice, Composer, Dock, LINE, type ComposerHandle, type ComposerSuggestion } from "@/ui/Composer";
 import { Button, Empty, GlassGroup, HAIR, InsetGroup, OlderSkeleton, Row, ThreadSkeleton } from "@/ui/controls";
 import { Decision, canDecide } from "@/ui/Decision";
@@ -37,7 +43,8 @@ import { ServiceMark } from "@/ui/ServiceMark";
 import { Confirm, Sheet } from "@/ui/Sheet";
 import { toast } from "@/ui/toast";
 import { Transcript, type TranscriptHandle } from "@/ui/Transcript";
-import { findTurnActivity } from "@/ui/turn-activity";
+import { findMatchingEntryIds } from "@/ui/transcript-search";
+import { findTurnActivity, groupTranscriptEntries } from "@/ui/turn-activity";
 import { TurnActivitySheet } from "@/ui/TurnActivitySheet";
 import { UsageSheet } from "@/ui/UsageSheet";
 import { WorkspaceSheet } from "@/ui/WorkspaceSheet";
@@ -104,9 +111,12 @@ function Talk({ link, machine, sessionId }: { link: MachineLink; machine: Machin
   const list = useRef<TranscriptHandle>(null);
   const composer = useRef<ComposerHandle>(null);
   const [foot, setFoot] = useState(LINE);
-  const [sheet, setSheet] = useState<"more" | "rename" | "model" | "moveProject" | "switch" | "workspace" | "remove" | null>(null);
+  const [sheet, setSheet] = useState<"more" | "rename" | "model" | "moveProject" | "switch" | "workspace" | "browser" | "terminal" | "remove" | null>(null);
   const [usageMessage, setUsageMessage] = useState<RichMessage | null>(null);
   const [activityId, setActivityId] = useState<string | null>(null);
+  const [finding, setFinding] = useState(false);
+  const [findQuery, setFindQuery] = useState("");
+  const [findIdx, setFindIdx] = useState(0);
   const commandsCacheRef = useRef<Array<{ name: string; title: string; description?: string; kind: string }> | null>(null);
   const subagentsCacheRef = useRef<Array<{ name: string; description?: string }> | null>(null);
   const pendingResendRef = useRef<
@@ -116,6 +126,7 @@ function Talk({ link, machine, sessionId }: { link: MachineLink; machine: Machin
   >(null);
   const [resendConfirmOpen, setResendConfirmOpen] = useState(false);
   const [remoteSpeechReady, setRemoteSpeechReady] = useState(false);
+  const localPrompts = useStore(promptTemplates);
   const otherWaiting = useOtherWaitingCount(machine.id, sessionId);
   useEffect(() => {
     const first = takeOver(sessionId);
@@ -126,6 +137,13 @@ function Talk({ link, machine, sessionId }: { link: MachineLink; machine: Machin
   const state = useStoreInSteps(talk.state);
   const { status, sessions } = useStore(link.state);
   const entries = useMemo(() => remoteEntries(state), [state]);
+  const displayEntries = useMemo(() => groupTranscriptEntries(entries), [entries]);
+  const findMatches = useMemo(() => (finding ? findMatchingEntryIds(displayEntries, findQuery) : []), [displayEntries, findQuery, finding]);
+  const safeFindIdx = findMatches.length ? Math.min(findIdx, findMatches.length - 1) : 0;
+  const highlightedId = finding && findMatches.length ? findMatches[safeFindIdx]! : null;
+  useEffect(() => {
+    if (highlightedId) list.current?.scrollToEntry(highlightedId);
+  }, [highlightedId]);
   const activeActivity = useMemo(() => (activityId ? findTurnActivity(entries, activityId) : null), [activityId, entries]);
   const { view, phase } = state;
   const session = view?.session;
@@ -146,6 +164,8 @@ function Talk({ link, machine, sessionId }: { link: MachineLink; machine: Machin
   const canDeriveTitle = online && link.supports("session/deriveTitle");
   const canStopSubagent = online && link.supports("subagentRun/stop");
   const canUsageCost = online && link.supports("session/usageCost");
+  const canLiveBrowser = online && link.supports("browser/getPages") && link.supports("browser/getFrame");
+  const canTerminal = online && link.supports("terminal/open");
   const canRemoteSpeech = online && supportsRemoteSpeech(link);
 
   useEffect(() => {
@@ -296,20 +316,36 @@ function Talk({ link, machine, sessionId }: { link: MachineLink; machine: Machin
     if (!online) return [];
     const needle = query.trim().toLowerCase();
     if (trigger === "/") {
-      if (!link.supports("composer/commands")) return [];
-      if (!commandsCacheRef.current) {
-        const res = await link.call("composer/commands", { sessionId }).catch(() => null);
-        commandsCacheRef.current = res?.commands ?? [];
+      const cmdItems: ComposerSuggestion[] = [];
+      if (link.supports("composer/commands")) {
+        if (!commandsCacheRef.current) {
+          const res = await link.call("composer/commands", { sessionId }).catch(() => null);
+          commandsCacheRef.current = res?.commands ?? [];
+        }
+        for (const cmd of commandsCacheRef.current) {
+          if (!needle || cmd.name.toLowerCase().includes(needle) || (cmd.description ?? "").toLowerCase().includes(needle)) {
+            cmdItems.push({
+              id: `cmd:${cmd.name}`,
+              label: `/${cmd.name}`,
+              ...(cmd.description ? { description: cmd.description } : {}),
+              insertText: `/${cmd.name} `,
+              icon: cmd.kind === "skill" ? ("sparkles" as const) : ("terminal" as const),
+            });
+          }
+        }
       }
-      return commandsCacheRef.current
-        .filter((cmd) => !needle || cmd.name.toLowerCase().includes(needle) || (cmd.description ?? "").toLowerCase().includes(needle))
-        .map((cmd) => ({
-          id: `cmd:${cmd.name}`,
-          label: `/${cmd.name}`,
-          ...(cmd.description ? { description: cmd.description } : {}),
-          insertText: `/${cmd.name} `,
-          icon: cmd.kind === "skill" ? ("sparkles" as const) : ("terminal" as const),
-        }));
+      const resolvedPrompts = localPrompts.map((p) => {
+        const { title, body } = resolvePromptTemplate(p);
+        return { ...p, title, body };
+      });
+      const promptItems: ComposerSuggestion[] = filterPromptTemplates(resolvedPrompts, query).map((p) => ({
+        id: `prompt:${p.id}`,
+        label: `/${p.shortcut}`,
+        description: p.title,
+        insertText: p.body,
+        icon: "zap" as const,
+      }));
+      return [...cmdItems, ...promptItems];
     }
     const items: ComposerSuggestion[] = [];
     if (link.supports("subagent/list")) {
@@ -347,7 +383,7 @@ function Talk({ link, machine, sessionId }: { link: MachineLink; machine: Machin
       }
     }
     return items;
-  }, [link, online, sessionId]);
+  }, [link, localPrompts, online, sessionId]);
 
   const compactCurrent = () => {
     close();
@@ -436,8 +472,9 @@ function Talk({ link, machine, sessionId }: { link: MachineLink; machine: Machin
               ref={list}
               entries={entries}
               busy={busy}
-              top={top}
+              top={top + (finding ? 58 : 0)}
               bottom={foot}
+              highlightEntryId={highlightedId}
               onOlder={state.hasOlder ? () => void talk.loadOlder() : undefined}
               footer={state.hasOlder ? <OlderSkeleton /> : null}
               onRetry={(id) => void talk.retry(id)}
@@ -451,6 +488,17 @@ function Talk({ link, machine, sessionId }: { link: MachineLink; machine: Machin
               onInspectActivity={(group) => setActivityId(group.id)}
             />
           </MediaProvider>
+          <ChatSearchBar
+            open={finding}
+            top={top}
+            query={findQuery}
+            matchCount={findMatches.length}
+            matchIndex={safeFindIdx}
+            onChangeQuery={(next) => { setFindQuery(next); setFindIdx(0); }}
+            onPrev={() => setFindIdx((i) => (findMatches.length ? (i - 1 + findMatches.length) % findMatches.length : 0))}
+            onNext={() => setFindIdx((i) => (findMatches.length ? (i + 1) % findMatches.length : 0))}
+            onClose={() => { setFinding(false); setFindQuery(""); setFindIdx(0); }}
+          />
           </Unveil>
         )}
       <Dock dense={decision !== null} onSize={setFoot}>
@@ -545,7 +593,10 @@ function Talk({ link, machine, sessionId }: { link: MachineLink; machine: Machin
           <Sheet open={sheet === "more"} docked centered title={session.title || t("untitled")} note={sessionNote} onClose={close}>
             <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingTop: space.xs, paddingBottom: space.s, gap: space.m }}>
               <InsetGroup>
+                <Row icon="search" title={t("findInChat")} onPress={() => { close(); setFinding(true); }} />
                 <Row icon="sliders" more title={t("workspaceTitle")} onPress={() => setSheet("workspace")} />
+                {canTerminal ? <Row icon="terminal" more title={t("remoteTerminalTitle")} note={t("remoteTerminalNote")} onPress={() => setSheet("terminal")} /> : null}
+                {canLiveBrowser ? <Row icon="globe" more title={t("liveBrowserTitle")} note={t("liveBrowserNote")} onPress={() => setSheet("browser")} /> : null}
                 <Row icon="copy" title={t("copyConversation")} last={!canFork && !(canCompact && !closed && !busy)} onPress={() => void copyWholeConversation()} />
                 {canFork ? <Row icon="branch" title={t("forkSession")} last={!(canCompact && !closed && !busy)} onPress={() => forkCurrent()} /> : null}
                 {canCompact && !closed && !busy ? <Row last icon="compact" title={t("compactContext")} onPress={compactCurrent} /> : null}
@@ -571,6 +622,20 @@ function Talk({ link, machine, sessionId }: { link: MachineLink; machine: Machin
             link={link}
             machineId={machine.id}
             machineName={machine.name}
+            sessionId={sessionId}
+            onOpenTerminal={canTerminal ? () => setSheet("terminal") : undefined}
+            onClose={close}
+          />
+          <RemoteTerminalSheet
+            open={sheet === "terminal"}
+            link={link}
+            sessionId={sessionId}
+            machineName={machine.name}
+            onClose={close}
+          />
+          <LiveBrowserSheet
+            open={sheet === "browser"}
+            link={link}
             sessionId={sessionId}
             onClose={close}
           />

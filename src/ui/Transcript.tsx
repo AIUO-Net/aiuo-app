@@ -441,9 +441,9 @@ function TurnActivityRow({
           opacity: pressed && interactive ? 0.5 : 1,
         })}
       >
-        <View style={{ width: 16, height: 16, alignItems: "center", justifyContent: "center", marginRight: 8 }}>
+        <View style={{ width: 18, height: 18, alignItems: "center", justifyContent: "center", marginRight: 8 }}>
           {activity.running ? (
-            <ActivityDots size={12} color={c.ink3} />
+            <ActivityDots size={15} />
           ) : (
             <Icon name="layers" size={15} color={c.ink3} weight={1.55} />
           )}
@@ -613,7 +613,7 @@ const SENT = FadeInUp.duration(DURATION.base + 60).easing(CRISP_EASE).withInitia
 const REPLY = FadeInUp.duration(DURATION.base).easing(CRISP_EASE).withInitialValues({ opacity: 0, transform: [{ translateY: 8 }] });
 /** The parts of a reply that appear as it is being written; each keeps its id while it streams. */
 const ARRIVING: ReadonlySet<DisplayEntry["kind"]> = new Set(["activity", "live", "problem"]);
-export type TranscriptHandle = { /** Back to the end, and along with it from there. */ latest(): void };
+export type TranscriptHandle = { /** Back to the end, and along with it from there. */ latest(): void; scrollToEntry(id: string): void };
 
 /**
  * The conversation, newest at the bottom. It stays where the reader is and
@@ -635,6 +635,7 @@ export function Transcript({
   onOpenReview,
   onInspectUsage,
   onInspectActivity,
+  highlightEntryId,
   top,
   bottom,
 }: {
@@ -652,6 +653,7 @@ export function Transcript({
   onOpenReview?: (() => void) | undefined;
   onInspectUsage?: ((message: RichMessage) => void) | undefined;
   onInspectActivity?: ((activity: TurnActivityGroup) => void) | undefined;
+  highlightEntryId?: string | null;
   top: number;
   bottom: number;
 }) {
@@ -768,9 +770,17 @@ export function Transcript({
     const timer = setTimeout(() => maybeLoadOlderAtTop(), 120);
     return () => clearTimeout(timer);
   }, [displayEntries.length, displayEntries[0]?.id, onOlder]);
-  useImperativeHandle(ref, () => ({ latest }), []);
-
-  const newest = [...displayEntries].reverse();
+  const newest = useMemo(() => [...displayEntries].reverse(), [displayEntries]);
+  const newestRef = useRef(newest);
+  newestRef.current = newest;
+  useImperativeHandle(ref, () => ({
+    latest,
+    scrollToEntry(id: string) {
+      const index = newestRef.current.findIndex((entry) => entry.id === id);
+      if (index < 0) return;
+      list.current?.scrollToIndex({ index, animated: true, viewPosition: 0.45 });
+    },
+  }), []);
   const request = newest.findIndex(({ kind }) => kind === "user" || kind === "pending");
   const fixed = Math.min(newest.length - 1, !reading ? END : request < 0 ? 1 : request);
 
@@ -846,13 +856,14 @@ export function Transcript({
     () => ({
       busy: Boolean(busy),
       activeActionId,
+      highlightEntryId: highlightEntryId ?? null,
       canEdit: Boolean(onEditMessage),
       canDelete: Boolean(onDeleteMessage),
       canFork: Boolean(onForkMessage),
       canRegenerate: Boolean(onRegenerateMessage),
       canInspectActivity: Boolean(onInspectActivity),
     }),
-    [busy, activeActionId, onEditMessage, onDeleteMessage, onForkMessage, onRegenerateMessage, onInspectActivity],
+    [busy, activeActionId, highlightEntryId, onEditMessage, onDeleteMessage, onForkMessage, onRegenerateMessage, onInspectActivity],
   );
 
   return (
@@ -902,7 +913,21 @@ export function Transcript({
           const gap = !above ? 0 : item.kind === "user" || item.kind === "pending" ? space.xxl : above.kind === "user" || above.kind === "pending" ? space.xl : space.m;
           // Always an Animated.View, so the row never remounts when `settled` flips; `entering` only acts on mount.
           const entering = !still && settled.current && ARRIVING.has(item.kind) ? REPLY : undefined;
-          return <Animated.View entering={entering} style={{ paddingTop: gap }}>{draw(item)}</Animated.View>;
+          const highlighted = highlightEntryId === item.id;
+          return (
+            <Animated.View
+              entering={entering}
+              style={{
+                paddingTop: gap,
+                ...(highlighted ? { borderLeftWidth: 2.5, borderLeftColor: c.signal, paddingLeft: 10, marginLeft: -12 } : {}),
+              }}
+            >
+              {draw(item)}
+            </Animated.View>
+          );
+        }}
+        onScrollToIndexFailed={({ averageItemLength, index }) => {
+          list.current?.scrollToOffset({ offset: Math.max(0, averageItemLength * index), animated: true });
         }}
         // Upside down: the header is what the reader sees at the bottom. It also fills up what a short conversation leaves free.
         ListHeaderComponent={<View style={{ height: bottom + space.l }} />} ListHeaderComponentStyle={{ flexGrow: 1 }} ListFooterComponent={footer ? <Pressable disabled={!onOlder} onPress={requestOlder}>{footer}</Pressable> : undefined} onEndReached={requestOlder} onEndReachedThreshold={0.6} {...underBars(bottom, top)}
