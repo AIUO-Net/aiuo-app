@@ -5,14 +5,14 @@ import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import Animated, { runOnJS, useAnimatedStyle, useReducedMotion, useSharedValue, withSequence, withSpring, withTiming, type SharedValue } from "react-native-reanimated";
 
 import { joinLabel, t, type CopyKey } from "@/i18n";
-import { moveItem } from "@/lib/place-order";
+import { dragTarget, moveItem } from "@/lib/place-order";
 import type { LinkStatus } from "@/machines/types";
 import { space, type, useTheme } from "@/theme";
 
 import { GLASS, Glass } from "./Glass";
 import { Icon, type IconName } from "./Icon";
 import { Mark } from "./Mark";
-import { CRISP_EASE, PRESS_SPRING, SLIDE_SPRING, usePressScale } from "./motion";
+import { CRISP_EASE, PRESS_SPRING, usePressScale } from "./motion";
 import { GUTTER } from "./Screen";
 import { Needed, Running } from "./Signs";
 import { toast } from "./toast";
@@ -27,6 +27,7 @@ export const troubleText = (status: LinkStatus, name: string): string =>
   t(status === "online" ? "online" : status === "connecting" ? "connectingNotice" : `${status}Notice`, { name });
 
 const SIZE = 40;
+const SETTLE = { duration: 120, easing: CRISP_EASE };
 const GAP = space.s;
 const UNSET = Symbol("unset");
 
@@ -177,6 +178,7 @@ function DraggablePlace({
   onMeasure(x: number, width: number): void;
 }) {
   const indexSV = useSharedValue(index);
+  const tracking = useSharedValue(false);
   const stillSV = useSharedValue(still);
   useLayoutEffect(() => {
     indexSV.value = index;
@@ -191,7 +193,8 @@ function DraggablePlace({
     onActivate: () => {
       "worklet";
       const idx = indexSV.value;
-      if (dragIndex.value !== -1) return;
+      if (dragIndex.value !== -1 || metrics.value.some(slot => !slot.width)) return;
+      tracking.value = true;
       dragIndex.value = idx;
       hoverIndex.value = idx;
       dragX.value = 0;
@@ -201,7 +204,7 @@ function DraggablePlace({
     onUpdate: ({ translationX }) => {
       "worklet";
       const idx = indexSV.value;
-      if (dragIndex.value !== idx) return;
+      if (!tracking.value || dragIndex.value !== idx) return;
       const list = metrics.value;
       const self = list[idx];
       const first = list[0];
@@ -211,23 +214,20 @@ function DraggablePlace({
       const maxX = last.x + last.width - (self.x + self.width) + 12;
       const clamped = Math.max(minX, Math.min(maxX, translationX));
       dragX.value = clamped;
-      const center = self.x + self.width / 2 + clamped;
-      let target = 0;
-      for (let j = 0; j < list.length; j++) {
-        if (j === idx) continue;
-        const slot = list[j]!;
-        if (center > slot.x + slot.width / 2) target += 1;
-      }
+      const target = dragTarget(list, idx, hoverIndex.value, clamped);
       if (target !== hoverIndex.value) {
         hoverIndex.value = target;
         runOnJS(tickHaptic)();
       }
     },
-    onFinalize: () => {
+    onFinalize: ({ canceled }) => {
       "worklet";
       const idx = indexSV.value;
+      if (!tracking.value) return;
+      tracking.value = false;
       if (dragIndex.value !== idx) return;
       runOnJS(onDragEnd)();
+      if (canceled) hoverIndex.value = idx;
       const target = hoverIndex.value;
       const reduce = stillSV.value;
       lifting.value = reduce ? 0 : withSpring(0, PRESS_SPRING);
@@ -242,8 +242,8 @@ function DraggablePlace({
           dragX.value = destX;
           runOnJS(onCommitReorder)(idx, target);
         } else {
-          dragX.value = withTiming(destX, { duration: 130, easing: CRISP_EASE }, () => {
-            runOnJS(onCommitReorder)(idx, target);
+          dragX.value = withTiming(destX, SETTLE, (finished) => {
+            if (finished && dragIndex.value === idx) runOnJS(onCommitReorder)(idx, target);
           });
         }
       } else if (reduce) {
@@ -251,8 +251,8 @@ function DraggablePlace({
         dragIndex.value = -1;
         hoverIndex.value = -1;
       } else {
-        dragX.value = withSpring(0, PRESS_SPRING, () => {
-          if (dragIndex.value === idx) {
+        dragX.value = withTiming(0, SETTLE, (finished) => {
+          if (finished && dragIndex.value === idx) {
             dragIndex.value = -1;
             hoverIndex.value = -1;
           }
@@ -280,7 +280,7 @@ function DraggablePlace({
     if (active < target && idx > active && idx <= target) offset = -shift;
     else if (active > target && idx >= target && idx < active) offset = shift;
     return {
-      transform: [{ translateX: stillSV.value ? offset : withSpring(offset, SLIDE_SPRING) }, { scale: 1 }],
+      transform: [{ translateX: stillSV.value ? offset : withTiming(offset, SETTLE) }, { scale: 1 }],
       zIndex: 0,
     };
   });
@@ -331,6 +331,7 @@ export function Places({ places, selected, onSelect, onAll, onOpen, onAdd, onReo
 
   // Clear drag transforms in the same commit that applies the reordered children so chips never jump back a frame.
   useLayoutEffect(() => {
+    setDragging(false);
     dragIndex.value = -1;
     hoverIndex.value = -1;
     dragX.value = 0;

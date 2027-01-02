@@ -1,6 +1,17 @@
 import { describe, expect, it } from "vitest";
 
-import { moveItem, sortByOrder, stepScope } from "@/lib/place-order";
+import { dragTarget, moveItem, sortByOrder, stepScope } from "@/lib/place-order";
+
+it("crosses unequal slots both ways without jitter near a midpoint", () => {
+  const slots = [{ x: 10, width: 40 }, { x: 58, width: 160 }, { x: 226, width: 40 }];
+  expect(dragTarget(slots, 1, 1, 25)).toBe(1);
+  expect(dragTarget(slots, 1, 1, 29)).toBe(2);
+  expect(dragTarget(slots, 1, 2, 22)).toBe(2);
+  expect(dragTarget(slots, 1, 2, 19)).toBe(1);
+  expect(dragTarget(slots, 1, 2, -30)).toBe(0);
+  expect(dragTarget(slots, 0, 0, 216)).toBe(2);
+  expect(dragTarget(slots, 2, 2, -216)).toBe(0);
+});
 
 describe("place ordering & scope switching", () => {
   const items = [

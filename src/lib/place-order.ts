@@ -17,6 +17,21 @@ export function sortByOrder<T extends { id: string }>(items: readonly T[], order
   return indexed.map(({ item }) => item);
 }
 
+/** Compare adjacent landing positions, not chip centers: chip widths can differ. */
+export function dragTarget(slots: readonly { x: number; width: number }[], from: number, previous: number, dx: number): number {
+  "worklet";
+  const self = slots[from]!;
+  let last = slots[0]!.x - self.x;
+  for (let i = 1; i < slots.length; i++) {
+    const slot = slots[i]!;
+    const next = slot.x - self.x + (i > from ? slot.width - self.width : 0);
+    // Keep a small dead band around each midpoint to avoid repeated haptics.
+    if (dx < (last + next) / 2 + (previous < i ? 4 : -4)) return i - 1;
+    last = next;
+  }
+  return slots.length - 1;
+}
+
 export function moveItem<T>(items: readonly T[], from: number, to: number): T[] {
   if (from === to || from < 0 || to < 0 || from >= items.length || to >= items.length) {
     return [...items];
