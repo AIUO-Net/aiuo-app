@@ -57,8 +57,8 @@ export function Foot({ children, onSize }: { children: ReactNode; onSize?(height
   const reach = size + rest + space.xl;
   return (
     <Animated.View pointerEvents="box-none" style={[{ position: "absolute", left: 0, right: 0, top, bottom: 0, justifyContent: "flex-end" }, style]}>
-      {/* Glass needs something to show through it. Beside a surface that hides the content, what is left of a line is only a remnant. */}
-      <Fade edge="bottom" size={reach} solid={GLASS ? 0.12 : (rest + size) / reach} />
+      {/* Translucent frost mist behind the floating dock so scrolled content glides softly beneath it. */}
+      <Fade edge="bottom" size={reach} solid={GLASS ? 0.1 : Math.min(0.42, (rest + size * 0.45) / reach)} peak={GLASS ? 0.8 : 0.88} />
       <View pointerEvents="box-none" style={[column, { flexShrink: 1, paddingHorizontal: GUTTER }]} onLayout={({ nativeEvent: { layout } }) => { setSize(layout.height); onSize?.(layout.height + rest); }}>{children}</View>
     </Animated.View>
   );

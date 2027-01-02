@@ -36,6 +36,8 @@ import { ServiceMark } from "@/ui/ServiceMark";
 import { Confirm, Sheet } from "@/ui/Sheet";
 import { toast } from "@/ui/toast";
 import { Transcript, type TranscriptHandle } from "@/ui/Transcript";
+import { findTurnActivity } from "@/ui/turn-activity";
+import { TurnActivitySheet } from "@/ui/TurnActivitySheet";
 import { UsageSheet } from "@/ui/UsageSheet";
 import { WorkspaceSheet } from "@/ui/WorkspaceSheet";
 
@@ -103,6 +105,7 @@ function Talk({ link, machine, sessionId }: { link: MachineLink; machine: Machin
   const [foot, setFoot] = useState(LINE);
   const [sheet, setSheet] = useState<"more" | "rename" | "model" | "moveProject" | "switch" | "workspace" | "remove" | null>(null);
   const [usageMessage, setUsageMessage] = useState<RichMessage | null>(null);
+  const [activityId, setActivityId] = useState<string | null>(null);
   const commandsCacheRef = useRef<Array<{ name: string; title: string; description?: string; kind: string }> | null>(null);
   const subagentsCacheRef = useRef<Array<{ name: string; description?: string }> | null>(null);
   const pendingResendRef = useRef<
@@ -122,6 +125,7 @@ function Talk({ link, machine, sessionId }: { link: MachineLink; machine: Machin
   const state = useStoreInSteps(talk.state);
   const { status, sessions } = useStore(link.state);
   const entries = useMemo(() => remoteEntries(state), [state]);
+  const activeActivity = useMemo(() => (activityId ? findTurnActivity(entries, activityId) : null), [activityId, entries]);
   const { view, phase } = state;
   const session = view?.session;
   /** The list knows its name before the conversation itself has arrived. */
@@ -413,7 +417,7 @@ function Talk({ link, machine, sessionId }: { link: MachineLink; machine: Machin
               onForkMessage={canFork && view ? (messageId) => forkCurrent(messageId) : undefined}
               onOpenReview={online ? () => setSheet("workspace") : undefined}
               onInspectUsage={(msg) => setUsageMessage(msg)}
-              onStopSubagent={canStopSubagent ? () => void talk.stopSubagent().then(() => toast(t("subagentStoppedToast")), report) : undefined}
+              onInspectActivity={(group) => setActivityId(group.id)}
             />
           </MediaProvider>
           </Unveil>
@@ -541,6 +545,11 @@ function Talk({ link, machine, sessionId }: { link: MachineLink; machine: Machin
           <RenameSheet open={sheet === "rename"} value={session.title} onClose={close} onSave={(name) => void talk.organize({ name }).then(() => toast(t("renamedToast")), report)} />
         </>
       ) : null}
+      <TurnActivitySheet
+        activity={activeActivity}
+        onClose={() => setActivityId(null)}
+        onStopSubagent={canStopSubagent ? () => void talk.stopSubagent().then(() => toast(t("subagentStoppedToast")), report) : undefined}
+      />
     </View>
   );
 }

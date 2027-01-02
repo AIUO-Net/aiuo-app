@@ -9,7 +9,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { t } from "@/i18n";
 import { space, type, useTheme } from "@/theme";
 
-import { Button, IconButton } from "./controls";
+import { Button, HAIR, IconButton } from "./controls";
 import { feel } from "./feel";
 import { GlassPanel } from "./Glass";
 import { SHEET_SPRING } from "./motion";
@@ -25,8 +25,21 @@ const STRETCH = 28;
  * free of the edges and is pulled down to leave. It is part of the screen, not
  * a window of its own, so it follows the keyboard like everything else.
  */
-export function Sheet({ open, title, note, onClose, children, tall, keepKeyboard }: { open: boolean; title: string; note?: string | null; onClose(): void; children: ReactNode; tall?: boolean; keepKeyboard?: boolean }) {
-  const { c } = useTheme();
+export function Sheet({ open, title, note, onClose, onBack, centered, docked, minHeight, children, tall, keepKeyboard }: {
+  open: boolean;
+  title: string;
+  note?: string | null;
+  onClose(): void;
+  onBack?: (() => void) | undefined;
+  centered?: boolean;
+  /** Flush edge-to-edge bottom drawer with rounded top corners only (Antigravity-style). */
+  docked?: boolean;
+  minHeight?: number;
+  children: ReactNode;
+  tall?: boolean;
+  keepKeyboard?: boolean;
+}) {
+  const { c, dark } = useTheme();
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
   const { height } = useWindowDimensions();
@@ -39,8 +52,8 @@ export function Sheet({ open, title, note, onClose, children, tall, keepKeyboard
   const size = useSharedValue(height * 0.6);
   const keyboard = useReanimatedKeyboardAnimation();
   // Rounder where the screen itself is round.
-  const corner = insets.bottom ? 36 : 28;
-  const room = height - insets.top - EDGE * 2;
+  const corner = docked ? 32 : insets.bottom ? 36 : 28;
+  const room = height - insets.top - (docked ? 0 : EDGE * 2);
   // Three buttons at the bottom of Android need their own room; a gesture bar or home indicator can lie over the glass.
   const lift = Platform.OS === "android" && insets.bottom > 32 ? insets.bottom : 0;
   if (open && !shown) setShown(true);
@@ -57,9 +70,13 @@ export function Sheet({ open, title, note, onClose, children, tall, keepKeyboard
   useLayoutEffect(() => { if (open && !keepKeyboard) Keyboard.dismiss(); }, [keepKeyboard, open]);
   useEffect(() => {
     if (!open) return;
-    const back = BackHandler.addEventListener("hardwareBackPress", () => { onClose(); return true; });
+    const back = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (onBack) onBack();
+      else onClose();
+      return true;
+    });
     return () => back.remove();
-  }, [open, onClose]);
+  }, [open, onBack, onClose]);
   // Swiping back on iOS would take the whole screen along.
   useEffect(() => {
     if (!open) return;
@@ -95,8 +112,47 @@ export function Sheet({ open, title, note, onClose, children, tall, keepKeyboard
     return { opacity: (1 - away.value) * dragFade };
   });
   const panel = useAnimatedStyle(() => ({ transform: [{ translateY: pulled.value + away.value * size.value }] }));
-  const hang = useAnimatedStyle(() => ({ paddingBottom: EDGE + interpolate(keyboard.progress.value, [0, 1], [lift, 0]) }));
-  const rest = useAnimatedStyle(() => ({ height: interpolate(keyboard.progress.value, [0, 1], [lift ? space.m : Math.max(insets.bottom - EDGE, space.m), space.s]) }));
+  const hang = useAnimatedStyle(() => ({ paddingBottom: docked ? interpolate(keyboard.progress.value, [0, 1], [lift, 0]) : EDGE + interpolate(keyboard.progress.value, [0, 1], [lift, 0]) }));
+  const rest = useAnimatedStyle(() => ({ height: interpolate(keyboard.progress.value, [0, 1], [docked ? Math.max(insets.bottom, space.l) : lift ? space.m : Math.max(insets.bottom - EDGE, space.m), space.s]) }));
+  const circleBorder = dark ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.08)";
+  const circleSurface = dark ? c.fill : c.surface;
+  const header = (
+    <GestureDetector gesture={pull}>
+      <View style={{ paddingHorizontal: centered ? space.xl : undefined, paddingLeft: centered ? space.xl : space.xl, paddingRight: centered ? space.xl : space.m, paddingBottom: centered ? space.m : space.xs }}>
+        <View style={{ width: 36, height: docked ? 4 : 5, borderRadius: 3, backgroundColor: c.ink3, opacity: docked ? 0.24 : 0.45, alignSelf: "center", marginTop: docked ? 10 : 7 }} />
+        {centered ? (
+          <View style={{ flexDirection: "row", alignItems: "center", minHeight: 52, gap: space.s, paddingTop: 6 }}>
+            <View style={{ width: 40, height: 40, borderRadius: 20, borderWidth: HAIR, borderColor: circleBorder, backgroundColor: circleSurface, alignItems: "center", justifyContent: "center", boxShadow: dark ? undefined : "0 1px 4px rgba(0,0,0,0.05)" }}>
+              {onBack ? (
+                <IconButton name="back" label={t("back")} size={17} box={40} onPress={onBack} />
+              ) : (
+                <IconButton name="close" label={t("close")} size={16} box={40} onPress={onClose} />
+              )}
+            </View>
+            <View style={{ flex: 1, alignItems: "center", gap: 2 }}>
+              <Text accessibilityRole="header" numberOfLines={1} style={[type.lead, { color: c.ink, textAlign: "center", letterSpacing: -0.3 }]}>{title}</Text>
+              {note ? <Text numberOfLines={1} style={[type.caption, { color: c.ink3, textAlign: "center", fontWeight: "400" }]}>{note}</Text> : null}
+            </View>
+            {onBack ? (
+              <View style={{ width: 40, height: 40, borderRadius: 20, borderWidth: HAIR, borderColor: circleBorder, backgroundColor: circleSurface, alignItems: "center", justifyContent: "center", boxShadow: dark ? undefined : "0 1px 4px rgba(0,0,0,0.05)" }}>
+                <IconButton name="close" label={t("close")} size={16} box={40} onPress={onClose} />
+              </View>
+            ) : (
+              <View style={{ width: 40, height: 40 }} />
+            )}
+          </View>
+        ) : (
+          <View style={{ flexDirection: "row", alignItems: "center", minHeight: 48, gap: space.s }}>
+            <View style={{ flex: 1, gap: 1 }}>
+              <Text accessibilityRole="header" numberOfLines={2} style={[type.lead, { color: c.ink }]}>{title}</Text>
+              {note ? <Text numberOfLines={1} style={[type.note, { color: c.ink2 }]}>{note}</Text> : null}
+            </View>
+            <IconButton name="close" label={t("close")} size={20} onPress={onClose} />
+          </View>
+        )}
+      </View>
+    </GestureDetector>
+  );
   if (!shown) return null;
   return (
     <View pointerEvents={open ? "auto" : "none"} style={[StyleSheet.absoluteFill, { zIndex: open ? 3 : 2 }]} accessibilityViewIsModal importantForAccessibility="yes" onAccessibilityEscape={onClose}>
@@ -104,23 +160,48 @@ export function Sheet({ open, title, note, onClose, children, tall, keepKeyboard
         <Pressable accessibilityLabel={t("close")} accessibilityRole="button" style={{ flex: 1 }} onPress={onClose} />
       </Animated.View>
       <KeyboardAvoidingView behavior="padding" pointerEvents="box-none" style={{ flex: 1, justifyContent: "flex-end", paddingTop: insets.top }}>
-        <Animated.View onLayout={({ nativeEvent }) => { size.value = nativeEvent.layout.height; }} style={[{ width: "100%", maxWidth: 520, alignSelf: "center", padding: EDGE, flexShrink: 1 }, hang, panel]}>
-          <GlassPanel dense radius={corner} style={{ flexShrink: 1 }} contentStyle={{ maxHeight: room * 0.86, flexShrink: 1, ...(tall ? { height: room * 0.72 } : {}) }}>
-            <GestureDetector gesture={pull}>
-              <View style={{ paddingLeft: space.xl, paddingRight: space.m, paddingBottom: space.xs }}>
-                <View style={{ width: 36, height: 5, borderRadius: 3, backgroundColor: c.ink3, opacity: 0.45, alignSelf: "center", marginTop: 7 }} />
-                <View style={{ flexDirection: "row", alignItems: "center", minHeight: 48, gap: space.s }}>
-                  <View style={{ flex: 1, gap: 1 }}>
-                    <Text accessibilityRole="header" numberOfLines={2} style={[type.lead, { color: c.ink }]}>{title}</Text>
-                    {note ? <Text numberOfLines={1} style={[type.note, { color: c.ink2 }]}>{note}</Text> : null}
-                  </View>
-                  <IconButton name="close" label={t("close")} size={20} onPress={onClose} />
-                </View>
-              </View>
-            </GestureDetector>
-            {children}
-            <Animated.View style={rest} />
-          </GlassPanel>
+        <Animated.View
+          onLayout={({ nativeEvent }) => { size.value = nativeEvent.layout.height; }}
+          style={[
+            {
+              width: "100%",
+              maxWidth: docked ? 560 : 520,
+              alignSelf: "center",
+              padding: docked ? 0 : EDGE,
+              flexShrink: 1,
+            },
+            hang,
+            panel,
+          ]}
+        >
+          {docked ? (
+            <View
+              style={{
+                borderTopLeftRadius: corner,
+                borderTopRightRadius: corner,
+                borderCurve: "continuous",
+                backgroundColor: c.surface,
+                borderTopWidth: dark ? HAIR : 0,
+                borderColor: dark ? "rgba(255,255,255,0.10)" : "transparent",
+                boxShadow: dark ? "0 -10px 36px rgba(0,0,0,0.55)" : "0 -8px 32px rgba(0,0,0,0.12)",
+                maxHeight: room * 0.88,
+                ...(minHeight ? { minHeight: Math.min(minHeight, room * 0.84) } : {}),
+                ...(tall ? { height: room * 0.74 } : {}),
+                flexShrink: 1,
+                overflow: "hidden",
+              }}
+            >
+              {header}
+              {children}
+              <Animated.View style={rest} />
+            </View>
+          ) : (
+            <GlassPanel dense radius={corner} style={{ flexShrink: 1 }} contentStyle={{ maxHeight: room * 0.86, flexShrink: 1, ...(tall ? { height: room * 0.72 } : {}) }}>
+              {header}
+              {children}
+              <Animated.View style={rest} />
+            </GlassPanel>
+          )}
         </Animated.View>
       </KeyboardAvoidingView>
     </View>

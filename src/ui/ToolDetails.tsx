@@ -25,22 +25,24 @@ const ROLE_LABELS: Record<ToolBlockRole, CopyKey> = {
 };
 
 export function ToolChipsRow({ chips }: { chips: readonly ToolChip[] }) {
-  const { c } = useTheme();
+  const { c, dark } = useTheme();
   if (!chips.length) return null;
+  const chipBorder = dark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.06)";
   return (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 5 }}>
+    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
       {chips.map((chip, index) => {
         if (chip.kind === "exit") {
           const bad = chip.code !== 0;
           return (
-            <View key={index} style={{ paddingHorizontal: 6, paddingVertical: 1.5, borderRadius: 6, backgroundColor: bad ? c.dangerWash : c.fill }}>
-              <Text style={[type.count, { fontFamily: mono, fontWeight: "600", color: bad ? c.danger : c.ink2 }]}>{`exit ${chip.code}`}</Text>
+            <View key={index} style={{ flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 9, paddingVertical: 4, borderRadius: 999, backgroundColor: bad ? c.dangerWash : c.fill, borderWidth: HAIR, borderColor: bad ? "transparent" : chipBorder }}>
+              <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: bad ? c.danger : "#1B7F3A" }} />
+              <Text style={[type.count, { fontFamily: mono, fontWeight: "500", color: bad ? c.danger : c.ink2 }]}>{`exit ${chip.code}`}</Text>
             </View>
           );
         }
         if (chip.kind === "diff") {
           return (
-            <View key={index} style={{ flexDirection: "row", gap: 4, paddingHorizontal: 6, paddingVertical: 1.5, borderRadius: 6, backgroundColor: c.fill }}>
+            <View key={index} style={{ flexDirection: "row", gap: 5, paddingHorizontal: 9, paddingVertical: 4, borderRadius: 999, backgroundColor: c.fill, borderWidth: HAIR, borderColor: chipBorder }}>
               {chip.added > 0 ? <Text style={[type.count, { fontFamily: mono, fontWeight: "600", color: "#1B7F3A" }]}>{`+${chip.added}`}</Text> : null}
               {chip.removed > 0 ? <Text style={[type.count, { fontFamily: mono, fontWeight: "600", color: c.danger }]}>{`−${chip.removed}`}</Text> : null}
             </View>
@@ -53,13 +55,13 @@ export function ToolChipsRow({ chips }: { chips: readonly ToolChip[] }) {
               ? t("chipFiles", { count: chip.count })
               : t("chipLines", { count: chip.count });
           return (
-            <View key={index} style={{ paddingHorizontal: 6, paddingVertical: 1.5, borderRadius: 6, backgroundColor: c.fill }}>
+            <View key={index} style={{ paddingHorizontal: 9, paddingVertical: 4, borderRadius: 999, backgroundColor: c.fill, borderWidth: HAIR, borderColor: chipBorder }}>
               <Text style={[type.count, { color: c.ink2, fontVariant: ["tabular-nums"] }]}>{label}</Text>
             </View>
           );
         }
         return (
-          <View key={index} style={{ paddingHorizontal: 6, paddingVertical: 1.5, borderRadius: 6, backgroundColor: c.fill }}>
+          <View key={index} style={{ paddingHorizontal: 9, paddingVertical: 4, borderRadius: 999, backgroundColor: c.fill, borderWidth: HAIR, borderColor: chipBorder }}>
             <Text style={[type.count, { color: c.ink2 }]}>{t("chipTruncated")}</Text>
           </View>
         );
@@ -69,35 +71,43 @@ export function ToolChipsRow({ chips }: { chips: readonly ToolChip[] }) {
 }
 
 function SectionHead({ role, copy }: { role: ToolBlockRole; copy?: string }) {
-  const { c } = useTheme();
+  const { c, dark } = useTheme();
+  const divider = dark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.06)";
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingLeft: space.m, paddingRight: space.xs, minHeight: 30, borderBottomWidth: HAIR, borderBottomColor: c.line }}>
-      <Text style={[type.micro, { color: c.ink2 }]}>{t(ROLE_LABELS[role])}</Text>
-      {copy ? <CopyButton text={copy} size={14} /> : null}
+    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingLeft: 14, paddingRight: 6, height: 34, borderBottomWidth: HAIR, borderBottomColor: divider }}>
+      <Text style={[type.micro, { color: c.ink3, fontWeight: "500", letterSpacing: 0.2 }]}>{t(ROLE_LABELS[role])}</Text>
+      {copy ? <CopyButton text={copy} size={14} box={30} /> : null}
     </View>
   );
 }
 
 function BlockView({ block }: { block: ToolBlock }) {
-  const { c } = useTheme();
+  const { c, dark } = useTheme();
   const card = {
-    borderRadius: radius.m - 2,
+    borderRadius: 14,
     borderCurve: "continuous" as const,
     borderWidth: HAIR,
-    borderColor: c.line,
+    borderColor: dark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.06)",
     backgroundColor: c.fill,
     overflow: "hidden" as const,
   };
 
   if (block.kind === "code") {
+    const wrapCommand = block.role === "command";
     return (
       <View style={card}>
         <SectionHead role={block.role} copy={block.text} />
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ maxHeight: 260 }} nestedScrollEnabled>
-          <ScrollView showsVerticalScrollIndicator={false} nestedScrollEnabled contentContainerStyle={{ padding: space.m }}>
-            <Text selectable style={[type.codeSmall, { color: block.tone === "error" ? c.danger : c.ink }]}>{block.text}</Text>
+        {wrapCommand ? (
+          <View style={{ paddingHorizontal: 14, paddingVertical: 12 }}>
+            <Text selectable style={[type.codeSmall, { lineHeight: 19, color: block.tone === "error" ? c.danger : c.ink }]}>{block.text}</Text>
+          </View>
+        ) : (
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ maxHeight: 260 }} nestedScrollEnabled>
+            <ScrollView showsVerticalScrollIndicator={false} nestedScrollEnabled contentContainerStyle={{ paddingHorizontal: 14, paddingVertical: 12 }}>
+              <Text selectable style={[type.codeSmall, { lineHeight: 19, color: block.tone === "error" ? c.danger : c.ink }]}>{block.text}</Text>
+            </ScrollView>
           </ScrollView>
-        </ScrollView>
+        )}
       </View>
     );
   }

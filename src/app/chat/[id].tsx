@@ -49,6 +49,8 @@ import { ServiceMark } from "@/ui/ServiceMark";
 import { Confirm, Sheet } from "@/ui/Sheet";
 import { toast } from "@/ui/toast";
 import { Transcript, type Entry, type TranscriptHandle } from "@/ui/Transcript";
+import { findTurnActivity } from "@/ui/turn-activity";
+import { TurnActivitySheet } from "@/ui/TurnActivitySheet";
 import { UsageSheet } from "@/ui/UsageSheet";
 import { PHONE } from "@/ui/use-places";
 
@@ -163,6 +165,7 @@ function Talk({ talk }: { talk: LocalConversation }) {
   const [foot, setFoot] = useState(LINE);
   const [sheet, setSheet] = useState<"more" | "rename" | "model" | "switch" | "remove" | null>(null);
   const [usageMessage, setUsageMessage] = useState<RichMessage | null>(null);
+  const [activityId, setActivityId] = useState<string | null>(null);
   const pendingResendRef = useRef<
     | { kind: "edit"; messageId: string; text: string; done(confirmed: boolean): void }
     | { kind: "regenerate"; messageId: string }
@@ -171,6 +174,7 @@ function Talk({ talk }: { talk: LocalConversation }) {
   >(null);
   const [resendConfirmOpen, setResendConfirmOpen] = useState(false);
   const entries = useMemo(() => localEntries(state), [state]);
+  const activeActivity = useMemo(() => (activityId ? findTurnActivity(entries, activityId) : null), [activityId, entries]);
   const { chat, live, liveThinking, step, approval, hasOlder } = state;
   const provider = services.find((p) => p.id === chat.model.providerId) ?? null;
   const meta = useMemo(() => lookupModelMeta(chat.model.modelId, provider), [chat.model.modelId, provider, catalog]);
@@ -368,6 +372,7 @@ function Talk({ talk }: { talk: LocalConversation }) {
               onForkMessage={(messageId) => doFork(messageId)}
               onOpenReview={() => router.push("/workspace")}
               onInspectUsage={(msg) => setUsageMessage(msg)}
+              onInspectActivity={(group) => setActivityId(group.id)}
             />
           </MediaProvider>
           {entries.length === 0 && !busy ? (
@@ -456,6 +461,7 @@ function Talk({ talk }: { talk: LocalConversation }) {
       <Confirm open={sheet === "remove"} title={t("deleteChat")} text={t("deleteChatConfirm")} action={t("deleteIt")} onClose={close} onConfirm={() => { if (wide) router.replace("/"); else router.dismissTo("/"); removeChat(chat.id); toast(t("deletedToast")); }} />
       <Confirm open={resendConfirmOpen} title={t("resendConfirmTitle")} text={t("resendConfirmBody")} action={t("resendConfirmAction")} onClose={closeResendConfirm} onConfirm={confirmResend} />
       <UsageSheet message={usageMessage} onClose={() => setUsageMessage(null)} />
+      <TurnActivitySheet activity={activeActivity} onClose={() => setActivityId(null)} />
       <RenameSheet open={sheet === "rename"} value={chat.title} onClose={close} onSave={(name) => { renameChat(chat.id, name); toast(t("renamedToast")); }} />
     </View>
   );

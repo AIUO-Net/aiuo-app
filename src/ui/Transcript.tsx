@@ -1,11 +1,11 @@
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactElement, type Ref } from "react";
-import { FlatList, Linking, Pressable, Text, TextInput, View, useWindowDimensions, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
+import { FlatList, Keyboard, Platform, Pressable, Text, TextInput, View, useWindowDimensions, type GestureResponderEvent, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import Animated, { FadeIn, FadeInDown, FadeInUp, FadeOut, ZoomOut, useReducedMotion, withTiming } from "react-native-reanimated";
 
 import { joinLabel, t } from "@/i18n";
-import type { HostedSearch, RichAttachment, RichMessage } from "@/machines/messages";
-import { buildToolPresentation, formatBytes, formatDuration, type ToolImage } from "@/machines/tool-presentation";
-import type { Block, TurnChangedFile } from "@/machines/transcript";
+import type { RichAttachment, RichMessage } from "@/machines/messages";
+import { formatBytes, formatDuration, type ToolImage } from "@/machines/tool-presentation";
+import type { TurnChangedFile } from "@/machines/transcript";
 import { mono, radius, space, type, useTheme } from "@/theme";
 
 import { GlassButton, HAIR, IconButton, useFieldLook } from "./controls";
@@ -15,29 +15,23 @@ import { CopyButton, Markdown } from "./Markdown";
 import { feel } from "./feel";
 import { CRISP_EASE, DURATION, RotatingChevron, usePressScale } from "./motion";
 import { GUTTER, column, underBars } from "./Screen";
-import { Running } from "./Signs";
-import { toolIcon, toolWord } from "./tool-copy";
-import { ToolChipsRow, ToolDetailsView } from "./ToolDetails";
+import { ActivityDots } from "./Signs";
+import { createOutsideTapTracker, nextActiveActionId } from "./transcript-interactions";
+import {
+  groupTranscriptEntries,
+  splitTurnActivitySummary,
+  summarizeTurnActivity,
+  type DisplayEntry,
+  type TranscriptEntry,
+  type TurnActivityGroup,
+} from "./turn-activity";
 
-export type Entry =
-  | (Block & { copy?: string; note?: string })
-  | { kind: "pending"; id: string; text: string; state: "sending" | "sent" | "failed"; reason?: string }
-  | { kind: "live"; id: string; text: string }
-  | { kind: "liveThinking"; id: string; text: string }
-  | { kind: "working"; id: string; name: string; detail: string; args?: unknown; partialResult?: unknown }
-  | { kind: "problem"; id: string; title: string; detail: string; retry?: boolean };
+export type Entry = TranscriptEntry;
 
 function formatTokens(count: number): string {
   if (count >= 1_000_000) return `${(count / 1_000_000).toFixed(1)}M`;
   if (count >= 1_000) return `${(count / 1_000).toFixed(1)}k`;
   return String(count);
-}
-
-function thinkingExcerpt(text: string, live: boolean): string {
-  const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
-  if (!lines.length) return "";
-  const chosen = live ? lines[lines.length - 1]! : lines[0]!;
-  return chosen.replace(/^#+\s*/, "").replace(/[*_`]/g, "").slice(0, 120);
 }
 
 function AttachmentFileChip({ attachment }: { attachment: RichAttachment }) {
@@ -124,6 +118,9 @@ function Bubble({
   message,
   faint,
   busy,
+  showActions,
+  onSetShowActions,
+  onTouchInside,
   onEditMessage,
   onDeleteMessage,
 }: {
@@ -131,14 +128,15 @@ function Bubble({
   message?: RichMessage;
   faint?: boolean;
   busy?: boolean;
+  showActions: boolean;
+  onSetShowActions(open: boolean): void;
+  onTouchInside(identifier?: string | number | null): void;
   onEditMessage?: ((messageId: string, text: string) => Promise<boolean> | boolean | void) | undefined;
   onDeleteMessage?: ((messageId: string) => void) | undefined;
 }) {
   const { c } = useTheme();
   const look = useFieldLook();
-  const [showActions, setShowActions] = useState(false);
   const still = useReducedMotion();
-  const sink = usePressScale(0.97);
   const editable = Boolean(message && !message.sessionMessage && !faint);
   const editSeed = (editable && message?.command) || text;
   const [editing, setEditing] = useState(false);
@@ -146,12 +144,18 @@ function Bubble({
   const [retrying, setRetrying] = useState(false);
   const display = (message?.command && (message.skillMentions?.length || message.agentMentions?.length)) ? message.command : text;
   const attachments = message?.attachments;
+  const canCopy = Boolean(text.trim());
+  const canEdit = Boolean(editable && onEditMessage);
+  const canDelete = Boolean(editable && onDeleteMessage && message);
+  const hasActions = canCopy || canEdit || canDelete;
+  const actionsOpen = showActions && hasActions;
+  const sink = usePressScale(0.97, !hasActions);
   const canSubmit = Boolean(editValue.trim() || attachments?.length) && !busy && !retrying;
 
   const beginEdit = () => {
     if (!editable || !onEditMessage || busy) return;
     setEditValue(editSeed);
-    setShowActions(false);
+    onSetShowActions(false);
     setEditing(true);
   };
 
@@ -245,7 +249,14 @@ function Bubble({
   }
 
   const hasVisibleContent = Boolean(display.trim() || attachments?.length);
-  const toggleActions = () => { feel.select(); setShowActions((v) => !v); };
+  const markTouchInside = (event: GestureResponderEvent) => {
+    onTouchInside(event.nativeEvent.identifier);
+  };
+  const toggleActions = () => {
+    if (!hasActions) return;
+    feel.select();
+    onSetShowActions(!actionsOpen);
+  };
 
   return (
     <View style={{ alignSelf: "flex-end", alignItems: "flex-end", maxWidth: "88%", gap: space.xs, opacity: faint ? 0.6 : 1 }}>
@@ -253,24 +264,33 @@ function Bubble({
         display.trim() ? (
           <AttachmentsRow attachments={attachments} align="flex-end" />
         ) : (
-          <Pressable onPress={toggleActions} style={{ maxWidth: "100%" }}>
+          <Pressable
+            disabled={!hasActions}
+            onTouchStart={hasActions ? markTouchInside : undefined}
+            onPress={toggleActions}
+            style={{ maxWidth: "100%" }}
+          >
             <AttachmentsRow attachments={attachments} align="flex-end" />
           </Pressable>
         )
       ) : null}
       {display.trim() ? (
-        <Animated.View style={[{ maxWidth: "100%" }, sink.animatedStyle]}>
+        <Animated.View
+          style={[{ maxWidth: "100%" }, sink.animatedStyle]}
+          onTouchStart={hasActions ? markTouchInside : undefined}
+        >
         <Pressable
-          accessibilityRole="button"
-          accessibilityHint={t("messageActionsHint")}
-          accessibilityState={{ expanded: showActions }}
+          accessibilityRole={hasActions ? "button" : "text"}
+          accessibilityHint={hasActions ? t("messageActionsHint") : undefined}
+          accessibilityState={hasActions ? { expanded: actionsOpen } : undefined}
+          disabled={!hasActions}
           onPress={toggleActions}
           onPressIn={sink.onPressIn}
           onPressOut={sink.onPressOut}
-          onLongPress={() => { sink.onPressOut(); if (!showActions) { feel.hold(); setShowActions(true); } }}
+          onLongPress={() => { sink.onPressOut(); if (hasActions && !actionsOpen) { feel.hold(); onSetShowActions(true); } }}
           delayLongPress={320}
           style={({ pressed }) => ({
-            backgroundColor: pressed || showActions ? c.pressed : c.fill,
+            backgroundColor: (pressed && hasActions) || actionsOpen ? c.pressed : c.fill,
             borderRadius: radius.l,
             // The corner nearest the composer stays tight: the words point back to who sent them.
             borderBottomRightRadius: radius.s,
@@ -284,24 +304,25 @@ function Bubble({
         </Pressable>
         </Animated.View>
       ) : null}
-      {showActions && hasVisibleContent ? (
+      {actionsOpen && hasVisibleContent ? (
         <Animated.View
+          onTouchStart={markTouchInside}
           entering={still ? undefined : FadeInDown.duration(DURATION.base).easing(CRISP_EASE).withInitialValues({ opacity: 0, transform: [{ translateY: -6 }] })}
           exiting={still ? undefined : FadeOut.duration(DURATION.instant)}
           style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: space.xs, borderRadius: 999, borderCurve: "continuous", borderWidth: HAIR, borderColor: c.line, backgroundColor: c.surface }}
         >
-          {text.trim() ? <CopyButton text={text} size={15} /> : null}
-          {editable && onEditMessage ? (
+          {canCopy ? <CopyButton text={text} size={15} /> : null}
+          {canEdit ? (
             <IconButton name="rename" label={t("editMessage")} size={15} color={c.ink2} disabled={busy} onPress={beginEdit} />
           ) : null}
-          {editable && onDeleteMessage && message ? (
+          {canDelete && message ? (
             <IconButton
               name="remove"
               label={t("deleteMessage")}
               size={15}
               color={c.danger}
               disabled={busy}
-              onPress={() => { setShowActions(false); onDeleteMessage(message.id); }}
+              onPress={() => { onSetShowActions(false); onDeleteMessage?.(message.id); }}
             />
           ) : null}
         </Animated.View>
@@ -313,78 +334,6 @@ function Bubble({
 function Link({ label, onPress, faint }: { label: string; onPress(): void; faint?: boolean }) {
   const { c } = useTheme();
   return <Pressable accessibilityRole="button" hitSlop={12} onPress={onPress}><Text style={[type.label, { color: faint ? c.ink2 : c.ink }]}>{label}</Text></Pressable>;
-}
-
-function ThinkingCard({ text, live = false }: { text: string; live?: boolean }) {
-  const { c } = useTheme();
-  const [open, setOpen] = useState(false);
-  const excerpt = useMemo(() => thinkingExcerpt(text, live), [live, text]);
-  return (
-    <View style={{ gap: space.xs }}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityState={{ expanded: open }}
-        onPress={() => { feel.select(); setOpen((v) => !v); }}
-        hitSlop={6}
-        style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space.s, minHeight: 30, opacity: pressed ? 0.6 : 1 })}
-      >
-        {live ? <Running size={14} /> : <Icon name="sparkles" size={14} color={c.ink2} />}
-        <Text style={[type.label, { color: live ? c.ink : c.ink2 }]}>{t("thinkingLabel")}</Text>
-        {!open && excerpt ? (
-          <Text numberOfLines={1} style={[type.note, { color: c.ink3, flex: 1 }]}>{excerpt}</Text>
-        ) : <View style={{ flex: 1 }} />}
-        <RotatingChevron open={open}>
-          <Icon name="down" size={14} color={c.ink3} />
-        </RotatingChevron>
-      </Pressable>
-      {open ? (
-        <Animated.View entering={FadeIn.duration(DURATION.base)} style={{ borderLeftWidth: 1.5, borderLeftColor: c.line, marginLeft: 7, paddingLeft: space.m, paddingVertical: space.xs }}>
-          <Markdown text={text} compact />
-        </Animated.View>
-      ) : null}
-    </View>
-  );
-}
-
-function HostedSearchCard({ search }: { search: HostedSearch }) {
-  const { c } = useTheme();
-  const [open, setOpen] = useState(false);
-  const queries = search.rounds.flatMap((r) => (r.queries?.length ? r.queries : r.query ? [r.query] : []));
-  const results = search.rounds.flatMap((r) => r.results ?? []);
-  const summary = queries.join(" · ");
-  const hasDetails = results.length > 0 || queries.length > 1;
-  return (
-    <View style={{ gap: space.xs }}>
-      <Pressable
-        accessibilityRole="button"
-        disabled={!hasDetails}
-        accessibilityState={{ expanded: open, disabled: !hasDetails }}
-        onPress={() => { feel.select(); setOpen((v) => !v); }}
-        hitSlop={6}
-        style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space.s, minHeight: 28, opacity: pressed ? 0.6 : 1 })}
-      >
-        {search.status === "searching" ? <Running size={14} /> : <Icon name="globe" size={15} color={search.status === "failed" ? c.danger : c.ink2} />}
-        <Text style={[type.label, { color: search.status === "failed" ? c.danger : c.ink2 }]}>{t("hostedSearch")}</Text>
-        {summary ? <Text numberOfLines={1} style={[type.note, { color: c.ink3, flex: 1 }]}>{summary}</Text> : <View style={{ flex: 1 }} />}
-        {hasDetails ? (
-          <RotatingChevron open={open}>
-            <Icon name="down" size={14} color={c.ink3} />
-          </RotatingChevron>
-        ) : null}
-      </Pressable>
-      {open && hasDetails ? (
-        <Animated.View entering={FadeIn.duration(DURATION.base)} style={{ borderLeftWidth: 1.5, borderLeftColor: c.line, marginLeft: 7, paddingLeft: space.m, gap: 4 }}>
-          {results.slice(0, 12).map((res, index) => (
-            <Pressable key={index} disabled={!res.url} onPress={() => { if (res.url) void Linking.openURL(res.url).catch(() => undefined); }}>
-              <Text numberOfLines={1} style={[type.note, { color: c.ink2, textDecorationLine: res.url ? "underline" : "none" }]}>
-                {res.title || res.url}
-              </Text>
-            </Pressable>
-          ))}
-        </Animated.View>
-      ) : null}
-    </View>
-  );
 }
 
 function GeneratedGallery({ images }: { images: readonly ToolImage[] }) {
@@ -455,183 +404,68 @@ function TurnChangesCard({ files, onOpenReview }: { files: readonly TurnChangedF
   );
 }
 
-/** One expandable tool call row, matching Desktop `ToolRow` + structured `ToolDetails` + nested subagent steps. */
-function ToolStepCard({
-  step,
-  childrenRows,
-  imagesOutside = false,
-  onStopSubagent,
+/** Compact Antigravity-style inline turn activity trigger row; tapping opens the Turn Activity sheet. */
+function TurnActivityRow({
+  activity,
+  onInspect,
+  onOpenReview,
 }: {
-  step: RichMessage;
-  childrenRows?: readonly RichMessage[];
-  imagesOutside?: boolean;
-  onStopSubagent?: ((toolCallId?: string) => void) | undefined;
+  activity: TurnActivityGroup;
+  onInspect?: ((activity: TurnActivityGroup) => void) | undefined;
+  onOpenReview?: (() => void) | undefined;
 }) {
   const { c } = useTheme();
-  const [open, setOpen] = useState(false);
-  const name = step.toolName ?? step.text;
-  const presentation = useMemo(() => buildToolPresentation(step), [step]);
-  const running = step.toolStatus === "running";
-  const failed = presentation.failed;
-  const ink = failed ? c.danger : c.ink2;
-  const duration = formatDuration(step.toolDurationMs);
-  const hasChildren = Boolean(childrenRows?.length);
-  const hasDetails = presentation.blocks.length > 0 || hasChildren || (!imagesOutside && presentation.images.length > 0);
-  const inlineImages = !imagesOutside && name !== "GenerateImages" ? presentation.images : [];
-  const { width } = useWindowDimensions();
-  const imageMaxWidth = Math.min(width - space.xl * 2 - 24, 380);
-  const isSubagent = running && (name === "Task" || name === "Agent" || Boolean(step.agentName));
+  const { primary, suffix } = useMemo(() => splitTurnActivitySummary(activity), [activity]);
+  const fullSummary = useMemo(() => summarizeTurnActivity(activity), [activity]);
+  const interactive = !activity.placeholderOnly && Boolean(onInspect);
 
   return (
-    <View style={{ gap: space.xs }}>
+    <View style={{ gap: space.s }}>
       <Pressable
-        accessibilityRole={hasDetails ? "button" : "text"}
-        accessibilityState={hasDetails ? { expanded: open } : undefined}
-        accessibilityLabel={joinLabel(toolWord(name), step.summary, failed ? t("stepFailed") : "")}
-        disabled={!hasDetails}
-        onPress={() => { feel.select(); setOpen((v) => !v); }}
-        hitSlop={4}
-        style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space.s, minHeight: 30, opacity: pressed && hasDetails ? 0.6 : 1 })}
+        accessibilityRole={interactive ? "button" : "text"}
+        accessibilityLabel={fullSummary}
+        accessibilityLiveRegion={activity.running ? "polite" : "none"}
+        disabled={!interactive}
+        onPress={() => {
+          feel.select();
+          onInspect?.(activity);
+        }}
+        hitSlop={{ top: 10, bottom: 10, left: 6, right: 12 }}
+        style={({ pressed }) => ({
+          flexDirection: "row",
+          alignItems: "center",
+          alignSelf: "flex-start",
+          maxWidth: "100%",
+          minHeight: 30,
+          paddingVertical: 3,
+          opacity: pressed && interactive ? 0.5 : 1,
+        })}
       >
-        {running ? <Running size={14} /> : <Icon name={failed ? "warning" : toolIcon(name)} size={15} color={ink} />}
-        <Text style={[type.label, { color: running ? c.ink : ink }]}>{toolWord(name)}</Text>
-        {step.summary ? (
-          <Text numberOfLines={1} ellipsizeMode="middle" style={[type.codeSmall, { flex: 1, color: ink }]}>
-            {step.summary}
-          </Text>
-        ) : <View style={{ flex: 1 }} />}
-        {isSubagent && onStopSubagent ? (
-          <IconButton name="close" label={t("stopSubagent")} size={14} box={28} color={c.danger} onPress={() => onStopSubagent(step.toolCallId)} />
-        ) : null}
-        {duration ? <Text style={[type.count, { color: c.ink3, fontVariant: ["tabular-nums"] }]}>{duration}</Text> : null}
-        {hasDetails ? (
-          <View style={{ transform: [{ rotate: open ? "180deg" : "0deg" }] }}>
-            <Icon name="down" size={14} color={c.ink3} />
+        <View style={{ width: 16, height: 16, alignItems: "center", justifyContent: "center", marginRight: 8 }}>
+          {activity.running ? (
+            <ActivityDots size={12} color={c.ink3} />
+          ) : (
+            <Icon name="layers" size={15} color={c.ink3} weight={1.55} />
+          )}
+        </View>
+        <Text
+          numberOfLines={1}
+          ellipsizeMode="tail"
+          style={[type.callout, { fontSize: 14.5, lineHeight: 20, color: c.ink2, fontWeight: "400", letterSpacing: -0.1, flexShrink: 1 }]}
+        >
+          {primary}
+          {suffix ? (
+            <Text style={{ color: c.ink3 }}>{` · ${suffix}`}</Text>
+          ) : null}
+        </Text>
+        {interactive ? (
+          <View style={{ marginLeft: 5, opacity: 0.65 }}>
+            <Icon name="next" size={13} color={c.ink3} weight={1.6} />
           </View>
         ) : null}
       </Pressable>
-
-      {presentation.chips.length ? (
-        <View style={{ paddingLeft: 23 }}>
-          <ToolChipsRow chips={presentation.chips} />
-        </View>
-      ) : null}
-
-      {!open && inlineImages.length ? (
-        <View style={{ paddingLeft: 23, flexDirection: "row", flexWrap: "wrap", gap: space.s, paddingTop: 2 }}>
-          {inlineImages.map((img, index) => (
-            <ResolvedImage
-              key={`${img.src}-${index}`}
-              src={img.src}
-              {...(img.alt ? { alt: img.alt } : {})}
-              {...(img.mimeType ? { mimeType: img.mimeType } : {})}
-              maxWidth={imageMaxWidth}
-              maxHeight={220}
-            />
-          ))}
-        </View>
-      ) : null}
-
-      {open && hasDetails ? (
-        <View style={{ paddingLeft: 23, gap: space.s, paddingBottom: space.xs }}>
-          <ToolDetailsView presentation={presentation} showImages={!imagesOutside} />
-          {hasChildren && childrenRows ? (
-            <View style={{ borderLeftWidth: 1.5, borderLeftColor: c.line, paddingLeft: space.m, gap: space.xs }}>
-              {childrenRows.map((child) => {
-                if (child.role === "tool") {
-                  return <ToolStepCard key={child.id} step={child} />;
-                }
-                return (
-                  <View key={child.id} style={{ gap: space.xs }}>
-                    {child.thinking ? <ThinkingCard text={child.thinking} /> : null}
-                    {child.text.trim() ? <Markdown text={child.text} compact /> : null}
-                  </View>
-                );
-              })}
-            </View>
-          ) : null}
-        </View>
-      ) : null}
-    </View>
-  );
-}
-
-/** Work between a request and its answer, folded into a turn process (1:1 Desktop `TurnProcess`). */
-function Steps({
-  block,
-  open,
-  toggle,
-  onOpenReview,
-  onStopSubagent,
-}: {
-  block: Extract<Block, { kind: "steps" }>;
-  open: boolean;
-  toggle(): void;
-  onOpenReview?: (() => void) | undefined;
-  onStopSubagent?: ((toolCallId?: string) => void) | undefined;
-}) {
-  const { c } = useTheme();
-  const [only] = block.steps;
-  if (block.steps.length === 1 && only && only.role === "tool") {
-    return (
-      <View style={{ gap: space.s }}>
-        <ToolStepCard
-          step={only}
-          childrenRows={only.toolCallId ? block.childrenByToolCallId[only.toolCallId] : undefined}
-          imagesOutside={Boolean(block.generatedImages?.length)}
-          onStopSubagent={onStopSubagent}
-        />
-        {block.turnChanges?.length ? <TurnChangesCard files={block.turnChanges} onOpenReview={onOpenReview} /> : null}
-        {block.generatedImages?.length ? <GeneratedGallery images={block.generatedImages} /> : null}
-      </View>
-    );
-  }
-  const icons = [...new Set(block.names.map(toolIcon))].slice(0, 6);
-  const failed = block.failed ? t("stepsFailed", { count: block.failed }) : "";
-  const duration = formatDuration(block.durationMs);
-  return (
-    <View style={{ gap: space.xs }}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={joinLabel(t("steps", { count: block.tools }), ...new Set(block.names.map(toolWord)), failed)}
-        accessibilityState={{ expanded: open }}
-        onPress={toggle}
-        hitSlop={8}
-        style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", alignSelf: "flex-start", gap: space.s, minHeight: 32, opacity: pressed ? 0.6 : 1 })}
-      >
-        <View style={{ flexDirection: "row", gap: 6 }}>
-          {icons.length ? icons.map((icon) => <Icon key={icon} name={icon} size={15} color={c.ink2} />) : <Icon name="sparkles" size={15} color={c.ink2} />}
-        </View>
-        <Text style={[type.label, { color: c.ink2 }]}>{t("steps", { count: block.tools })}</Text>
-        {duration ? <Text style={[type.note, { color: c.ink3, fontVariant: ["tabular-nums"] }]}>{duration}</Text> : null}
-        {failed ? <Text style={[type.label, { color: c.danger }]}>{failed}</Text> : null}
-        <RotatingChevron open={open}><Icon name="down" size={14} color={c.ink3} /></RotatingChevron>
-      </Pressable>
-      {open ? (
-        <View style={{ borderLeftWidth: 1.5, borderLeftColor: c.line, marginLeft: 7, paddingLeft: space.m + 2, gap: space.s, paddingVertical: space.xs }}>
-          {block.steps.map((step) => {
-            if (step.role === "tool") {
-              return (
-                <ToolStepCard
-                  key={step.id}
-                  step={step}
-                  childrenRows={step.toolCallId ? block.childrenByToolCallId[step.toolCallId] : undefined}
-                  imagesOutside={step.toolName === "GenerateImages"}
-                />
-              );
-            }
-            return (
-              <View key={step.id} style={{ gap: space.xs }}>
-                {step.thinking ? <ThinkingCard text={step.thinking} /> : null}
-                {step.hostedSearch ? <HostedSearchCard search={step.hostedSearch} /> : null}
-                {step.text.trim() ? <Markdown text={step.text} compact /> : null}
-              </View>
-            );
-          })}
-        </View>
-      ) : null}
-      {block.turnChanges?.length ? <TurnChangesCard files={block.turnChanges} onOpenReview={onOpenReview} /> : null}
-      {block.generatedImages?.length ? <GeneratedGallery images={block.generatedImages} /> : null}
+      {activity.turnChanges?.length ? <TurnChangesCard files={activity.turnChanges} onOpenReview={onOpenReview} /> : null}
+      {activity.generatedImages?.length ? <GeneratedGallery images={activity.generatedImages} /> : null}
     </View>
   );
 }
@@ -681,8 +515,6 @@ function AssistantMessage({
 
   return (
     <View style={{ gap: space.s }}>
-      {message.thinking ? <ThinkingCard text={message.thinking} /> : null}
-      {message.hostedSearch ? <HostedSearchCard search={message.hostedSearch} /> : null}
       {message.text.trim() ? <Markdown text={message.text} /> : null}
       {message.attachments?.length ? <AttachmentsRow attachments={message.attachments} /> : null}
       {generatedImages?.length ? <GeneratedGallery images={generatedImages} /> : null}
@@ -770,8 +602,6 @@ const FAR = 240;
 const [SETTLE, RETURN] = [50, 1_000];
 /** The header of the list stands before its first entry. */
 const END = -1;
-/** In screens from the end. Up to there a list draws every entry, so the place of one is known. */
-const DRAWN = 8;
 /** Grows into place, but not from nothing: glass may not be drawn at a scale of zero. */
 const grow = () => {
   "worklet";
@@ -782,7 +612,7 @@ const SENT = FadeInUp.duration(DURATION.base + 60).easing(CRISP_EASE).withInitia
 /** A reply beginning while the reader watches surfaces gently, a shorter distance than what they sent. */
 const REPLY = FadeInUp.duration(DURATION.base).easing(CRISP_EASE).withInitialValues({ opacity: 0, transform: [{ translateY: 8 }] });
 /** The parts of a reply that appear as it is being written; each keeps its id while it streams. */
-const ARRIVING: ReadonlySet<Entry["kind"]> = new Set(["liveThinking", "live", "working", "problem"]);
+const ARRIVING: ReadonlySet<DisplayEntry["kind"]> = new Set(["activity", "live", "problem"]);
 export type TranscriptHandle = { /** Back to the end, and along with it from there. */ latest(): void };
 
 /**
@@ -804,7 +634,7 @@ export function Transcript({
   onForkMessage,
   onOpenReview,
   onInspectUsage,
-  onStopSubagent,
+  onInspectActivity,
   top,
   bottom,
 }: {
@@ -821,13 +651,13 @@ export function Transcript({
   onForkMessage?: ((messageId: string) => void) | undefined;
   onOpenReview?: (() => void) | undefined;
   onInspectUsage?: ((message: RichMessage) => void) | undefined;
-  onStopSubagent?: ((toolCallId?: string) => void) | undefined;
+  onInspectActivity?: ((activity: TurnActivityGroup) => void) | undefined;
   top: number;
   bottom: number;
 }) {
   const { c } = useTheme();
   const still = useReducedMotion();
-  const list = useRef<FlatList<Entry>>(null);
+  const list = useRef<FlatList<DisplayEntry>>(null);
   const from = useRef(0);
   const viewportH = useRef(0);
   const contentH = useRef(0);
@@ -837,12 +667,41 @@ export function Transcript({
   /** What was already there when the conversation opened arrived with the screen, not after it. */
   const settled = useRef(false);
   useEffect(() => { settled.current = true; }, []);
-  const { height } = useWindowDimensions();
   const [reading, setReading] = useState(false);
   const [away, setAway] = useState(false);
-  /** The place, counted from the end, of the entry that is being unfolded or folded. */
-  const [folding, setFolding] = useState<number | null>(null);
-  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
+  const [activeActionId, setActiveActionId] = useState<string | null>(null);
+  const activeActionIdRef = useRef<string | null>(null);
+  activeActionIdRef.current = activeActionId;
+  const tapTracker = useRef(createOutsideTapTracker());
+
+  const dismissActions = () => {
+    if (activeActionIdRef.current === null) return;
+    activeActionIdRef.current = null;
+    setActiveActionId(null);
+  };
+  const setBubbleActions = (id: string, open: boolean) => {
+    const next = nextActiveActionId(activeActionIdRef.current, id, open);
+    activeActionIdRef.current = next;
+    setActiveActionId(next);
+  };
+  const markBubbleTouch = (identifier?: string | number | null) => {
+    tapTracker.current.markInside(identifier);
+  };
+
+  const displayEntries = useMemo(() => groupTranscriptEntries(entries), [entries]);
+
+  useEffect(() => {
+    if (activeActionId !== null && !displayEntries.some((entry) => entry.id === activeActionId)) {
+      dismissActions();
+    }
+  }, [activeActionId, displayEntries]);
+
+  useEffect(() => {
+    if (activeActionId === null) return;
+    const event = Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
+    const sub = Keyboard.addListener(event, dismissActions);
+    return () => sub.remove();
+  }, [activeActionId]);
 
   const requestOlder = () => {
     if (!onOlder) return;
@@ -881,6 +740,7 @@ export function Transcript({
   };
   /** On the way back every new word would stop the scroll, so then the list jumps the rest of the way (`resized`). */
   const latest = () => {
+    dismissActions();
     if (returning.current) clearTimeout(returning.current);
     returning.current = setTimeout(() => { arrive(); returning.current = null; }, RETURN);
     setReading(false);
@@ -888,6 +748,8 @@ export function Transcript({
   };
   const dragging = () => {
     dragged.current = true;
+    tapTracker.current.cancel();
+    dismissActions();
     if (returning.current) clearTimeout(returning.current);
     returning.current = null;
   };
@@ -902,28 +764,26 @@ export function Transcript({
   // When a tool-heavy turn collapses into a few short entries, contentHeight stays near viewportHeight
   // and FlatList's built-in onEndReached won't re-fire after the previous page; re-check after entries settle.
   useEffect(() => {
-    if (!onOlder || !entries.length) return;
+    if (!onOlder || !displayEntries.length) return;
     const timer = setTimeout(() => maybeLoadOlderAtTop(), 120);
     return () => clearTimeout(timer);
-  }, [entries.length, entries[0]?.id, onOlder]);
+  }, [displayEntries.length, displayEntries[0]?.id, onOlder]);
   useImperativeHandle(ref, () => ({ latest }), []);
-  const toggle = (id: string, index: number) => {
-    if (from.current < height * DRAWN) setFolding(index);
-    setTimeout(() => setOpened((before) => { const next = new Set(before); if (!next.delete(id)) next.add(id); return next; }), SETTLE);
-    setTimeout(() => setFolding(null), 400);
-  };
 
-  const newest = [...entries].reverse();
+  const newest = [...displayEntries].reverse();
   const request = newest.findIndex(({ kind }) => kind === "user" || kind === "pending");
-  const fixed = Math.min(newest.length - 1, folding !== null ? folding + 1 : !reading ? END : request < 0 ? 1 : request);
+  const fixed = Math.min(newest.length - 1, !reading ? END : request < 0 ? 1 : request);
 
-  const draw = (entry: Entry, index: number) => {
+  const draw = (entry: DisplayEntry) => {
     switch (entry.kind) {
       case "user": return (
         <Bubble
           text={entry.message.text}
           message={entry.message}
           busy={busy}
+          showActions={activeActionId === entry.id}
+          onSetShowActions={(open) => setBubbleActions(entry.id, open)}
+          onTouchInside={markBubbleTouch}
           onEditMessage={onEditMessage}
           onDeleteMessage={onDeleteMessage}
         />
@@ -943,35 +803,23 @@ export function Transcript({
         />
       );
       case "compaction": return <CompactionDivider {...(entry.summary ? { summary: entry.summary } : {})} />;
-      case "steps": return <Steps block={entry} open={opened.has(entry.id)} toggle={() => toggle(entry.id, index)} onOpenReview={onOpenReview} onStopSubagent={onStopSubagent} />;
-      case "liveThinking": return <ThinkingCard text={entry.text} live />;
+      case "activity": return (
+        <TurnActivityRow
+          activity={entry.activity}
+          onInspect={onInspectActivity}
+          onOpenReview={onOpenReview}
+        />
+      );
       case "live": return <Markdown text={entry.text} />;
-      case "working": {
-        const liveTool: RichMessage = {
-          id: entry.id,
-          role: "tool",
-          text: entry.name,
-          toolName: entry.name,
-          toolStatus: "running",
-          summary: entry.detail,
-          ...(entry.args !== undefined ? { toolArgs: entry.args } : {}),
-          ...(entry.partialResult !== undefined ? { toolResult: entry.partialResult } : {}),
-        };
-        if (entry.args !== undefined || entry.partialResult !== undefined) {
-          return <ToolStepCard step={liveTool} onStopSubagent={onStopSubagent} />;
-        }
-        return (
-          <View accessibilityLiveRegion="polite" style={{ flexDirection: "row", alignItems: "center", gap: space.m, minHeight: 32 }}>
-            <Running size={15} />
-            <Text numberOfLines={1} ellipsizeMode="middle" style={[type.label, { flex: 1, color: c.ink }]}>
-              {toolWord(entry.name)}{entry.detail ? <Text style={[type.caption, { fontFamily: mono, fontWeight: "400", color: c.ink2 }]}>{`  ${entry.detail}`}</Text> : null}
-            </Text>
-          </View>
-        );
-      }
       case "pending": return (
         <Animated.View entering={still ? undefined : SENT} style={{ gap: space.s }}>
-          <Bubble text={entry.text} faint={entry.state !== "sent"} />
+          <Bubble
+            text={entry.text}
+            faint={entry.state !== "sent"}
+            showActions={activeActionId === entry.id}
+            onSetShowActions={(open) => setBubbleActions(entry.id, open)}
+            onTouchInside={markBubbleTouch}
+          />
           {entry.state === "failed" ? (
             <Animated.View entering={FadeIn.duration(DURATION.quick)} style={{ flexDirection: "row", justifyContent: "flex-end", alignItems: "center", gap: space.l }}>
               <Text accessibilityLiveRegion="polite" style={[type.note, { color: c.danger, flexShrink: 1 }]}>{[t("notSent"), entry.reason].filter(Boolean).join(" · ")}</Text>
@@ -996,27 +844,65 @@ export function Transcript({
 
   const listExtra = useMemo(
     () => ({
-      opened,
       busy: Boolean(busy),
+      activeActionId,
       canEdit: Boolean(onEditMessage),
       canDelete: Boolean(onDeleteMessage),
       canFork: Boolean(onForkMessage),
       canRegenerate: Boolean(onRegenerateMessage),
+      canInspectActivity: Boolean(onInspectActivity),
     }),
-    [opened, busy, onEditMessage, onDeleteMessage, onForkMessage, onRegenerateMessage],
+    [busy, activeActionId, onEditMessage, onDeleteMessage, onForkMessage, onRegenerateMessage, onInspectActivity],
   );
 
   return (
-    <View style={{ flex: 1 }}>
-      <FlatList<Entry>
-        ref={list} inverted data={newest} keyExtractor={(entry?: Entry) => entry?.id ?? "end"} extraData={listExtra} removeClippedSubviews={false}
+    <View
+      style={{ flex: 1 }}
+      onTouchStart={(event) => {
+        tapTracker.current.start(
+          {
+            identifier: event.nativeEvent.identifier,
+            pageX: event.nativeEvent.pageX,
+            pageY: event.nativeEvent.pageY,
+            touchesCount: event.nativeEvent.touches.length,
+          },
+          activeActionIdRef.current !== null,
+        );
+      }}
+      onTouchMove={(event) => {
+        tapTracker.current.move({
+          identifier: event.nativeEvent.identifier,
+          pageX: event.nativeEvent.pageX,
+          pageY: event.nativeEvent.pageY,
+        });
+      }}
+      onTouchEnd={(event) => {
+        if (
+          tapTracker.current.end(
+            {
+              identifier: event.nativeEvent.identifier,
+              pageX: event.nativeEvent.pageX,
+              pageY: event.nativeEvent.pageY,
+            },
+            activeActionIdRef.current !== null,
+          )
+        ) {
+          dismissActions();
+        }
+      }}
+      onTouchCancel={() => {
+        tapTracker.current.cancel();
+      }}
+    >
+      <FlatList<DisplayEntry>
+        ref={list} inverted data={newest} keyExtractor={(entry?: DisplayEntry) => entry?.id ?? "end"} extraData={listExtra} removeClippedSubviews={false}
         renderItem={({ item, index }) => {
-          const above = entries[entries.length - index - 2];
+          const above = displayEntries[displayEntries.length - index - 2];
           // Work and its answer belong together; a new request starts a new part.
           const gap = !above ? 0 : item.kind === "user" || item.kind === "pending" ? space.xxl : above.kind === "user" || above.kind === "pending" ? space.xl : space.m;
           // Always an Animated.View, so the row never remounts when `settled` flips; `entering` only acts on mount.
           const entering = !still && settled.current && ARRIVING.has(item.kind) ? REPLY : undefined;
-          return <Animated.View entering={entering} style={{ paddingTop: gap }}>{draw(item, index)}</Animated.View>;
+          return <Animated.View entering={entering} style={{ paddingTop: gap }}>{draw(item)}</Animated.View>;
         }}
         // Upside down: the header is what the reader sees at the bottom. It also fills up what a short conversation leaves free.
         ListHeaderComponent={<View style={{ height: bottom + space.l }} />} ListHeaderComponentStyle={{ flexGrow: 1 }} ListFooterComponent={footer ? <Pressable disabled={!onOlder} onPress={requestOlder}>{footer}</Pressable> : undefined} onEndReached={requestOlder} onEndReachedThreshold={0.6} {...underBars(bottom, top)}

@@ -9,7 +9,7 @@ import { joinLabel, t } from "@/i18n";
 import { TAP, space, type, useTheme } from "@/theme";
 
 import { GlassButton } from "./controls";
-import { Fade } from "./Glass";
+import { TopVeil } from "./Glass";
 import { Icon } from "./Icon";
 import { CRISP_EASE, DURATION } from "./motion";
 
@@ -81,13 +81,14 @@ export function OverForm({ children }: { children: ReactNode }) {
   return <KeyboardAvoidingView behavior="padding" pointerEvents="box-none" style={StyleSheet.absoluteFill}><View pointerEvents="box-none" style={{ flex: 1 }}>{children}</View></KeyboardAvoidingView>;
 }
 
-/** Holds what floats at the top. Content fades out beneath it: early where bare words stand there, late where all of it is glass. */
+/** Holds what floats at the top over a progressive translucent frost veil so scrolled content breathes softly beneath it. */
 export function TopEdge({ children, words = false, aside = false }: { children: ReactNode; words?: boolean; aside?: boolean }) {
   const inset = useBarInset();
+  const safeTop = Math.max(0, inset - BAR);
   const { left, right } = useSides(aside);
   return (
-    <View pointerEvents="box-none" style={{ position: "absolute", top: 0, left: 0, right: 0, zIndex: 1, height: inset, paddingTop: inset - BAR }}>
-      <Fade edge="top" size={inset + (words ? space.m : space.l)} solid={words ? 0.86 : 0.5} />
+    <View pointerEvents="box-none" style={{ position: "absolute", top: 0, left: 0, right: 0, zIndex: 1, height: inset, paddingTop: safeTop }}>
+      <TopVeil safeTop={safeTop} barHeight={BAR} feather={words ? 38 : 42} words={words} />
       <View pointerEvents="box-none" style={{ height: BAR, flexDirection: "row", alignItems: "center", marginLeft: left, marginRight: right }}>{children}</View>
     </View>
   );
@@ -105,13 +106,13 @@ export function Bar({ title, note, right, close, leave, onTitlePress, titleChevr
   useEffect(() => { mounted.current = true; }, []);
   const retitle = still || !mounted.current ? undefined : FadeInUp.duration(DURATION.base).easing(CRISP_EASE).withInitialValues({ opacity: 0, transform: [{ translateY: 4 }] });
   const heading = (
-    <Animated.View key={`${title}\u0000${note ?? ""}`} entering={retitle}>
+    <Animated.View key={`${title}\u0000${note ?? ""}`} entering={retitle} style={{ gap: 1 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-        <Text accessibilityRole="header" numberOfLines={1} maxFontSizeMultiplier={1.4} style={[type.lead, { color: c.ink, flexShrink: 1 }]}>{title}</Text>
+        <Text accessibilityRole="header" numberOfLines={1} maxFontSizeMultiplier={1.4} style={[type.lead, { color: c.ink, flexShrink: 1, letterSpacing: -0.25 }]}>{title}</Text>
         {titleChevron ? <Icon name="down" size={14} color={c.ink3} /> : null}
         {titleAlert ? <View style={{ width: 7, height: 7, borderRadius: 3.5, backgroundColor: c.signal, marginLeft: 1 }} /> : null}
       </View>
-      {note ? <Text numberOfLines={1} maxFontSizeMultiplier={1.4} style={[type.note, { color: c.ink2 }]}>{note}</Text> : null}
+      {note ? <Text numberOfLines={1} maxFontSizeMultiplier={1.4} style={[type.caption, { color: c.ink3, fontWeight: "400" }]}>{note}</Text> : null}
     </Animated.View>
   );
   return (
