@@ -10,6 +10,7 @@ import { stepScope } from "@/lib/place-order";
 import { timeBucket, when, type TimeBucket } from "@/lib/time";
 import { useStore } from "@/lib/use-store";
 import { appendPage, mergeRecent, reconcileProjectSessions, type Row as RecentRow } from "@/machines/catalog";
+import { showEndpoint } from "@/machines/pairing";
 import { links, machines } from "@/machines/registry";
 import { errorCode } from "@/machines/remote-conversation";
 import { needsUser, type Waiting } from "@/machines/types";
@@ -1134,27 +1135,88 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
       : target ? t("askHint")
         : t("composeAny");
 
+  const troubleMachine = trouble ? computers.find((m) => m.id === trouble.id) ?? null : null;
+  const troubleEndpoint = troubleMachine?.endpoints[0] ? showEndpoint(troubleMachine.endpoints[0]) : "";
+  const troubleExtraCount = Math.max(0, (troubleMachine?.endpoints.length ?? 0) - 1);
+
   const empty = waiting.length ? null
     : loading ? <Placeholder />
       : text ? <Empty icon="search" text={t("noMatches")} />
         : trouble ? (
-          <Empty icon="unplug" text={troubleText(trouble.status, trouble.name)} {...(trouble.status === "offline" ? { note: t("offlineHint") } : {})} action={trouble.status === "refused" || trouble.status === "identity"
-            ? <Button label={t("pairAgain")} onPress={() => router.push("/pair")} />
-            : trouble.status === "offline" ? (
-              <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: space.s }}>
-                <Button kind="primary" icon="retry" label={t("reconnect")} onPress={() => { feel.select(); current.get(trouble.id)?.wake(); toast(t("reconnectingToast")); }} />
-                <Button label={t("changeAddress")} onPress={() => router.push(`/machine/${encodeURIComponent(trouble.id)}?address=1`)} />
-                <Button label={t("openSystemSettings")} onPress={() => void Linking.openSettings()} />
+          <Empty
+            icon={needsUser(trouble.status) ? "warning" : "unplug"}
+            text={troubleText(trouble.status, trouble.name)}
+            {...(trouble.status === "offline" ? { note: t("offlineHint") } : {})}
+            meta={trouble.status === "offline" && troubleEndpoint ? (
+              <ScalePressable
+                scaleTo={0.97}
+                accessibilityRole="button"
+                accessibilityLabel={joinLabel(t("changeAddress"), troubleEndpoint)}
+                onPress={() => { feel.select(); router.push(`/machine/${encodeURIComponent(trouble.id)}?address=1`); }}
+                style={({ pressed }) => ({
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 6,
+                  paddingHorizontal: 10,
+                  paddingVertical: 5,
+                  borderRadius: 999,
+                  backgroundColor: c.fill,
+                  borderWidth: HAIR,
+                  borderColor: c.line,
+                  opacity: pressed ? 0.65 : 1,
+                })}
+              >
+                <Text numberOfLines={1} ellipsizeMode="middle" style={[type.codeSmall, { color: c.ink2, maxWidth: 210 }]}>
+                  {troubleEndpoint}
+                </Text>
+                {troubleExtraCount > 0 ? (
+                  <Text style={[type.count, { color: c.ink3 }]}>{`+${troubleExtraCount}`}</Text>
+                ) : null}
+                <Icon name="next" size={12} color={c.ink3} />
+              </ScalePressable>
+            ) : undefined}
+            action={trouble.status === "refused" || trouble.status === "identity" ? (
+              <Button compact kind="primary" label={t("pairAgain")} onPress={() => router.push("/pair")} style={{ width: "100%" }} />
+            ) : trouble.status === "offline" ? (
+              <View style={{ width: "100%", gap: 10 }}>
+                <Button
+                  compact
+                  kind="primary"
+                  icon="retry"
+                  label={t("reconnect")}
+                  onPress={() => { feel.select(); current.get(trouble.id)?.wake(); toast(t("reconnectingToast")); }}
+                  style={{ width: "100%" }}
+                />
+                <View style={{ flexDirection: "row", gap: 10 }}>
+                  <Button
+                    compact
+                    label={t("changeAddress")}
+                    onPress={() => router.push(`/machine/${encodeURIComponent(trouble.id)}?address=1`)}
+                    style={{ flex: 1 }}
+                  />
+                  <Button
+                    compact
+                    label={t("systemSettings")}
+                    onPress={() => void Linking.openSettings()}
+                    style={{ flex: 1 }}
+                  />
+                </View>
               </View>
-            ) : null} />
+            ) : null}
+          />
         )
-          : scope === PHONE && !services.length ? <Empty icon="agent" text={t("noModels")} action={<Button label={t("addProvider")} icon="plus" onPress={() => router.push("/provider/new")} />} />
+          : scope === PHONE && !services.length ? <Empty icon="agent" text={t("noModels")} action={<Button compact kind="primary" label={t("addProvider")} icon="plus" onPress={() => router.push("/provider/new")} style={{ width: "100%" }} />} />
             : <Empty icon="sparkles" text={t("noSessions")} note={t("noSessionsNote")} />;
 
   const hasManageMenu = computers.length > 0 || list.length > 0;
   const rightControls = hasManageMenu
     ? [{ name: "more" as const, label: t("manageSessions"), onPress: () => setSheet("manage") }, { name: "settings" as const, label: t("settings"), onPress: () => router.push("/settings") }]
     : [{ name: "settings" as const, label: t("settings"), onPress: () => router.push("/settings") }];
+  const rightBarWidth = TAP * rightControls.length + GUTTER;
+  const rightFadeWidth = rightBarWidth + 44;
+  const showProjectStrip = !text && !selecting && !trouble && (projects.length >= 2 || Boolean(target && target.id !== PHONE));
+  const hideDock = !aside && !selecting && !searching && Boolean(trouble && entries.length === 0 && waiting.length === 0);
+  const centerEmpty = entries.length === 0 && !waiting.length && !loading;
 
   const actionNote = activeRow
     ? [noteOf(activeRow.machineId, activeRow.session), when(activeRow.session.updatedAt)].filter(Boolean).join(" · ")
@@ -1192,15 +1254,15 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
               <Places
                 places={places}
                 selected={scope}
-                after={GUTTER + TAP * rightControls.length + space.l}
+                after={rightBarWidth + space.l}
                 onAll={() => setScope(null)}
                 onSelect={(id) => setScope(id === scope ? null : id)}
                 onOpen={(id) => { if (id !== PHONE) router.push(`/machine/${encodeURIComponent(id)}`); }}
                 onAdd={() => router.push("/pair")}
                 onReorder={reorderPlaces}
               />
-              <View pointerEvents="box-none" style={{ position: "absolute", right: 0, top: 0, bottom: 0, width: TAP * rightControls.length + space.xxl, alignItems: "flex-end", justifyContent: "center", paddingRight: GUTTER }}>
-                <Fade edge="right" size={TAP * rightControls.length + space.xxl} solid={0.6} />
+              <View pointerEvents="box-none" style={{ position: "absolute", right: 0, top: 0, bottom: 0, width: rightFadeWidth, alignItems: "flex-end", justifyContent: "center", paddingRight: GUTTER }}>
+                <Fade edge="right" size={rightFadeWidth} solid={(rightBarWidth + 4) / rightFadeWidth} peak={1} />
                 <GlassGroup controls={rightControls} />
               </View>
             </>
@@ -1223,10 +1285,17 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
             onEndReachedThreshold={0.5}
             onEndReached={loadMoreActive}
             style={{ flex: 1 }}
-            contentContainerStyle={[column, { paddingTop: top + space.xs, paddingBottom: foot + space.l }]}
+            contentContainerStyle={[
+              column,
+              {
+                paddingTop: top + space.xs,
+                paddingBottom: hideDock ? space.xxl * 2 : foot + space.l,
+                ...(centerEmpty ? { flexGrow: 1, justifyContent: "center" } : {}),
+              },
+            ]}
             ListHeaderComponent={(
               <>
-                {!text && !selecting && (projects.length >= 2 || (target && target.id !== PHONE)) ? (
+                {showProjectStrip ? (
                   <ProjectStrip
                     projects={projects}
                     selected={activeProject}
@@ -1315,6 +1384,7 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
           />
             </Animated.View>
           </GestureDetector>
+          {hideDock ? null : (
           <Foot onSize={setFoot}>
             {selecting ? (
               <SoftEnter key="batch-foot" style={{ flexDirection: "row", gap: space.s }}>
@@ -1375,6 +1445,7 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
               </View>
             )}
           </Foot>
+          )}
         </Body>
       </View>
 

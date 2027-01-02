@@ -48,26 +48,38 @@ export function GlassGroup({ controls, size = TAP, low = size === TAP, night = f
 }
 export const GlassButton = ({ size, night, ...control }: Control & { size?: number; night?: boolean }) => <GlassGroup controls={[control]} {...(size ? { size } : {})} {...(night ? { night } : {})} />;
 
-export function Button({ label, onPress, kind = "secondary", icon, busy, disabled, style }: {
-  label: string; onPress(): void; kind?: "primary" | "secondary" | "danger" | "plain"; icon?: IconName; busy?: boolean; disabled?: boolean; style?: StyleProp<ViewStyle>;
+export function Button({ label, onPress, kind = "secondary", icon, busy, disabled, compact, style }: {
+  label: string; onPress(): void; kind?: "primary" | "secondary" | "danger" | "plain"; icon?: IconName; busy?: boolean; disabled?: boolean; compact?: boolean; style?: StyleProp<ViewStyle>;
 }) {
-  const { c } = useTheme();
+  const { c, dark } = useTheme();
   const off = Boolean(disabled || busy);
   /** Out of use it is grey like the rest, never see-through: it may float over content. */
   const idle = off && !busy;
   const ink = idle ? c.ink3 : kind === "primary" || kind === "danger" ? c.onInk : c.ink;
   const { animatedStyle, onPressIn, onPressOut } = usePressScale(0.97, off);
+  const secondaryBorder = dark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.06)";
   return (
     <Animated.View style={[style, animatedStyle]}>
       <Pressable
         accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: off, busy: Boolean(busy) }} disabled={off} onPress={onPress} onPressIn={onPressIn} onPressOut={onPressOut}
         style={({ pressed }) => ({
-          minHeight: 50, paddingHorizontal: space.l, paddingVertical: space.m, borderRadius: 16, borderCurve: "continuous", flexDirection: "row", gap: space.s, alignItems: "center", justifyContent: "center",
-          backgroundColor: kind === "plain" ? undefined : idle || kind === "secondary" ? c.fill : kind === "danger" ? c.danger : c.ink, opacity: pressed ? 0.84 : 1,
+          minHeight: compact ? 44 : 48,
+          paddingHorizontal: compact ? space.m + 2 : space.l,
+          paddingVertical: compact ? 10 : space.m,
+          borderRadius: compact ? 14 : 15,
+          borderCurve: "continuous",
+          borderWidth: kind === "secondary" && !idle ? HAIR : 0,
+          borderColor: secondaryBorder,
+          flexDirection: "row",
+          gap: 7,
+          alignItems: "center",
+          justifyContent: "center",
+          backgroundColor: kind === "plain" ? undefined : idle || kind === "secondary" ? c.fill : kind === "danger" ? c.danger : c.ink,
+          opacity: pressed ? 0.82 : 1,
         })}
       >
-        {busy ? <ActivityIndicator size="small" color={ink} /> : icon ? <Icon name={icon} size={19} color={ink} /> : null}
-        <Text style={[type.row, { color: ink, fontWeight: "600", flexShrink: 1, textAlign: "center" }]}>{label}</Text>
+        {busy ? <ActivityIndicator size="small" color={ink} /> : icon ? <Icon name={icon} size={compact ? 17 : 18} color={ink} weight={1.75} /> : null}
+        <Text numberOfLines={1} style={[type.row, { fontSize: compact ? 14.5 : 15.5, color: ink, fontWeight: "600", flexShrink: 1, textAlign: "center" }]}>{label}</Text>
       </Pressable>
     </Animated.View>
   );
@@ -274,24 +286,35 @@ export function OlderSkeleton() {
 }
 
 /** A state in place of content: what is so, and the one thing to do about it. */
-export function Empty({ icon, text, note, action }: { icon?: IconName; text: string; note?: string; action?: ReactNode }) {
-  const { c } = useTheme();
+export function Empty({ icon, text, note, meta, action }: { icon?: IconName; text: string; note?: string; meta?: ReactNode; action?: ReactNode }) {
+  const { c, dark } = useTheme();
   return (
-    <View accessibilityLiveRegion="polite" style={{ alignItems: "center", gap: space.l, paddingHorizontal: space.xxl, paddingVertical: space.xxl * 1.5 }}>
+    <View accessibilityLiveRegion="polite" style={{ alignItems: "center", gap: space.l, paddingHorizontal: space.xl, paddingVertical: space.xl }}>
       {icon ? (
         <Rise order={0}>
-          <View style={{ width: 64, height: 64, borderRadius: 20, borderCurve: "continuous", borderWidth: HAIR, borderColor: c.ink3, alignItems: "center", justifyContent: "center" }}>
-            <View style={{ width: 48, height: 48, borderRadius: 15, borderCurve: "continuous", backgroundColor: c.fill, alignItems: "center", justifyContent: "center" }}>
-              <Icon name={icon} size={24} color={c.ink2} weight={1.6} />
-            </View>
+          <View
+            style={{
+              width: 58,
+              height: 58,
+              borderRadius: 18,
+              borderCurve: "continuous",
+              backgroundColor: c.fill,
+              borderWidth: HAIR,
+              borderColor: dark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.06)",
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <Icon name={icon} size={24} color={c.ink2} weight={1.55} />
           </View>
         </Rise>
       ) : null}
-      <Rise order={1} style={{ alignItems: "center", gap: space.xs + 2, maxWidth: 300 }}>
-        <Text accessibilityRole="header" style={[type.lead, { color: c.ink, textAlign: "center" }]}>{text}</Text>
-        {note ? <Text style={[type.callout, { color: c.ink2, textAlign: "center" }]}>{note}</Text> : null}
+      <Rise order={1} style={{ alignItems: "center", gap: space.s, maxWidth: 300 }}>
+        <Text accessibilityRole="header" style={[type.lead, { fontSize: 18, lineHeight: 24, letterSpacing: -0.3, color: c.ink, textAlign: "center" }]}>{text}</Text>
+        {note ? <Text style={[type.callout, { lineHeight: 21, color: c.ink2, textAlign: "center" }]}>{note}</Text> : null}
+        {meta ? <View style={{ paddingTop: 2 }}>{meta}</View> : null}
       </Rise>
-      {action ? <Rise order={2} style={{ paddingTop: space.xs }}>{action}</Rise> : null}
+      {action ? <Rise order={2} style={{ width: "100%", maxWidth: 324, alignItems: "center", paddingTop: space.xs }}>{action}</Rise> : null}
     </View>
   );
 }

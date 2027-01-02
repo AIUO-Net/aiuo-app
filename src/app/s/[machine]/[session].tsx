@@ -2,7 +2,7 @@ import * as Clipboard from "expo-clipboard";
 import { feel } from "@/ui/feel";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Linking, View } from "react-native";
+import { Linking, Text, View } from "react-native";
 
 import { errorText, t } from "@/i18n";
 import { takeOver } from "@/lib/handoff";
@@ -12,14 +12,15 @@ import { remoteEntries } from "@/machines/entries";
 import type { MachineLink } from "@/machines/link";
 import type { RichMessage } from "@/machines/messages";
 import { links, machines } from "@/machines/registry";
+import { showEndpoint } from "@/machines/pairing";
 import { RemoteConversation, errorCode } from "@/machines/remote-conversation";
 import { checkRemoteSpeechAvailable, supportsRemoteSpeech, transcribeRemoteAudio } from "@/machines/speech";
 import { needsUser, type Machine } from "@/machines/types";
 import { makerOf } from "@/models/makers";
 import { LAN_TEMPORARY_PROJECT, type LanModelCatalog, type LanThinking } from "@/racp";
-import { space, useTheme } from "@/theme";
+import { space, type, useTheme } from "@/theme";
 import { Choice, Composer, Dock, LINE, type ComposerHandle, type ComposerSuggestion } from "@/ui/Composer";
-import { Button, Empty, GlassGroup, OlderSkeleton, Row, ThreadSkeleton } from "@/ui/controls";
+import { Button, Empty, GlassGroup, HAIR, OlderSkeleton, Row, ThreadSkeleton } from "@/ui/controls";
 import { Decision, canDecide } from "@/ui/Decision";
 import { Icon } from "@/ui/Icon";
 import { MediaProvider } from "@/ui/ImageViewer";
@@ -380,18 +381,48 @@ function Talk({ link, machine, sessionId }: { link: MachineLink; machine: Machin
       : null;
   const empty = phase === "loading" && !entries.length;
   const [waited] = useState(empty);
+  const primaryEndpoint = machine.endpoints[0] ? showEndpoint(machine.endpoints[0]) : "";
+  const extraEndpoints = Math.max(0, machine.endpoints.length - 1);
   const body = phase === "gone" ? <View style={{ flex: 1, paddingTop: top }}><Empty text={t("gone")} /></View> : empty && !online && status !== "connecting" ? (
-    <View style={{ flex: 1, justifyContent: "center" }}>
+    <View style={{ flex: 1, justifyContent: "center", paddingTop: top, paddingBottom: space.xxl * 2 }}>
       <Empty
         icon={needsUser(status) ? "warning" : "unplug"}
         text={troubleText(status, machine.name)}
         {...(status === "offline" ? { note: t("offlineHint") } : {})}
+        meta={status === "offline" && primaryEndpoint ? (
+          <ScalePressable
+            scaleTo={0.97}
+            accessibilityRole="button"
+            onPress={() => { feel.select(); router.push(`/machine/${encodeURIComponent(machine.id)}?address=1`); }}
+            style={({ pressed }) => ({
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 6,
+              paddingHorizontal: 10,
+              paddingVertical: 5,
+              borderRadius: 999,
+              backgroundColor: c.fill,
+              borderWidth: HAIR,
+              borderColor: c.line,
+              opacity: pressed ? 0.65 : 1,
+            })}
+          >
+            <Text numberOfLines={1} ellipsizeMode="middle" style={[type.codeSmall, { color: c.ink2, maxWidth: 210 }]}>
+              {primaryEndpoint}
+            </Text>
+            {extraEndpoints > 0 ? <Text style={[type.count, { color: c.ink3 }]}>{`+${extraEndpoints}`}</Text> : null}
+            <Icon name="next" size={12} color={c.ink3} />
+          </ScalePressable>
+        ) : undefined}
         action={status === "offline" ? (
-          <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: space.s }}>
-            <Button kind="primary" icon="retry" label={t("reconnect")} onPress={reconnectNow} />
-            <Button label={t("openSystemSettings")} onPress={() => void Linking.openSettings()} />
+          <View style={{ width: "100%", gap: 10 }}>
+            <Button compact kind="primary" icon="retry" label={t("reconnect")} onPress={reconnectNow} style={{ width: "100%" }} />
+            <View style={{ flexDirection: "row", gap: 10 }}>
+              <Button compact label={t("changeAddress")} onPress={() => router.push(`/machine/${encodeURIComponent(machine.id)}?address=1`)} style={{ flex: 1 }} />
+              <Button compact label={t("systemSettings")} onPress={() => void Linking.openSettings()} style={{ flex: 1 }} />
+            </View>
           </View>
-        ) : repair ? <Button label={repair.action} onPress={repair.onAction} /> : null}
+        ) : repair ? <Button compact kind="primary" label={repair.action} onPress={repair.onAction} style={{ width: "100%" }} /> : null}
       />
     </View>
   ) : (
