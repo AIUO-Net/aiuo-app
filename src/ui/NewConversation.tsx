@@ -32,7 +32,8 @@ import { space, useTheme } from "@/theme";
 
 import { Choice, Composer, Dock, LINE } from "./Composer";
 import { Button, Empty, Row, Search, Skeleton } from "./controls";
-import { ModelSheet } from "./ModelSheet";
+import { ModelSheet, useNewSessionModel } from "./ModelSheet";
+import type { RemoteModelOption } from "@/machines/remote-models";
 import { Places, troubleText } from "./Places";
 import { Bar, Body, Screen, column, underBars, useBarInset } from "./Screen";
 import { ServiceMark } from "./ServiceMark";
@@ -62,7 +63,7 @@ export function NewConversation({ on, initialProject, pane = false, focus = true
   const [projects, setProjects] = useState<{ machineId: string; items: LanProject[] } | null>(null);
   const [projectId, setProjectId] = useState<string | null>(null);
   const [remoteByMachine, setRemoteByMachine] = useState<
-    Record<string, { items: LanModelOption[]; defaultRef: ModelRef | null; selected: ModelRef | null }>
+    Record<string, { items: RemoteModelOption[]; defaultRef: ModelRef | null; selected: ModelRef | null }>
   >({});
   const [modelSheet, setModelSheet] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -120,6 +121,7 @@ export function NewConversation({ on, initialProject, pane = false, focus = true
   const text = query.trim().toLowerCase();
   const shown = lines?.filter(({ title, note }) => `${title} ${note ?? ""}`.toLowerCase().includes(text)) ?? [];
   const selected = phone ? usable && `${usable.providerId}\n${usable.modelId}` : projectId;
+  const { chosenModel, slider } = useNewSessionModel(place.id, activeRemoteOption);
   const ready = phone ? usable !== null : online && own !== null && projectId !== null;
   const makers = new Set(lines?.map(({ maker }) => maker)).size;
   const project = own?.find(({ id }) => id === projectId)?.label;
@@ -143,7 +145,7 @@ export function NewConversation({ on, initialProject, pane = false, focus = true
       const cur = prev[machineId];
       return cur ? { ...prev, [machineId]: { ...cur, selected: ref } } : prev;
     });
-    setModelSheet(false);
+    if (!findModelOption(remoteOptions, ref)?.thinking || sameModelRef(activeRemoteOption, ref)) setModelSheet(false);
   };
   const send = async (message: string): Promise<boolean> => {
     writeLastPlace(place.id);
@@ -153,8 +155,7 @@ export function NewConversation({ on, initialProject, pane = false, focus = true
       return true;
     }
     if (!link || !projectId) return false;
-    const chosenModel = activeRemoteOption ? { providerId: activeRemoteOption.providerId, modelId: activeRemoteOption.modelId } : null;
-    const scope = `${place.id}/${projectId}/${chosenModel?.providerId ?? ""}/${chosenModel?.modelId ?? ""}`;
+    const scope = JSON.stringify([place.id, projectId, chosenModel]);
     if (request.current?.scope !== scope) request.current = { scope, key: newId() };
     setCreating(true);
     try {
@@ -214,7 +215,9 @@ export function NewConversation({ on, initialProject, pane = false, focus = true
           selected={activeRemoteOption ? { providerId: activeRemoteOption.providerId, modelId: activeRemoteOption.modelId } : null}
           empty={t("err_MODEL_NOT_CONFIGURED")}
           onChoose={chooseRemoteModel}
-        />
+        >
+          {slider}
+        </ModelSheet>
       ) : null}
     </View>
   );

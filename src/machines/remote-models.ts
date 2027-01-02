@@ -2,6 +2,15 @@ import { createStore } from "@/lib/store";
 import type { ModelRef } from "@/models/types";
 import type { LanModelOption } from "@/racp";
 
+export type RemoteModelOption = LanModelOption & { thinking?: { levels: string[]; level: string } };
+
+function thinkingOptions(binding: { thinkingLevels?: readonly string[]; defaultThinkingLevel?: string | null }) {
+  const levels = [...new Set(["omit", ...(binding.thinkingLevels ?? [])])];
+  if (!levels.some(level => level !== "omit" && level !== "off")) return {};
+  const level = binding.defaultThinkingLevel ?? "omit";
+  return { thinking: { levels, level: levels.includes(level) ? level : "omit" } };
+}
+
 /** Per-machine revision counter bumped when providers or default-model settings change on that machine. */
 export const remoteModelsVersion = createStore<Readonly<Record<string, number>>>({});
 
@@ -18,7 +27,7 @@ export type RemoteProviderSummary = {
   hasSecret?: boolean;
   hasOauth?: boolean;
   defaultModelId?: string;
-  models?: ReadonlyArray<{ id?: string; alias?: string }>;
+  models?: ReadonlyArray<{ id?: string; alias?: string; thinkingLevels?: readonly string[]; defaultThinkingLevel?: string | null }>;
 };
 
 export type RemoteModelSettings = {
@@ -69,7 +78,7 @@ export function findModelOption<T extends Pick<LanModelOption, "providerId" | "m
 export function resolveRemoteModels(
   providers: readonly RemoteProviderSummary[] | null | undefined,
   settings?: RemoteModelSettings | null,
-): { items: LanModelOption[]; defaultRef: ModelRef | null } {
+): { items: RemoteModelOption[]; defaultRef: ModelRef | null } {
   const imageBindings = [
     ...(settings?.imageGenerationModels ?? []),
     ...(settings?.imageGeneration ? [settings.imageGeneration] : []),
@@ -79,14 +88,14 @@ export function resolveRemoteModels(
     IMAGE_ONLY_MODEL_ID.test(modelId.trim()) &&
     imageBindings.some((b) => b.providerId === providerId && modelWireIdsEqual(b.modelId, modelId));
 
-  const items: LanModelOption[] = [];
+  const items: RemoteModelOption[] = [];
   for (const provider of providers ?? []) {
     if (!provider.enabled) continue;
     if (provider.authKind !== "none" && !provider.hasSecret && !provider.hasOauth) continue;
     if (provider.id.startsWith("ext:")) continue;
 
     const configured = (provider.models ?? [])
-      .map((binding) => ({ id: binding?.id?.trim() ?? "", alias: binding?.alias?.trim() ?? "" }))
+      .map((binding) => ({ id: binding?.id?.trim() ?? "", alias: binding?.alias?.trim() ?? "", ...thinkingOptions(binding) }))
       .filter((binding) => binding.id.length > 0);
     const legacyId = provider.defaultModelId?.trim() ?? "";
     const candidates = configured.length > 0
@@ -106,6 +115,7 @@ export function resolveRemoteModels(
         modelId: candidate.id,
         label: candidate.alias || candidate.id,
         providerLabel: provider.name,
+        ...("thinking" in candidate && candidate.thinking ? { thinking: candidate.thinking } : {}),
       });
     }
   }

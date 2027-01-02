@@ -11,6 +11,20 @@ import {
 } from "@/machines/remote-models";
 
 describe("remote model catalog and per-machine defaults", () => {
+  it("keeps supported thinking levels and hides off-only controls for new sessions", () => {
+    const { items } = resolveRemoteModels([{
+      id: "p", name: "P", enabled: true, authKind: "none",
+      models: [
+        { id: "a", thinkingLevels: ["off", "high", "max"], defaultThinkingLevel: "high" },
+        { id: "b", thinkingLevels: ["off"] },
+        { id: "c", thinkingLevels: ["low"], defaultThinkingLevel: "high" },
+      ],
+    }]);
+    expect(items[0]?.thinking).toEqual({ levels: ["omit", "off", "high", "max"], level: "high" });
+    expect(items[1]?.thinking).toBeUndefined();
+    expect(items[2]?.thinking).toEqual({ levels: ["omit", "low"], level: "omit" });
+  });
+
   it("resolves distinct model catalogs and defaults independently for different machines", () => {
     const machineAProviders: RemoteProviderSummary[] = [
       {

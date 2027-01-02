@@ -119,8 +119,11 @@ export class MachineLink {
    * `aiuo-host` lists projects under ids its own `session/create` refuses, so a
    * refused one is asked for again by its folder.
    */
-  async createSession(projectId: string | null, idempotencyKey: string, model?: { providerId: string; modelId: string } | null): Promise<string> {
-    const modelParams = model ? { providerId: model.providerId, modelId: model.modelId } : {};
+  async createSession(projectId: string | null, idempotencyKey: string, model?: { providerId: string; modelId: string; thinkingLevel?: string } | null): Promise<string> {
+    const modelParams = model ? {
+      providerId: model.providerId, modelId: model.modelId,
+      ...(model.thinkingLevel ? { thinkingLevel: model.thinkingLevel } : {}),
+    } : {};
     const create = async (id: string | null, key: string) =>
       (await this.call("session/create", { ...(id ? { projectId: id } : {}), ...modelParams }, { idempotencyKey: key })).session.id;
     try {

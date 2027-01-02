@@ -27,7 +27,19 @@ type Selected = { providerId: string; modelId: string } | null;
 /** Matches PI-Desktop: reasoning levels display their canonical names (`omit`, `off`, `low`, `medium`, `high`, `xhigh`, `max`). */
 export const levelName = (level: string): string => level;
 
-export const UNSAID = "omit";
+export function useNewSessionModel(machine: string, option: import("@/machines/remote-models").RemoteModelOption | null) {
+  const [pick, setPick] = useState<{ key: string; level: string } | null>(null);
+  const key = JSON.stringify([machine, option?.providerId, option?.modelId]);
+  const thinking = option?.thinking;
+  const level = pick?.key === key && thinking?.levels.includes(pick.level) ? pick.level : undefined;
+  return {
+    chosenModel: option ? {
+      providerId: option.providerId, modelId: option.modelId,
+      ...(level ? { thinkingLevel: level } : {}),
+    } : null,
+    slider: thinking ? <Levels key={key} levels={thinking.levels} value={level ?? thinking.level} onChange={(level) => setPick({ key, level })} /> : null,
+  };
+}
 
 /**
  * Segmented reasoning slider, 1:1 with PI-Desktop `ThinkingLevelSlider`:

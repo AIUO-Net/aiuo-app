@@ -34,7 +34,8 @@ import { Choice, Composer, LINE } from "./Composer";
 import { Button, Empty, Row, Search, Skeleton } from "./controls";
 import { GlassPanel } from "./Glass";
 import { Icon } from "./Icon";
-import { ModelSheet } from "./ModelSheet";
+import { ModelSheet, useNewSessionModel } from "./ModelSheet";
+import type { RemoteModelOption } from "@/machines/remote-models";
 import { RotatingChevron, ScalePressable } from "./motion";
 import { Places, troubleText } from "./Places";
 import { ServiceMark } from "./ServiceMark";
@@ -69,7 +70,7 @@ export function useQuickCompose({
   const [projectsError, setProjectsError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [remoteByMachine, setRemoteByMachine] = useState<
-    Record<string, { items: LanModelOption[]; defaultRef: ModelRef | null; selected: ModelRef | null }>
+    Record<string, { items: RemoteModelOption[]; defaultRef: ModelRef | null; selected: ModelRef | null }>
   >({});
   const [localModel, setLocalModel] = useState<ModelRef | null>(defaultModel);
   const [creating, setCreating] = useState(false);
@@ -135,6 +136,7 @@ export function useQuickCompose({
     ?? remoteOptions?.[0]
     ?? null;
 
+  const { chosenModel, slider } = useNewSessionModel(place.id, activeRemoteOption);
   const ready = phone ? usableLocalModel !== null : online && Boolean(link);
   const placeholder = phone
     ? t("askHint")
@@ -161,8 +163,7 @@ export function useQuickCompose({
       return true;
     }
     if (!link || !online || !projectId) return false;
-    const chosenModel = activeRemoteOption ? { providerId: activeRemoteOption.providerId, modelId: activeRemoteOption.modelId } : null;
-    const reqScope = `${place.id}/${projectId}/${chosenModel?.providerId ?? ""}/${chosenModel?.modelId ?? ""}`;
+    const reqScope = JSON.stringify([place.id, projectId, chosenModel]);
     if (request.current?.scope !== reqScope) request.current = { scope: reqScope, key: newId() };
     setCreating(true);
     try {
@@ -192,6 +193,7 @@ export function useQuickCompose({
     usableLocalModel,
     remoteOptions,
     activeRemoteOption,
+    slider,
     ready,
     creating,
     active,
@@ -227,7 +229,7 @@ export function useQuickCompose({
         const cur = prev[machineId];
         return cur ? { ...prev, [machineId]: { ...cur, selected: ref } } : prev;
       });
-      setSheet(null);
+      if (!findModelOption(remoteOptions, ref)?.thinking || sameModelRef(activeRemoteOption, ref)) setSheet(null);
     },
     send,
   };
@@ -395,7 +397,9 @@ export function QuickComposeSheets({ state }: { state: QuickComposeState }) {
           if (phone) chooseLocalModel({ providerId: option.providerId, modelId: option.modelId });
           else chooseRemoteModel(option);
         }}
-      />
+      >
+        {state.slider}
+      </ModelSheet>
     </>
   );
 }

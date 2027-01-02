@@ -1,6 +1,6 @@
 import { readJson, writeJson } from "@/lib/storage";
 import type { ModelRef } from "@/models/types";
-import type { LanModelOption, LanProject } from "@/racp";
+import type { LanProject } from "@/racp";
 
 import type { MachineLink } from "./link";
 import {
@@ -56,7 +56,7 @@ export async function fetchAllProjects(link: MachineLink): Promise<LanProject[]>
 export async function fetchRemoteModels(
   link: MachineLink,
   knownSettings?: RemoteModelSettings | null,
-): Promise<{ items: LanModelOption[]; defaultRef: ModelRef | null }> {
+): Promise<ReturnType<typeof resolveRemoteModels>> {
   if (!link.supports("provider/list")) return { items: [], defaultRef: null };
   const [listRes, settingsRes] = await Promise.all([
     link.call("provider/list", {}),
