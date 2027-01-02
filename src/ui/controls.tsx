@@ -1,5 +1,5 @@
 import { feel } from "./feel";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, use, useEffect, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, Platform, Pressable, StyleSheet, Switch, Text, TextInput, View, type StyleProp, type TextInputInstance, type TextInputProps, type ViewStyle } from "react-native";
 import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
 
@@ -85,12 +85,15 @@ export function Button({ label, onPress, kind = "secondary", icon, busy, disable
   );
 }
 
+const Inset = createContext(false);
+
 /** A line of a list. It reaches across its page or sheet; a hairline is all that separates it from the next. */
 export function Row({ title, note, icon, mark, right, onPress, selected, last, danger, label, more, role = "button" }: {
   title: string; note?: string | null; icon?: IconName; /** In place of the icon. */ mark?: ReactNode; right?: ReactNode; onPress?(): void; selected?: boolean; last?: boolean; danger?: boolean; label?: string;
   /** It opens a page of its own. */ more?: boolean; role?: "button" | "radio" | "checkbox";
 }) {
-  const { c } = useTheme();
+  const { c, dark } = useTheme();
+  const inCard = use(Inset);
   const still = useReducedMotion();
   const lit = useSharedValue(0);
   const wash = useAnimatedStyle(() => ({ opacity: lit.value }));
@@ -98,19 +101,21 @@ export function Row({ title, note, icon, mark, right, onPress, selected, last, d
   const press = (down: boolean) => {
     lit.value = still ? (down ? 1 : 0) : withTiming(down ? 1 : 0, { duration: down ? DURATION.instant : DURATION.base, easing: CRISP_EASE });
   };
-  const lead = mark ?? (icon ? <Icon name={icon} size={21} color={danger ? c.danger : c.ink} /> : null);
+  const lead = mark ?? (icon ? <Icon name={icon} size={inCard ? 19 : 21} color={danger ? c.danger : inCard ? c.ink2 : c.ink} weight={inCard ? 1.65 : 1.75} /> : null);
+  const padX = inCard ? space.l : space.xl;
+  const divider = inCard ? (dark ? "rgba(255,255,255,0.07)" : "rgba(0,0,0,0.055)") : c.line;
   const body = (
-    <View style={{ flexDirection: "row", alignItems: "stretch", gap: space.l, paddingLeft: space.xl }}>
-      {onPress ? <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: c.fill }, wash]} /> : null}
-      {lead ? <View style={{ width: 24, alignItems: "center", justifyContent: "center" }}>{lead}</View> : null}
-      <View style={{ flex: 1, minHeight: 54, flexDirection: "row", alignItems: "center", gap: space.m, paddingVertical: space.s + 2, paddingRight: space.xl, borderBottomWidth: last ? 0 : HAIR, borderBottomColor: c.line }}>
+    <View style={{ flexDirection: "row", alignItems: "stretch", gap: inCard ? space.m + 2 : space.l, paddingLeft: padX }}>
+      {onPress ? <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: inCard ? c.pressed : c.fill }, wash]} /> : null}
+      {lead ? <View style={{ width: inCard ? 22 : 24, alignItems: "center", justifyContent: "center" }}>{lead}</View> : null}
+      <View style={{ flex: 1, minHeight: inCard ? 52 : 54, flexDirection: "row", alignItems: "center", gap: space.m, paddingVertical: space.s + 2, paddingRight: padX, borderBottomWidth: last ? 0 : HAIR, borderBottomColor: divider }}>
         <View style={{ flex: 1, gap: 2 }}>
-          <Text numberOfLines={2} style={[type.row, { color: danger ? c.danger : c.ink }]}>{title}</Text>
+          <Text numberOfLines={2} style={[type.row, { fontSize: inCard ? 15.5 : 16, color: danger ? c.danger : c.ink }]}>{title}</Text>
           {note ? <Text numberOfLines={2} style={[type.note, { color: c.ink2 }]}>{note}</Text> : null}
         </View>
         {right}
-        {selected ? <Icon name="check" size={20} color={c.ink} weight={2.2} /> : null}
-        {more ? <Icon name="next" size={17} color={c.ink3} /> : null}
+        {selected ? <Icon name="check" size={19} color={c.ink} weight={2.2} /> : null}
+        {more ? <View style={{ opacity: 0.6 }}><Icon name="next" size={15} color={c.ink3} weight={1.65} /></View> : null}
       </View>
     </View>
   );
@@ -134,6 +139,38 @@ export function Group({ title, children, action }: { title?: string; children: R
         </View>
       ) : null}
       {children}
+    </View>
+  );
+}
+
+/** Softly grouped inset card section for dense settings, consoles, and storage pages. */
+export function InsetGroup({ title, note, children, action }: { title?: string; note?: string; children: ReactNode; action?: ReactNode }) {
+  const { c, dark } = useTheme();
+  const cardBorder = dark ? "rgba(255,255,255,0.07)" : "rgba(0,0,0,0.055)";
+  return (
+    <View style={{ gap: 6 }}>
+      {title || action ? (
+        <View style={{ flexDirection: "row", alignItems: "center", minHeight: 28, paddingLeft: space.xl, paddingRight: space.l }}>
+          {title ? <Text accessibilityRole="header" style={[type.caption, { fontSize: 12.5, fontWeight: "600", color: c.ink3, letterSpacing: 0.1, flex: 1 }]}>{title}</Text> : <View style={{ flex: 1 }} />}
+          {action}
+        </View>
+      ) : null}
+      <View
+        style={{
+          marginHorizontal: space.l,
+          borderRadius: 18,
+          borderCurve: "continuous",
+          backgroundColor: dark ? c.fill : c.rail,
+          borderWidth: HAIR,
+          borderColor: cardBorder,
+          overflow: "hidden",
+        }}
+      >
+        <Inset value>{children}</Inset>
+      </View>
+      {note ? (
+        <Text style={[type.note, { color: c.ink3, paddingHorizontal: space.xl, paddingTop: 2, lineHeight: 19 }]}>{note}</Text>
+      ) : null}
     </View>
   );
 }
@@ -180,13 +217,14 @@ export function Search({ value, onChange, placeholder, autoFocus, onGlass }: { v
 /** Two or three words to choose between, side by side. */
 export function Segmented<T extends string>({ label, options, value, onChange }: { label: string; options: ReadonlyArray<{ value: T; label: string }>; value: T; onChange(value: T): void }) {
   const { c, dark } = useTheme();
+  const inCard = use(Inset);
   const still = useReducedMotion();
   const [width, setWidth] = useState(0);
   const step = (width - 6) / options.length;
   const at = Math.max(0, options.findIndex((option) => option.value === value));
   const thumb = useAnimatedStyle(() => ({ transform: [{ translateX: still ? at * step : withSpring(at * step, SLIDE_SPRING) }] }));
   return (
-    <View accessibilityRole="radiogroup" accessibilityLabel={label} onLayout={({ nativeEvent }) => setWidth(nativeEvent.layout.width)} style={{ flexDirection: "row", padding: 3, borderRadius: radius.m + 1, borderCurve: "continuous", backgroundColor: c.fill }}>
+    <View accessibilityRole="radiogroup" accessibilityLabel={label} onLayout={({ nativeEvent }) => setWidth(nativeEvent.layout.width)} style={{ flexDirection: "row", padding: 3, borderRadius: radius.m + 1, borderCurve: "continuous", backgroundColor: inCard ? (dark ? c.plate : c.pressed) : c.fill }}>
       {width ? <Animated.View style={[{ position: "absolute", left: 3, top: 3, bottom: 3, width: step, borderRadius: radius.m - 2, borderCurve: "continuous", backgroundColor: dark ? c.pressed : c.surface, boxShadow: "0 1px 3px rgba(0,0,0,0.12)" }, thumb]} /> : null}
       {options.map((option) => {
         const picked = option.value === value;

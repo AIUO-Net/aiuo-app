@@ -23,7 +23,7 @@ import { errorCode } from "@/machines/remote-conversation";
 import { needsUser, type LinkStatus, type Machine } from "@/machines/types";
 import { deviceAccessLevel, type LanModelOption } from "@/racp";
 import { mono, space, type, useTheme } from "@/theme";
-import { Button, Empty, Field, Group, HAIR, IconButton, Row, RowAction, Segmented, Tag, Toggle } from "@/ui/controls";
+import { Button, Empty, Field, HAIR, IconButton, InsetGroup, LinkState, Row, RowAction, Segmented, Tag, Toggle } from "@/ui/controls";
 import { CapabilitiesTab } from "@/ui/desktop/CapabilitiesTab";
 import { ProjectsTab } from "@/ui/desktop/ProjectsTab";
 import { SystemTab } from "@/ui/desktop/SystemTab";
@@ -73,39 +73,41 @@ function Addresses({
 
   return (
     <View style={{ gap: space.m }}>
-      <Text style={[type.note, { color: c.ink2, paddingHorizontal: space.xl }]}>{t("addressesHint")}</Text>
+      <Text style={[type.note, { color: c.ink2, paddingHorizontal: space.xl, lineHeight: 19 }]}>{t("addressesHint")}</Text>
       <ScrollView keyboardShouldPersistTaps="handled" style={{ maxHeight: 240 }}>
-        {endpoints.map((url, index) => {
-          const isPrimary = index === 0;
-          const isPublic = /^wss:\/\//i.test(url);
-          const note = isPrimary
-            ? (online ? t("addressActive") : t("addressPrimary"))
-            : t("addressBackup");
-          return (
-            <Row
-              key={url}
-              role="radio"
-              icon={isPublic ? "globe" : "server"}
-              title={showEndpoint(url)}
-              note={note}
-              selected={isPrimary}
-              last={index === endpoints.length - 1}
-              onPress={isPrimary ? undefined : () => { feel.select(); onSelect(url); }}
-              right={endpoints.length > 1 ? (
-                <IconButton
-                  name="remove"
-                  label={t("removeAddress")}
-                  size={17}
-                  box={36}
-                  color={c.danger}
-                  onPress={() => { feel.warn(); onRemove(url); }}
-                />
-              ) : null}
-            />
-          );
-        })}
+        <InsetGroup>
+          {endpoints.map((url, index) => {
+            const isPrimary = index === 0;
+            const isPublic = /^wss:\/\//i.test(url);
+            const note = isPrimary
+              ? (online ? t("addressActive") : t("addressPrimary"))
+              : t("addressBackup");
+            return (
+              <Row
+                key={url}
+                role="radio"
+                icon={isPublic ? "globe" : "server"}
+                title={showEndpoint(url)}
+                note={note}
+                selected={isPrimary}
+                last={index === endpoints.length - 1}
+                onPress={isPrimary ? undefined : () => { feel.select(); onSelect(url); }}
+                right={endpoints.length > 1 ? (
+                  <IconButton
+                    name="remove"
+                    label={t("removeAddress")}
+                    size={17}
+                    box={36}
+                    color={c.danger}
+                    onPress={() => { feel.warn(); onRemove(url); }}
+                  />
+                ) : null}
+              />
+            );
+          })}
+        </InsetGroup>
       </ScrollView>
-      <View style={{ paddingHorizontal: space.xl, paddingTop: space.xs, gap: space.m, borderTopWidth: HAIR, borderTopColor: c.line }}>
+      <View style={{ paddingHorizontal: space.xl, paddingTop: space.s, gap: space.m }}>
         <Field
           titled
           label={t("addAddress")}
@@ -119,7 +121,7 @@ function Addresses({
           onChangeText={(next) => { setText(next); setWrong(false); }}
           onSubmitEditing={add}
         />
-        <Button kind="primary" icon="plus" label={t("addAndConnect")} disabled={!text.trim()} onPress={add} />
+        <Button compact kind="primary" icon="plus" label={t("addAndConnect")} disabled={!text.trim()} onPress={add} />
       </View>
     </View>
   );
@@ -127,25 +129,45 @@ function Addresses({
 
 /** This phone, the computer and what is between them: one encrypted line while they talk, a broken one where they do not. */
 function Wire({ machine, status, compact = false }: { machine: Machine; status: LinkStatus; compact?: boolean }) {
-  const { c } = useTheme();
+  const { c, dark } = useTheme();
   const online = status === "online";
   const bad = needsUser(status);
   const ink = bad ? c.danger : online ? c.ink : c.ink3;
-  const box = compact ? 52 : 68;
+  const tone = online ? "online" : bad ? "needs" : "waiting";
+  const box = compact ? 50 : 62;
+  const softBorder = dark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.06)";
   const end = (icon: IconName, solid: boolean) => (
-    <View style={{ width: box, height: box, borderRadius: compact ? 16 : 21, borderCurve: "continuous", alignItems: "center", justifyContent: "center", backgroundColor: solid ? c.ink : c.fill }}>
-      <Icon name={icon} size={compact ? 24 : 30} color={solid ? c.onInk : c.ink} weight={1.5} />
+    <View
+      style={{
+        width: box,
+        height: box,
+        borderRadius: compact ? 15 : 19,
+        borderCurve: "continuous",
+        alignItems: "center",
+        justifyContent: "center",
+        backgroundColor: solid ? c.ink : c.fill,
+        borderWidth: solid ? 0 : HAIR,
+        borderColor: softBorder,
+      }}
+    >
+      <Icon name={icon} size={compact ? 22 : 27} color={solid ? c.onInk : c.ink} weight={1.55} />
     </View>
   );
   return (
-    <View accessible accessibilityLabel={joinLabel(machine.name, troubleText(status, machine.name))} style={{ flexDirection: "row", justifyContent: "center", paddingHorizontal: space.xxl, paddingVertical: compact ? space.m : space.xl }}>
-      {end("phone", false)}
-      <View style={{ flex: 1, maxWidth: 200, height: box, marginHorizontal: space.m, alignItems: "center", justifyContent: "center" }}>
-        <Svg width="100%" height={2} style={{ position: "absolute" }}><Line x1="0" y1="1" x2="100%" y2="1" stroke={ink} strokeWidth={1.5} strokeLinecap="round" {...(online ? {} : { strokeDasharray: "2 7" })} /></Svg>
-        <View style={{ paddingHorizontal: space.s, backgroundColor: c.plate }}><Icon name={online ? "lock" : bad ? "warning" : "unplug"} size={16} color={ink} /></View>
-        <Text numberOfLines={1} style={[type.note, { position: "absolute", top: compact ? 36 : 48, color: bad ? c.danger : c.ink2 }]}>{t(STATUS_COPY[status])}</Text>
+    <View accessible accessibilityLabel={joinLabel(machine.name, troubleText(status, machine.name))} style={{ alignItems: "center", gap: compact ? space.s : space.m, paddingHorizontal: space.xxl, paddingTop: compact ? space.m : space.xl, paddingBottom: space.xs }}>
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", width: "100%", maxWidth: 300 }}>
+        {end("phone", false)}
+        <View style={{ flex: 1, height: box, marginHorizontal: space.m, alignItems: "center", justifyContent: "center" }}>
+          <Svg width="100%" height={2} style={{ position: "absolute" }}><Line x1="0" y1="1" x2="100%" y2="1" stroke={ink} strokeWidth={1.5} strokeLinecap="round" {...(online ? {} : { strokeDasharray: "2 6" })} /></Svg>
+          <View style={{ width: 28, height: 28, borderRadius: 14, backgroundColor: c.plate, borderWidth: HAIR, borderColor: softBorder, alignItems: "center", justifyContent: "center" }}>
+            <Icon name={online ? "lock" : bad ? "warning" : "unplug"} size={14} color={ink} weight={1.65} />
+          </View>
+        </View>
+        {end(machine.kind, true)}
       </View>
-      {end(machine.kind, true)}
+      <View style={{ paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999, backgroundColor: c.fill, borderWidth: HAIR, borderColor: softBorder }}>
+        <LinkState tone={tone} label={t(STATUS_COPY[status])} />
+      </View>
     </View>
   );
 }
@@ -181,7 +203,7 @@ type DesktopSettingsSummary = {
 };
 
 function Details({ machine, link, first, initialTab }: { machine: Machine; link: MachineLink; first: "address" | null; initialTab?: TabId }) {
-  const { c } = useTheme();
+  const { c, dark } = useTheme();
   const router = useRouter();
   const leave = useLeave();
   const top = useBarInset();
@@ -325,11 +347,11 @@ function Details({ machine, link, first, initialTab }: { machine: Machine; link:
               height: TAB_BAR_H,
               backgroundColor: c.plate,
               borderBottomWidth: HAIR,
-              borderBottomColor: c.line,
+              borderBottomColor: dark ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.05)",
               justifyContent: "center",
             }}
           >
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[column, { flexDirection: "row", alignItems: "center", gap: space.s, paddingHorizontal: space.xl }]}>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[column, { flexDirection: "row", alignItems: "center", gap: space.s, paddingHorizontal: space.l }]}>
               {availableTabs.map((id) => {
                 const active = id === tab;
                 return (
@@ -340,15 +362,17 @@ function Details({ machine, link, first, initialTab }: { machine: Machine; link:
                     accessibilityState={{ selected: active }}
                     onPress={() => { feel.select(); setTab(id); }}
                     style={{
-                      height: 30,
-                      paddingHorizontal: 13,
-                      borderRadius: 15,
+                      height: 31,
+                      paddingHorizontal: 14,
+                      borderRadius: 15.5,
+                      borderWidth: active ? 0 : HAIR,
+                      borderColor: dark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.06)",
                       alignItems: "center",
                       justifyContent: "center",
                       backgroundColor: active ? c.ink : c.fill,
                     }}
                   >
-                    <Text style={[type.label, { color: active ? c.onInk : c.ink2 }]}>{tabLabel(id)}</Text>
+                    <Text style={[type.note, { fontWeight: active ? "600" : "500", color: active ? c.onInk : c.ink2 }]}>{tabLabel(id)}</Text>
                   </ScalePressable>
                 );
               })}
@@ -366,23 +390,30 @@ function Details({ machine, link, first, initialTab }: { machine: Machine; link:
             <Wire machine={machine} status={status} compact={online && (canSettings || canNotifs)} />
 
             {needsUser(status) ? (
-              <View style={{ paddingHorizontal: space.xl, gap: space.l }}>
-                <Text style={[type.body, { color: c.ink2, textAlign: "center", alignSelf: "center", maxWidth: 340 }]}>{troubleText(status, machine.name)}</Text>
-                {status === "outdated" ? null : <Button kind="primary" label={t("pairAgain")} onPress={() => router.push("/pair")} />}
+              <View style={{ alignItems: "center", paddingHorizontal: space.xl, gap: space.m }}>
+                <Text style={[type.callout, { color: c.ink2, textAlign: "center", maxWidth: 320, lineHeight: 21 }]}>{troubleText(status, machine.name)}</Text>
+                {status === "outdated" ? null : (
+                  <View style={{ width: "100%", maxWidth: 324 }}>
+                    <Button compact kind="primary" label={t("pairAgain")} onPress={() => router.push("/pair")} style={{ width: "100%" }} />
+                  </View>
+                )}
               </View>
             ) : status === "offline" ? (
-              <View style={{ paddingHorizontal: space.xl, gap: space.m }}>
-                <Text style={[type.callout, { color: c.ink2, textAlign: "center", alignSelf: "center", maxWidth: 320 }]}>{t("offlineHint")}</Text>
-                <View style={{ flexDirection: "row", gap: space.s }}>
-                  <Button kind="primary" icon="retry" label={t("reconnect")} onPress={() => { feel.select(); link.wake(); toast(t("reconnectingToast")); }} style={{ flex: 1 }} />
-                  <Button label={t("openSystemSettings")} onPress={() => void Linking.openSettings()} style={{ flex: 1 }} />
+              <View style={{ alignItems: "center", paddingHorizontal: space.xl, gap: space.m }}>
+                <Text style={[type.callout, { color: c.ink2, textAlign: "center", maxWidth: 310, lineHeight: 21 }]}>{t("offlineHint")}</Text>
+                <View style={{ width: "100%", maxWidth: 324, gap: 10 }}>
+                  <Button compact kind="primary" icon="retry" label={t("reconnect")} onPress={() => { feel.select(); link.wake(); toast(t("reconnectingToast")); }} style={{ width: "100%" }} />
+                  <View style={{ flexDirection: "row", gap: 10 }}>
+                    <Button compact label={t("changeAddress")} onPress={() => setSheet("address")} style={{ flex: 1 }} />
+                    <Button compact label={t("systemSettings")} onPress={() => void Linking.openSettings()} style={{ flex: 1 }} />
+                  </View>
                 </View>
               </View>
             ) : null}
 
             {canSettings && settings ? (
-              <Group title={t("desktopDefaults")}>
-                <View style={{ paddingHorizontal: space.xl, paddingBottom: space.m, gap: space.s }}>
+              <InsetGroup title={t("desktopDefaults")}>
+                <View style={{ paddingHorizontal: space.l, paddingTop: space.m, paddingBottom: space.m, gap: space.s, borderBottomWidth: HAIR, borderBottomColor: dark ? "rgba(255,255,255,0.07)" : "rgba(0,0,0,0.055)" }}>
                   <Text style={[type.note, { color: c.ink2 }]}>{t("defaultPermission")}</Text>
                   <Segmented
                     label={t("defaultPermission")}
@@ -407,11 +438,11 @@ function Details({ machine, link, first, initialTab }: { machine: Machine; link:
                   note={t("keepAwakeNote")}
                   right={<Toggle label={t("keepAwake")} value={Boolean(settings.keepAwakeWhileRunning)} onChange={(next) => void patchSettings({ keepAwakeWhileRunning: next })} />}
                 />
-              </Group>
+              </InsetGroup>
             ) : null}
 
             {canNotifs && notifs && notifs.items.length > 0 ? (
-              <Group
+              <InsetGroup
                 title={t("notifications")}
                 action={
                   <View style={{ flexDirection: "row", alignItems: "center", gap: space.s }}>
@@ -439,22 +470,27 @@ function Details({ machine, link, first, initialTab }: { machine: Machine; link:
                     onPress={() => router.push(`/s/${encodeURIComponent(machine.id)}/${encodeURIComponent(n.sessionId)}`)}
                   />
                 ))}
-              </Group>
+              </InsetGroup>
             ) : null}
 
-            <Group>
-              <Row title={t("machineName")} more onPress={() => setSheet("rename")} right={value(machine.name, true)} />
+            <InsetGroup>
+              <Row icon="rename" title={t("machineName")} more onPress={() => setSheet("rename")} right={value(machine.name, true)} />
               <Row
+                icon="globe"
                 title={t("address")}
                 note={machine.endpoints.length > 1 ? t("addressExtraCount", { count: machine.endpoints.length - 1 }) : null}
                 more
+                last={!roles.length && !version}
                 onPress={() => setSheet("address")}
                 right={value(address)}
               />
-              {roles.length ? <Row title={t("access")} right={<Access level={deviceAccessLevel(roles)} />} /> : null}
-              {version ? <Row title={t("version")} right={value(version)} /> : null}
-              <Row danger last title={t("removeMachine")} onPress={() => setSheet("remove")} />
-            </Group>
+              {roles.length ? <Row icon="shield" title={t("access")} last={!version} right={<Access level={deviceAccessLevel(roles)} />} /> : null}
+              {version ? <Row icon="desktop" title={t("version")} last right={value(version)} /> : null}
+            </InsetGroup>
+
+            <InsetGroup>
+              <Row icon="remove" danger last title={t("removeMachine")} onPress={() => setSheet("remove")} />
+            </InsetGroup>
           </ScrollView>
           </SoftEnter>
         ) : tab === "projects" ? (
@@ -485,7 +521,7 @@ function Details({ machine, link, first, initialTab }: { machine: Machine; link:
       />
       <RenameSheet open={sheet === "rename"} value={machine.name} onClose={close} onSave={(name) => updateMachine(machine.id, { name })} />
       <Confirm open={sheet === "remove"} title={t("removeMachine")} text={t(status === "online" ? "removeMachineBody" : "removeOffline")} action={t("remove")} onClose={close} onConfirm={() => { leave(); void removeMachine(machine.id); }} />
-      <Sheet open={sheet === "address"} title={t("changeAddress")} onClose={close} keepKeyboard tall={machine.endpoints.length > 2}>
+      <Sheet open={sheet === "address"} docked centered title={t("changeAddress")} onClose={close} keepKeyboard tall={machine.endpoints.length > 2}>
         <Addresses
           endpoints={machine.endpoints}
           online={online}

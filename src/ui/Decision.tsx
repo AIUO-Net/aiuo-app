@@ -32,8 +32,9 @@ const Writing = createContext<(field: ViewInstance | null) => void>(() => undefi
 type Action = { label: string; primary?: boolean; ready?: boolean; run(): Promise<void> };
 
 function Panel({ title, lead, note, badge, alarm, actions, children, online }: { title: string; /** Why, in the agent's own words. */ lead?: string; note?: string; badge?: string | null; /** What makes this one different from others of its kind. */ alarm?: string | null; actions: Action[]; children: ReactNode; online: boolean }) {
-  const { c } = useTheme();
+  const { c, dark } = useTheme();
   const { height } = useWindowDimensions();
+  const softBorder = dark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.06)";
   const [armed, setArmed] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   // A line above the buttons as long as there is more to read before deciding.
@@ -93,9 +94,9 @@ function Panel({ title, lead, note, badge, alarm, actions, children, online }: {
         onLayout={({ nativeEvent }) => { measure({ room: nativeEvent.layout.height }); reveal(); }} onContentSizeChange={(_, length) => measure({ length })} onScroll={scrolled} onScrollEndDrag={scrolled} onMomentumScrollEnd={scrolled}>
         <View ref={page} collapsable={false} style={{ paddingHorizontal: space.l, paddingBottom: space.xs, gap: space.m }}><Writing value={(next) => { field.current = next; setWriting(next !== null); reveal(); }}>{children}</Writing></View>
       </ScrollView>
-      <View style={{ display: alone ? "none" : "flex", flexDirection: "row", gap: space.s, paddingHorizontal: space.l, marginTop: more ? -space.m : 0, paddingTop: more ? space.m : 0, borderTopWidth: more ? HAIR : 0, borderTopColor: c.ink3 }}>
+      <View style={{ display: alone ? "none" : "flex", flexDirection: "row", gap: space.s, paddingHorizontal: space.l, marginTop: more ? -space.m : 0, paddingTop: more ? space.m : 0, borderTopWidth: more ? HAIR : 0, borderTopColor: softBorder }}>
         {actions.map((action) => (
-          <Button key={action.label} label={action.label} kind={action.primary ? "primary" : "secondary"} busy={busy === action.label} disabled={!armed || !online || busy !== null || action.ready === false} onPress={() => void run(action)} style={{ flex: action.primary ? 1.6 : 1 }} />
+          <Button key={action.label} compact label={action.label} kind={action.primary ? "primary" : "secondary"} busy={busy === action.label} disabled={!armed || !online || busy !== null || action.ready === false} onPress={() => void run(action)} style={{ flex: action.primary ? 1.5 : 1 }} />
         ))}
       </View>
     </View>
@@ -136,38 +137,42 @@ type Common = { talk: RemoteConversation; online: boolean };
 
 /** The change an edit makes, line by line. */
 function Diff({ before, after }: { before: string; after: string }) {
-  const { c } = useTheme();
+  const { c, dark } = useTheme();
+  const cardBorder = dark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.06)";
   const lines = diffLines(before, after);
   const added = lines.filter(({ kind }) => kind === "added").length;
   const removed = lines.filter(({ kind }) => kind === "removed").length;
   return (
-    <View style={{ borderRadius: radius.m, borderCurve: "continuous", overflow: "hidden", backgroundColor: c.fill }}>
-      <View accessible accessibilityLabel={`${t("added")} ${added}, ${t("removed")} ${removed}`} style={{ flexDirection: "row", alignItems: "center", gap: space.s, paddingHorizontal: space.m, paddingVertical: space.s, borderBottomWidth: HAIR, borderBottomColor: c.ink3 }}>
-        <Text style={[type.micro, { color: c.ink, fontFamily: mono, fontVariant: ["tabular-nums"] }]}>{`+${added}`}</Text>
-        <Text style={[type.micro, { color: c.danger, fontFamily: mono, fontVariant: ["tabular-nums"] }]}>{`−${removed}`}</Text>
-        <View style={{ flexDirection: "row", gap: 2, marginLeft: "auto" }}>
+    <View style={{ borderRadius: 14, borderCurve: "continuous", overflow: "hidden", backgroundColor: c.fill, borderWidth: HAIR, borderColor: cardBorder }}>
+      <View accessible accessibilityLabel={`${t("added")} ${added}, ${t("removed")} ${removed}`} style={{ flexDirection: "row", alignItems: "center", gap: space.s, paddingHorizontal: 14, height: 34, borderBottomWidth: HAIR, borderBottomColor: cardBorder }}>
+        <Text style={[type.count, { color: "#1B7F3A", fontFamily: mono, fontWeight: "600", fontVariant: ["tabular-nums"] }]}>{`+${added}`}</Text>
+        <Text style={[type.count, { color: c.danger, fontFamily: mono, fontWeight: "600", fontVariant: ["tabular-nums"] }]}>{`−${removed}`}</Text>
+        <View style={{ flexDirection: "row", gap: 3, marginLeft: "auto" }}>
           {Array.from({ length: 5 }, (_, slot) => {
             const total = added + removed || 1;
             const greens = Math.round((added / total) * 5);
-            return <View key={slot} style={{ width: 7, height: 7, borderRadius: 2, backgroundColor: slot < greens ? c.added : c.dangerWash, borderWidth: HAIR, borderColor: c.ink3 }} />;
+            return <View key={slot} style={{ width: 6, height: 6, borderRadius: 2, backgroundColor: slot < greens ? "#1B7F3A" : c.danger, opacity: 0.72 }} />;
           })}
         </View>
       </View>
-      <View style={{ paddingVertical: space.xs }}>
-        {lines.map(({ kind, text }, index) => (
-          <View key={index} style={{ flexDirection: "row", paddingRight: space.m, backgroundColor: kind === "removed" ? c.dangerWash : kind === "added" ? c.added : undefined }}>
-            <View style={{ width: 3, backgroundColor: kind === "removed" ? c.danger : kind === "added" ? c.ink2 : "transparent", opacity: kind === "same" ? 0 : 0.6 }} />
-            <Text accessibilityLabel={kind === "same" ? "" : t(kind)} style={[type.code, { width: 22, textAlign: "center", color: kind === "removed" ? c.danger : c.ink2 }]}>{kind === "removed" ? "−" : kind === "added" ? "+" : " "}</Text>
-            <Text selectable style={[type.code, { flex: 1, fontFamily: mono, color: kind === "same" ? c.ink2 : c.ink, textDecorationLine: kind === "removed" ? "line-through" : "none", textDecorationColor: c.danger }]}>{text || " "}</Text>
-          </View>
-        ))}
-      </View>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} nestedScrollEnabled>
+        <View style={{ paddingVertical: space.xs + 2, minWidth: "100%" }}>
+          {lines.map(({ kind, text }, index) => (
+            <View key={index} style={{ flexDirection: "row", paddingRight: 14, paddingVertical: 1, backgroundColor: kind === "removed" ? c.dangerWash : kind === "added" ? c.added : undefined }}>
+              <View style={{ width: 3, backgroundColor: kind === "removed" ? c.danger : kind === "added" ? "#1B7F3A" : "transparent", opacity: kind === "same" ? 0 : 0.75 }} />
+              <Text accessibilityLabel={kind === "same" ? "" : t(kind)} style={[type.codeSmall, { width: 22, textAlign: "center", color: kind === "removed" ? c.danger : kind === "added" ? "#1B7F3A" : c.ink3 }]}>{kind === "removed" ? "−" : kind === "added" ? "+" : " "}</Text>
+              <Text selectable style={[type.codeSmall, { fontFamily: mono, lineHeight: 19, color: kind === "same" ? c.ink2 : c.ink }]}>{text || " "}</Text>
+            </View>
+          ))}
+        </View>
+      </ScrollView>
     </View>
   );
 }
 
 function ToolPanel({ talk, online, request }: Common & { request: LanToolApproval }) {
-  const { c } = useTheme();
+  const { c, dark } = useTheme();
+  const cardBorder = dark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.06)";
   const { requestId, toolName, reason, risk, agentName, details, more } = request;
   const known = Object.hasOwn(REASONS, reason) ? REASONS[reason] : undefined;
   // Why it wants to, in its own words, is for reading; the rest is what will happen.
@@ -187,9 +192,15 @@ function ToolPanel({ talk, online, request }: Common & { request: LanToolApprova
       {plain.map(({ name, text }) => {
         const key = `arg_${name}`;
         return (
-          <View key={name} style={{ gap: space.xs }}>
-            {plain.length > 1 ? <Text style={[type.note, { color: c.ink2 }]}>{has(key) ? t(key) : name}</Text> : null}
-            <Text selectable style={[type.code, { fontFamily: mono, color: c.ink, backgroundColor: c.fill, borderRadius: radius.m, paddingHorizontal: space.m, paddingVertical: space.m, overflow: "hidden" }]}>{text}</Text>
+          <View key={name} style={{ borderRadius: 14, borderCurve: "continuous", backgroundColor: c.fill, borderWidth: HAIR, borderColor: cardBorder, overflow: "hidden" }}>
+            {plain.length > 1 ? (
+              <View style={{ paddingHorizontal: 14, height: 32, justifyContent: "center", borderBottomWidth: HAIR, borderBottomColor: cardBorder }}>
+                <Text style={[type.micro, { color: c.ink3, fontWeight: "500" }]}>{has(key) ? t(key) : name}</Text>
+              </View>
+            ) : null}
+            <View style={{ paddingHorizontal: 14, paddingVertical: 12 }}>
+              <Text selectable style={[type.codeSmall, { fontFamily: mono, lineHeight: 19, color: c.ink }]}>{text}</Text>
+            </View>
           </View>
         );
       })}

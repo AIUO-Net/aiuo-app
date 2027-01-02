@@ -17,7 +17,7 @@ import { addMachine, machines, updateMachine } from "@/machines/registry";
 import { MACHINE_KINDS, type MachineKind } from "@/machines/types";
 import type { NativePairing } from "@/racp";
 import { radius, space, type, useTheme } from "@/theme";
-import { Button, Field, GlassButton } from "@/ui/controls";
+import { Button, Field, GlassButton, HAIR } from "@/ui/controls";
 import { GlassPanel } from "@/ui/Glass";
 import { Guide } from "@/ui/Guide";
 import { Icon } from "@/ui/Icon";
@@ -55,24 +55,38 @@ function Finder({ width, height, size, top }: { width: number; height: number; s
 }
 
 function Naming({ id, onDone }: { id: string; onDone(): void }) {
-  const { c } = useTheme();
+  const { c, dark } = useTheme();
   const insets = useSafeAreaInsets();
   const [kind, setKind] = useState<MachineKind>("laptop");
   const [name, setName] = useState<string | null>(null);
   const shown = name ?? t(`kind_${kind}`);
+  const cardBorder = dark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.06)";
   const done = () => { updateMachine(id, { kind, name: shown.trim() || t(`kind_${kind}`) }); onDone(); };
   return (
     <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ flexGrow: 1, width: "100%", maxWidth: 520, alignSelf: "center", paddingHorizontal: space.xl, paddingTop: insets.top + space.xxl, paddingBottom: Math.max(insets.bottom, space.xl), gap: space.xl }}>
         <Text accessibilityRole="header" style={[type.hero, { color: c.ink }]}>{t("nameMachine")}</Text>
-        <View accessibilityRole="radiogroup" style={{ flexDirection: "row", gap: space.s }}>
+        <View accessibilityRole="radiogroup" style={{ flexDirection: "row", flexWrap: "wrap", gap: space.s + 2 }}>
           {MACHINE_KINDS.map((value) => {
             const picked = value === kind;
             return (
               <Pressable key={value} accessibilityRole="radio" accessibilityState={{ checked: picked }} accessibilityLabel={t(`kind_${value}`)} onPress={() => { setKind(value); feel.select(); }}
-                style={({ pressed }) => ({ flex: 1, minHeight: 104, borderRadius: radius.l, borderCurve: "continuous", alignItems: "center", justifyContent: "center", gap: space.s + 2, backgroundColor: picked ? c.ink : pressed ? c.pressed : c.fill })}>
-                <Icon name={value} size={34} color={picked ? c.onInk : c.ink} weight={1.4} />
-                <Text numberOfLines={1} adjustsFontSizeToFit style={[type.note, { color: picked ? c.onInk : c.ink2, fontWeight: "600" }]}>{t(`kind_${value}`)}</Text>
+                style={({ pressed }) => ({
+                  width: "48%",
+                  flexGrow: 1,
+                  minHeight: 88,
+                  paddingHorizontal: space.m,
+                  borderRadius: 18,
+                  borderCurve: "continuous",
+                  borderWidth: picked ? 0 : HAIR,
+                  borderColor: cardBorder,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: space.s,
+                  backgroundColor: picked ? c.ink : pressed ? c.pressed : c.fill,
+                })}>
+                <Icon name={value} size={28} color={picked ? c.onInk : c.ink2} weight={1.5} />
+                <Text numberOfLines={1} style={[type.callout, { color: picked ? c.onInk : c.ink, fontWeight: "600" }]}>{t(`kind_${value}`)}</Text>
               </Pressable>
             );
           })}
@@ -92,7 +106,8 @@ export default function PairScreen() {
 }
 
 function Pair({ link }: { link: string | undefined }) {
-  const { c } = useTheme();
+  const { c, dark } = useTheme();
+  const cardBorder = dark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.06)";
   const insets = useSafeAreaInsets();
   const rest = useRest();
   const window = useWindowDimensions();
@@ -164,12 +179,21 @@ function Pair({ link }: { link: string | undefined }) {
   if (phase.kind === "confirm") {
     return (
       <Screen bar={<Bar close title="" leave={leave} />}>
-        <View style={[column, { flex: 1, maxWidth: 520, padding: space.xl, gap: space.m, justifyContent: "center" }]}>
-          <Text accessibilityRole="header" style={[type.hero, { color: c.ink }]}>{t("confirmTitle")}</Text>
-          <Text selectable style={[type.code, { alignSelf: "flex-start", color: c.ink, fontSize: 16, lineHeight: 24, paddingHorizontal: space.m, paddingVertical: space.s, borderRadius: radius.m, overflow: "hidden", backgroundColor: c.fill }]}>{addressOf(phase.pairing)}</Text>
-          <Text style={[type.body, { color: c.ink2 }]}>{t("confirmBody")}</Text>
+        <View style={[column, { flex: 1, maxWidth: 480, paddingHorizontal: space.xl, gap: space.l, justifyContent: "center", alignItems: "center" }]}>
+          <View style={{ width: 60, height: 60, borderRadius: 18, borderCurve: "continuous", backgroundColor: c.fill, borderWidth: HAIR, borderColor: cardBorder, alignItems: "center", justifyContent: "center" }}>
+            <Icon name="laptop" size={26} color={c.ink2} weight={1.55} />
+          </View>
+          <View style={{ alignItems: "center", gap: space.s }}>
+            <Text accessibilityRole="header" style={[type.title, { color: c.ink, textAlign: "center" }]}>{t("confirmTitle")}</Text>
+            <View style={{ paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, backgroundColor: c.fill, borderWidth: HAIR, borderColor: cardBorder }}>
+              <Text selectable style={[type.codeSmall, { color: c.ink }]}>{addressOf(phase.pairing)}</Text>
+            </View>
+            <Text style={[type.callout, { color: c.ink2, textAlign: "center", maxWidth: 320, lineHeight: 21, paddingTop: 4 }]}>{t("confirmBody")}</Text>
+          </View>
         </View>
-        <View style={[column, { maxWidth: 520, paddingHorizontal: space.xl, paddingBottom: Math.max(insets.bottom, space.xl) }]}><Button kind="primary" label={t(phase.busy ? "pairing" : "connect")} busy={phase.busy ?? false} onPress={() => void pair(phase.pairing)} /></View>
+        <View style={[column, { maxWidth: 480, paddingHorizontal: space.xl, paddingBottom: Math.max(insets.bottom, space.xl) }]}>
+          <Button kind="primary" label={t(phase.busy ? "pairing" : "connect")} busy={phase.busy ?? false} onPress={() => void pair(phase.pairing)} />
+        </View>
       </Screen>
     );
   }
@@ -200,8 +224,8 @@ function Pair({ link }: { link: string | undefined }) {
             <Text style={[type.callout, { color: c.ink2 }]}>{t(unreachable ? "pairNetworkHint" : "pairPath")}</Text>
           </View>
           <View style={{ gap: space.s }}>
-            {off ? <Button kind="primary" label={t(permission.canAskAgain ? "allowCamera" : "openSystemSettings")} onPress={() => void (permission.canAskAgain ? ask() : Linking.openSettings())} /> : unreachable ? <Button kind="primary" label={t("openSystemSettings")} onPress={() => void Linking.openSettings()} /> : null}
-            <Button icon="paste" label={t("pasteCode")} disabled={pairing} onPress={() => void paste()} />
+            {off ? <Button compact kind="primary" label={t(permission.canAskAgain ? "allowCamera" : "openSystemSettings")} onPress={() => void (permission.canAskAgain ? ask() : Linking.openSettings())} /> : unreachable ? <Button compact kind="primary" label={t("openSystemSettings")} onPress={() => void Linking.openSettings()} /> : null}
+            <Button compact icon="paste" label={t("pasteCode")} disabled={pairing} onPress={() => void paste()} />
           </View>
         </GlassPanel>
       </View>

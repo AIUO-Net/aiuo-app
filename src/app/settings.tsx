@@ -1,7 +1,7 @@
 import { feel } from "@/ui/feel";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useState } from "react";
-import { Linking, Platform, Pressable, ScrollView, Text, View } from "react-native";
+import { Linking, Platform, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { LANGUAGES, chooseLanguage, joinLabel, language, t } from "@/i18n";
@@ -40,7 +40,7 @@ import {
 } from "@/models/registry";
 import type { ApprovalPolicy } from "@/models/types";
 import { palettes, space, type, useTheme, type Palette } from "@/theme";
-import { Group, HAIR, IconButton, LinkState, Row, RowAction, Segmented, Toggle } from "@/ui/controls";
+import { HAIR, IconButton, InsetGroup, LinkState, Row, RowAction, Segmented, Toggle } from "@/ui/controls";
 import { Mark } from "@/ui/Mark";
 import { ScalePressable } from "@/ui/motion";
 import { STATUS_COPY } from "@/ui/Places";
@@ -164,20 +164,22 @@ export default function Settings() {
   };
   return (
     <Screen bar={<Bar title={t("settings")} />}>
-      <ScrollView {...underBars(top, insets.bottom)} contentContainerStyle={[column, { paddingTop: top + space.s, paddingBottom: insets.bottom + space.xxl, gap: space.xxl }]}>
-        <Group title={t("machines")}>
+      <ScrollView {...underBars(top, insets.bottom)} contentContainerStyle={[column, { paddingTop: top + space.m, paddingBottom: insets.bottom + space.xxl, gap: space.xl }]}>
+        <InsetGroup title={t("machines")}>
           {computers.map(({ id, name, kind, endpoints }) => {
             const status = states.get(id)?.status ?? "connecting";
             const tone = status === "online" ? "online" : needsUser(status) ? "needs" : "waiting";
             return <Row key={id} more icon={kind} title={name} note={showEndpoint(endpoints[0] ?? "")} right={<LinkState tone={tone} label={t(STATUS_COPY[status])} />} label={joinLabel(name, t(STATUS_COPY[status]))} onPress={() => router.push(`/machine/${encodeURIComponent(id)}`)} />;
           })}
           <Row last icon="plus" title={t("addMachine")} onPress={() => router.push("/pair")} />
-        </Group>
-        <Group title={t("providers")}>
+        </InsetGroup>
+
+        <InsetGroup title={t("providers")}>
           {services.map(({ id, name, models, baseUrl }) => <Row key={id} more mark={<ServiceMark id={serviceAt(baseUrl)} color={c.ink} />} title={name} note={t("modelCount", { count: models.length })} onPress={() => router.push(`/provider/${id}`)} />)}
           <Row last icon="plus" title={t("addProvider")} onPress={() => router.push("/provider/new")} />
-        </Group>
-        <Group title={t("mcpServers")}>
+        </InsetGroup>
+
+        <InsetGroup title={t("mcpServers")}>
           {mcps.map(({ id, name, enabled, tools, lastSyncedAt }) => (
             <Row
               key={id}
@@ -189,8 +191,9 @@ export default function Settings() {
             />
           ))}
           <Row last icon="plus" title={t("addMcpServer")} onPress={() => router.push("/mcp/new")} />
-        </Group>
-        <Group title={t("localSkills")}>
+        </InsetGroup>
+
+        <InsetGroup title={t("localSkills")}>
           {skillList.map(({ id, name, description, enabled }) => (
             <Row
               key={id}
@@ -202,19 +205,20 @@ export default function Settings() {
             />
           ))}
           <Row last icon="plus" title={t("addSkill")} onPress={() => router.push("/skill/new")} />
-        </Group>
-        <Group title={t("localApproval")}>
-          <View style={{ paddingHorizontal: space.xl, paddingTop: space.xs, gap: space.s }}>
+        </InsetGroup>
+
+        <InsetGroup title={t("localApproval")} note={Platform.OS === "ios" ? t("localApprovalNoteIos") : t("localApprovalNote")}>
+          <View style={{ padding: space.m }}>
             <Segmented
               label={t("localApproval")}
               value={policy}
               onChange={(next) => setDefaultApprovalPolicy(next)}
               options={POLICIES.map((value) => ({ value, label: t(`approval_${value}`) }))}
             />
-            <Text style={[type.note, { color: c.ink2 }]}>{Platform.OS === "ios" ? t("localApprovalNoteIos") : t("localApprovalNote")}</Text>
           </View>
-        </Group>
-        <Group title={t("deviceFilesGroup")}>
+        </InsetGroup>
+
+        <InsetGroup title={t("deviceFilesGroup")}>
           <Row
             icon="folder"
             title={t("deviceFilesEnable")}
@@ -253,9 +257,10 @@ export default function Settings() {
               />
             </>
           )}
-        </Group>
+        </InsetGroup>
+
         {Platform.OS === "android" ? (
-          <Group title={t("androidA11yGroup")}>
+          <InsetGroup title={t("androidA11yGroup")}>
             <Row
               icon="agent"
               title={t("androidA11yService")}
@@ -275,10 +280,11 @@ export default function Settings() {
               note={t("androidA11yEnableNote")}
               right={<Toggle label={t("androidA11yEnable")} value={a11yOn} onChange={(next) => void toggleA11y(next)} />}
             />
-          </Group>
+          </InsetGroup>
         ) : null}
+
         {Platform.OS === "android" ? (
-          <Group title={t("androidRootGroup")}>
+          <InsetGroup title={t("androidRootGroup")}>
             <Row
               icon="shield"
               title={t("androidRootCheck")}
@@ -293,9 +299,10 @@ export default function Settings() {
               note={t("androidRootEnableNote")}
               right={<Toggle label={t("androidRootEnable")} value={rootOn} disabled={checkingRoot} onChange={toggleRoot} />}
             />
-          </Group>
+          </InsetGroup>
         ) : null}
-        <Group title={t("localStorageAndWorkspace")}>
+
+        <InsetGroup title={t("localStorageAndWorkspace")}>
           <Row
             more
             icon="folder"
@@ -311,17 +318,20 @@ export default function Settings() {
             note={t("localStorageNote")}
             onPress={() => router.push("/storage")}
           />
-        </Group>
-        <Group title={t("chatAlerts")}>
-          <Row last more title={t("manageChatAlerts")} note={t("chatAlertsNote")} onPress={manageChatAlerts} />
-        </Group>
-        <Group title={t("appearance")}>
-          <View accessibilityRole="radiogroup" accessibilityLabel={t("appearance")} style={{ flexDirection: "row", gap: space.l, paddingTop: space.xs, paddingHorizontal: space.xl - 5 }}>
+        </InsetGroup>
+
+        <InsetGroup title={t("chatAlerts")}>
+          <Row last more icon="bell" title={t("manageChatAlerts")} note={t("chatAlertsNote")} onPress={manageChatAlerts} />
+        </InsetGroup>
+
+        <InsetGroup title={t("appearance")}>
+          <View accessibilityRole="radiogroup" accessibilityLabel={t("appearance")} style={{ flexDirection: "row", justifyContent: "space-around", alignItems: "center", paddingVertical: space.l, paddingHorizontal: space.m }}>
             {LOOKS.map((value) => <LookOption key={value} value={value} selected={value === current} />)}
           </View>
-        </Group>
-        <Group title={t("language")}>
-          <View style={{ paddingHorizontal: space.xl, paddingTop: space.xs }}>
+        </InsetGroup>
+
+        <InsetGroup title={t("language")}>
+          <View style={{ padding: space.m }}>
             <Segmented
               label={t("language")}
               value={currentLang}
@@ -329,8 +339,9 @@ export default function Settings() {
               options={LANGUAGES.map((value) => ({ value, label: t(`lang_${value}`) }))}
             />
           </View>
-        </Group>
-        <Group title={t("aboutGroup")}>
+        </InsetGroup>
+
+        <InsetGroup title={t("aboutGroup")}>
           <Row
             more
             icon="shield"
@@ -353,10 +364,11 @@ export default function Settings() {
             note={t("supportLinkNote")}
             onPress={() => void Linking.openURL(SUPPORT_URL).catch(() => undefined)}
           />
-        </Group>
-        <View accessible accessibilityLabel={`AIUO ${APP_VERSION}`} style={{ alignItems: "center", gap: space.s, paddingTop: space.s }}>
-          <Mark size={22} color={c.ink3} />
-          <Text style={[type.caption, { color: c.ink3, fontVariant: ["tabular-nums"] }]}>AIUO {APP_VERSION}</Text>
+        </InsetGroup>
+
+        <View accessible accessibilityLabel={`AIUO ${APP_VERSION}`} style={{ alignItems: "center", gap: space.s, paddingTop: space.xs }}>
+          <Mark size={20} color={c.ink3} />
+          <Text style={[type.caption, { color: c.ink3, fontWeight: "400", fontVariant: ["tabular-nums"] }]}>AIUO {APP_VERSION}</Text>
         </View>
       </ScrollView>
     </Screen>

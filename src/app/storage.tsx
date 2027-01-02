@@ -18,8 +18,8 @@ import {
   refreshModelsDevCatalog,
 } from "@/models/registry";
 import type { StorageStats } from "@/models/types";
-import { radius, space, type, useTheme } from "@/theme";
-import { Group, Row } from "@/ui/controls";
+import { space, type, useTheme } from "@/theme";
+import { HAIR, InsetGroup, Row, RowAction } from "@/ui/controls";
 import { Bar, Screen, column, underBars, useBarInset } from "@/ui/Screen";
 import { Confirm } from "@/ui/Sheet";
 import { toast } from "@/ui/toast";
@@ -27,7 +27,7 @@ import { toast } from "@/ui/toast";
 const showSize = (bytes: number): string => (bytes <= 0 ? "0 B" : formatBytes(bytes));
 
 export default function StorageScreen() {
-  const { c } = useTheme();
+  const { c, dark } = useTheme();
   const router = useRouter();
   const top = useBarInset();
   const insets = useSafeAreaInsets();
@@ -36,6 +36,7 @@ export default function StorageScreen() {
   useEffect(() => { ensureModelsDevCatalog(); }, []);
   const [syncingCatalog, setSyncingCatalog] = useState(false);
   const [confirm, setConfirm] = useState<"prune" | "workspace" | "cache" | null>(null);
+  const cardBorder = dark ? "rgba(255,255,255,0.07)" : "rgba(0,0,0,0.055)";
 
   const syncModelsDev = async () => {
     setSyncingCatalog(true);
@@ -56,6 +57,19 @@ export default function StorageScreen() {
   useFocusEffect(refresh);
 
   const totalBytes = stats.messageBytes + stats.toolMetaBytes + stats.workspaceBytes + stats.remoteCacheBytes;
+  const segments = [
+    { key: "chats", bytes: stats.messageBytes, color: c.ink },
+    { key: "tools", bytes: stats.toolMetaBytes, color: c.ink2 },
+    { key: "workspace", bytes: stats.workspaceBytes, color: c.ink3 },
+    { key: "cache", bytes: stats.remoteCacheBytes, color: c.signal },
+  ].filter((seg) => seg.bytes > 0);
+  const dot = (color: string) => <View style={{ width: 7, height: 7, borderRadius: 3.5, backgroundColor: color }} />;
+  const sizeBadge = (bytes: number, color: string) => (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+      {dot(color)}
+      <Text style={[type.note, { color: c.ink2, fontVariant: ["tabular-nums"] }]}>{showSize(bytes)}</Text>
+    </View>
+  );
 
   const shareBackup = async () => {
     const json = exportAllLocalBackup();
@@ -76,59 +90,95 @@ export default function StorageScreen() {
     <Screen bar={<Bar title={t("localStorage")} />}>
       <ScrollView
         {...underBars(top, insets.bottom)}
-        contentContainerStyle={[column, { paddingTop: top + space.s, paddingBottom: insets.bottom + space.xxl, gap: space.xxl }]}
+        contentContainerStyle={[column, { paddingTop: top + space.m, paddingBottom: insets.bottom + space.xxl, gap: space.xl }]}
       >
-        <View style={{ marginHorizontal: space.xl, padding: space.l, borderRadius: radius.l, backgroundColor: c.fill, gap: space.xs }}>
-          <Text style={[type.note, { color: c.ink2 }]}>{t("storageTotal")}</Text>
-          <Text style={[type.hero, { color: c.ink }]}>{showSize(totalBytes)}</Text>
-          <Text style={[type.note, { color: c.ink2 }]}>
-            {t("storageSummary", { chats: stats.chats + stats.archivedChats, messages: stats.messages })}
-          </Text>
+        <View
+          style={{
+            marginHorizontal: space.l,
+            padding: space.l,
+            borderRadius: 18,
+            borderCurve: "continuous",
+            backgroundColor: dark ? c.fill : c.rail,
+            borderWidth: HAIR,
+            borderColor: cardBorder,
+            gap: space.s,
+          }}
+        >
+          <View style={{ gap: 2 }}>
+            <Text style={[type.caption, { color: c.ink3 }]}>{t("storageTotal")}</Text>
+            <Text style={[type.hero, { color: c.ink, fontVariant: ["tabular-nums"] }]}>{showSize(totalBytes)}</Text>
+            <Text style={[type.note, { color: c.ink2 }]}>
+              {t("storageSummary", { chats: stats.chats + stats.archivedChats, messages: stats.messages })}
+            </Text>
+          </View>
+          <View
+            style={{
+              height: 7,
+              borderRadius: 3.5,
+              backgroundColor: dark ? c.plate : c.pressed,
+              overflow: "hidden",
+              flexDirection: "row",
+              gap: segments.length > 1 ? 2 : 0,
+              marginTop: 4,
+            }}
+          >
+            {segments.map((seg) => (
+              <View
+                key={seg.key}
+                style={{
+                  flex: Math.max(seg.bytes, totalBytes * 0.04),
+                  height: "100%",
+                  backgroundColor: seg.color,
+                  borderRadius: 3.5,
+                }}
+              />
+            ))}
+          </View>
         </View>
 
-        <Group title={t("storageBreakdown")}>
+        <InsetGroup title={t("storageBreakdown")}>
           <Row
             icon="phone"
             title={t("storageChats")}
             note={t("storageChatsNote", { active: stats.chats, archived: stats.archivedChats })}
-            right={<Text style={[type.note, { color: c.ink2 }]}>{showSize(stats.messageBytes)}</Text>}
+            right={sizeBadge(stats.messageBytes, c.ink)}
           />
           <Row
             icon="tool"
             title={t("storageToolPayloads")}
             note={t("storageToolPayloadsNote")}
-            right={<Text style={[type.note, { color: c.ink2 }]}>{showSize(stats.toolMetaBytes)}</Text>}
+            right={sizeBadge(stats.toolMetaBytes, c.ink2)}
           />
           <Row
             icon="folder"
             more
             title={t("localWorkspace")}
             note={t("chipFiles", { count: stats.workspaceFiles })}
-            right={<Text style={[type.note, { color: c.ink2 }]}>{showSize(stats.workspaceBytes)}</Text>}
+            right={sizeBadge(stats.workspaceBytes, c.ink3)}
             onPress={() => router.push("/workspace")}
           />
           <Row
             icon="clock"
             title={t("storageRemoteCache")}
             note={t("storageRemoteCacheNote", { count: stats.remoteCacheSessions })}
-            right={<Text style={[type.note, { color: c.ink2 }]}>{showSize(stats.remoteCacheBytes)}</Text>}
+            right={sizeBadge(stats.remoteCacheBytes, c.signal)}
           />
           <Row
             icon="sparkles"
             last
             title={t("modelsDevCatalog")}
             note={t("modelsDevStatus", { source: catalog.source === "models.dev" ? "models.dev" : t("builtinLabel"), count: catalog.modelCount })}
-            right={<Text style={[type.label, { color: c.ink }]}>{syncingCatalog ? t("testing") : t("modelsDevRefresh")}</Text>}
+            right={<RowAction busy={syncingCatalog} label={syncingCatalog ? t("testing") : t("modelsDevRefresh")} />}
             onPress={syncingCatalog ? undefined : () => void syncModelsDev()}
           />
-        </Group>
+        </InsetGroup>
 
-        <Group title={t("storageExport")}>
+        <InsetGroup title={t("storageExport")}>
           <Row icon="download" title={t("exportAllShare")} note={t("exportAllNote")} onPress={() => void shareBackup()} />
           <Row icon="copy" last title={t("exportAllCopy")} onPress={() => void copyBackup()} />
-        </Group>
+        </InsetGroup>
 
-        <Group title={t("storageCleanup")}>
+        <InsetGroup title={t("storageCleanup")}>
           <Row
             icon="compact"
             title={t("pruneToolOutputs")}
@@ -149,7 +199,7 @@ export default function StorageScreen() {
             note={t("clearWorkspaceNote")}
             onPress={() => setConfirm("workspace")}
           />
-        </Group>
+        </InsetGroup>
       </ScrollView>
 
       <Confirm

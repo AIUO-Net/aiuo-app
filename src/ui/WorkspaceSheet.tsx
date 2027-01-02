@@ -10,7 +10,7 @@ import { formatBytes, formatDuration } from "@/machines/tool-presentation";
 import type { RacpResult } from "@/racp";
 import { mono, radius, space, type, useTheme } from "@/theme";
 
-import { Button, Empty, Group, HAIR, IconButton, Row, Segmented } from "./controls";
+import { Button, Empty, Group, HAIR, IconButton, InsetGroup, Row, Segmented } from "./controls";
 import { Icon } from "./Icon";
 import { CopyButton } from "./Markdown";
 import { RotatingChevron, SoftEnter } from "./motion";
@@ -89,7 +89,8 @@ export function WorkspaceSheet({
   sessionId: string;
   onClose(): void;
 }) {
-  const { c } = useTheme();
+  const { c, dark } = useTheme();
+  const cardBorder = dark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.06)";
   const router = useRouter();
   const [tab, setTab] = useState<SubTab>("changes");
 
@@ -342,20 +343,33 @@ export function WorkspaceSheet({
     return parts.join("/");
   };
 
+  const previewingFile = tab === "files" && preview !== null;
+
   return (
-    <Sheet open={open} title={t("workspaceTitle")} note={context?.branch ? `${t("gitBranch")}: ${context.branch}` : machineName} onClose={onClose} tall>
-      <View style={{ paddingHorizontal: space.xl, paddingBottom: space.m }}>
-        <Segmented<SubTab>
-          label={t("workspaceTitle")}
-          value={tab}
-          onChange={setTab}
-          options={[
-            { value: "changes", label: t("tabChanges") },
-            ...(canFiles ? [{ value: "files" as const, label: t("tabFiles") }] : []),
-            { value: "control", label: t("tabControl") },
-          ]}
-        />
-      </View>
+    <Sheet
+      open={open}
+      docked
+      centered
+      tall
+      title={previewingFile ? (preview.path.split("/").pop() || preview.path) : t("workspaceTitle")}
+      note={previewingFile ? preview.path : (context?.branch ? `${t("gitBranch")}: ${context.branch}` : machineName)}
+      onBack={previewingFile ? () => { feel.select(); setPreview(null); } : undefined}
+      onClose={onClose}
+    >
+      {!previewingFile ? (
+        <View style={{ paddingHorizontal: space.l, paddingBottom: space.m }}>
+          <Segmented<SubTab>
+            label={t("workspaceTitle")}
+            value={tab}
+            onChange={setTab}
+            options={[
+              { value: "changes", label: t("tabChanges") },
+              ...(canFiles ? [{ value: "files" as const, label: t("tabFiles") }] : []),
+              { value: "control", label: t("tabControl") },
+            ]}
+          />
+        </View>
+      ) : null}
 
       {tab === "changes" ? (
         <SoftEnter key="changes" style={{ flex: 1 }}>
@@ -382,7 +396,7 @@ export function WorkspaceSheet({
                   const isOpen = expandedTurn === turn.id;
                   const changes = turnChanges[turn.id];
                   return (
-                    <View key={turn.id} style={{ borderRadius: radius.m, borderCurve: "continuous", borderWidth: HAIR, borderColor: c.line, backgroundColor: c.fill, overflow: "hidden" }}>
+                    <View key={turn.id} style={{ borderRadius: 14, borderCurve: "continuous", borderWidth: HAIR, borderColor: cardBorder, backgroundColor: c.fill, overflow: "hidden" }}>
                       <Pressable
                         onPress={() => void toggleReviewTurn(turn.id)}
                         style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space.s, paddingHorizontal: space.m, paddingVertical: space.s + 2, opacity: pressed ? 0.65 : 1 })}
@@ -460,11 +474,11 @@ export function WorkspaceSheet({
                 const isOpen = expandedFile === file.path;
                 const expandable = !file.binary && !file.tooLarge && file.hunks.length > 0;
                 return (
-                  <View key={file.path} style={{ borderRadius: radius.m, borderCurve: "continuous", borderWidth: HAIR, borderColor: c.line, backgroundColor: c.fill, overflow: "hidden" }}>
+                  <View key={file.path} style={{ borderRadius: 14, borderCurve: "continuous", borderWidth: HAIR, borderColor: cardBorder, backgroundColor: c.fill, overflow: "hidden" }}>
                     <Pressable
                       disabled={!expandable}
                       onPress={() => { feel.select(); setExpandedFile(isOpen ? null : file.path); }}
-                      style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space.s, paddingHorizontal: space.m, paddingVertical: space.m, opacity: pressed && expandable ? 0.65 : 1 })}
+                      style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: space.s, paddingHorizontal: 14, paddingVertical: 12, opacity: pressed && expandable ? 0.65 : 1 })}
                     >
                       <Icon name="file" size={15} color={c.ink2} />
                       <Text numberOfLines={1} ellipsizeMode="middle" style={[type.codeSmall, { color: c.ink, flex: 1 }]}>
@@ -517,21 +531,22 @@ export function WorkspaceSheet({
       ) : tab === "files" ? (
         <SoftEnter key={preview ? `file:${preview.path}` : `dir:${relPath}`} style={{ flex: 1 }}>
         {preview ? (
-          <View style={{ flex: 1, paddingHorizontal: space.xl, gap: space.s }}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: space.s }}>
-              <IconButton name="back" label={t("back")} size={18} box={36} onPress={() => setPreview(null)} />
-              <Text numberOfLines={1} ellipsizeMode="middle" style={[type.codeSmall, { color: c.ink, flex: 1 }]}>{preview.path}</Text>
-              {preview.content ? <CopyButton text={preview.content} size={15} /> : null}
+          <View style={{ flex: 1, paddingHorizontal: space.l, paddingBottom: space.m }}>
+            <View style={{ flex: 1, borderRadius: 14, borderCurve: "continuous", backgroundColor: c.fill, borderWidth: HAIR, borderColor: cardBorder, overflow: "hidden" }}>
+              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingLeft: 14, paddingRight: 6, height: 36, borderBottomWidth: HAIR, borderBottomColor: cardBorder }}>
+                <Text numberOfLines={1} ellipsizeMode="middle" style={[type.codeSmall, { color: c.ink3, flex: 1 }]}>{preview.path}</Text>
+                {preview.content ? <CopyButton text={preview.content} size={14} box={30} /> : null}
+              </View>
+              <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 14 }}>
+                {preview.loading ? (
+                  <ActivityIndicator color={c.ink3} style={{ padding: space.xl }} />
+                ) : preview.kind === "text" && preview.content !== undefined ? (
+                  <Text selectable style={[type.codeSmall, { lineHeight: 19, color: c.ink }]}>{preview.content}</Text>
+                ) : (
+                  <Text style={[type.note, { color: c.ink2 }]}>{t(preview.kind === "tooLarge" ? "fileTooLarge" : "fileBinary")}</Text>
+                )}
+              </ScrollView>
             </View>
-            <ScrollView style={{ flex: 1, borderRadius: radius.m, backgroundColor: c.fill }} contentContainerStyle={{ padding: space.m }}>
-              {preview.loading ? (
-                <ActivityIndicator color={c.ink3} style={{ padding: space.xl }} />
-              ) : preview.kind === "text" && preview.content !== undefined ? (
-                <Text selectable style={[type.codeSmall, { color: c.ink }]}>{preview.content}</Text>
-              ) : (
-                <Text style={[type.note, { color: c.ink2 }]}>{t(preview.kind === "tooLarge" ? "fileTooLarge" : "fileBinary")}</Text>
-              )}
-            </ScrollView>
           </View>
         ) : (
           <ScrollView style={{ flex: 1 }}>
@@ -648,11 +663,11 @@ export function WorkspaceSheet({
           ) : null}
 
           {canSubagents ? (
-            <Group title={t("runningSubagents")}>
+            <InsetGroup title={t("runningSubagents")}>
               {subagents === null ? (
                 <ActivityIndicator color={c.ink3} style={{ padding: space.l }} />
               ) : !subagents.length ? (
-                <Text style={[type.note, { color: c.ink2, paddingHorizontal: space.xl }]}>{t("noSubagents")}</Text>
+                <Text style={[type.note, { color: c.ink3, paddingHorizontal: space.l, paddingVertical: space.m }]}>{t("noSubagents")}</Text>
               ) : (
                 subagents.map((sub, idx) => (
                   <Row
@@ -674,15 +689,15 @@ export function WorkspaceSheet({
                   />
                 ))
               )}
-            </Group>
+            </InsetGroup>
           ) : null}
 
           {canBg ? (
-            <Group title={t("sessionTasks")}>
+            <InsetGroup title={t("sessionTasks")}>
               {tasks === null ? (
                 <ActivityIndicator color={c.ink3} style={{ padding: space.l }} />
               ) : !tasks.length ? (
-                <Text style={[type.note, { color: c.ink2, paddingHorizontal: space.xl }]}>{t("noBackgroundTasks")}</Text>
+                <Text style={[type.note, { color: c.ink3, paddingHorizontal: space.l, paddingVertical: space.m }]}>{t("noBackgroundTasks")}</Text>
               ) : (
                 tasks.map((task, idx) => (
                   <Row
@@ -704,11 +719,12 @@ export function WorkspaceSheet({
                   />
                 ))
               )}
-            </Group>
+            </InsetGroup>
           ) : null}
 
-          <View style={{ paddingHorizontal: space.xl }}>
+          <View style={{ paddingHorizontal: space.l }}>
             <Button
+              compact
               icon="sliders"
               label={t("openDesktopConsole")}
               onPress={() => {
