@@ -10,6 +10,7 @@ import { KeyboardProvider } from "react-native-keyboard-controller";
 
 import { syncSystemLocale, useLocale } from "@/i18n";
 import { startAppearance } from "@/lib/appearance";
+import { useConversationNotifications } from "@/lib/notifications";
 import { startMachines } from "@/machines/registry";
 import { useTheme } from "@/theme";
 import { Conversations, useStarted } from "@/ui/Conversations";
@@ -42,6 +43,7 @@ export default function Layout() {
     };
   }, [c, dark]);
   useEffect(() => startMachines(), []);
+  useConversationNotifications();
   useEffect(() => syncSystemLocale(locales[0]?.languageCode ?? null), [locales]);
   useEffect(() => void SystemUI.setBackgroundColorAsync(c.plate), [c.plate]);
   return (

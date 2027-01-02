@@ -45,6 +45,7 @@
     },
     "plugins": [
       "expo-router",
+      ["expo-notifications", { "enableRemoteNotifications": false, "defaultChannel": "conversations" }],
       ["expo-camera", { "cameraPermission": "Scans QR pairing codes shown on your computer. Images are not stored or uploaded.", "microphonePermission": false, "recordAudioAndroid": false }],
       ["expo-secure-store", { "faceIDPermission": false }],
       ["expo-splash-screen", {

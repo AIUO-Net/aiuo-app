@@ -74,6 +74,8 @@ export const zh = {
   manageComputer: "管理 {name}", desktopConsole: "电脑控制台",
   tabOverview: "概览", tabProjects: "项目", tabTasks: "任务", tabCapabilities: "能力", tabSystem: "系统",
   desktopDefaults: "桌面端默认设置", defaultPermission: "默认权限模式", keepAwake: "运行时防止电脑休眠", keepAwakeNote: "远程运行长任务时保持电脑唤醒",
+  chatAlerts: "消息通知", manageChatAlerts: "开启或管理系统通知", chatAlertsNote: "任务结束或需要你操作时提醒。远程会话需要保持连接。",
+  alertWaiting: "有会话需要你回复或确认", alertEnded: "会话任务已结束，点按查看结果",
   notifications: "桌面通知", markAllRead: "全部已读", clearAll: "清空", noNotifications: "暂无通知", notifCompleted: "任务已完成", notifFailed: "任务执行失败",
   addProjectFolder: "添加电脑文件夹", cloneRepo: "克隆 Git 仓库", addCurrentFolder: "添加当前目录", parentFolder: "上一级", emptyFolder: "此目录下没有子文件夹",
   projectAddedToast: "已添加项目 {name}", projectRemovedToast: "已移除项目", removeProject: "移除项目", removeProjectBody: "只从 PI-Desktop 移除，不会删除电脑上的文件夹。",

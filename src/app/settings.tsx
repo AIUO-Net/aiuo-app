@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { LANGUAGES, chooseLanguage, joinLabel, language, t } from "@/i18n";
 import { APP_VERSION, PRIVACY_POLICY_URL, SUPPORT_URL, TERMS_URL } from "@/lib/app-info";
 import { LOOKS, chooseLook, look, type Look } from "@/lib/appearance";
+import { manageChatAlerts } from "@/lib/notifications";
 import { useStore } from "@/lib/use-store";
 import { showEndpoint } from "@/machines/pairing";
 import { machines } from "@/machines/registry";
@@ -310,6 +311,9 @@ export default function Settings() {
             note={t("localStorageNote")}
             onPress={() => router.push("/storage")}
           />
+        </Group>
+        <Group title={t("chatAlerts")}>
+          <Row last more title={t("manageChatAlerts")} note={t("chatAlertsNote")} onPress={manageChatAlerts} />
         </Group>
         <Group title={t("appearance")}>
           <View accessibilityRole="radiogroup" accessibilityLabel={t("appearance")} style={{ flexDirection: "row", gap: space.l, paddingTop: space.xs, paddingHorizontal: space.xl - 5 }}>

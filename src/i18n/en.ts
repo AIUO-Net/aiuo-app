@@ -68,6 +68,8 @@ export const en: Copy = {
   manageComputer: "Manage {name}", desktopConsole: "Desktop console",
   tabOverview: "Overview", tabProjects: "Projects", tabTasks: "Tasks", tabCapabilities: "Tools", tabSystem: "System",
   desktopDefaults: "Desktop defaults", defaultPermission: "Default permission", keepAwake: "Keep computer awake", keepAwakeNote: "Prevent idle sleep while running remote tasks",
+  chatAlerts: "Conversation notifications", manageChatAlerts: "Enable or manage system notifications", chatAlertsNote: "Get alerts when a task ends or needs your input. Remote conversations require a connection.",
+  alertWaiting: "A conversation needs your reply or approval", alertEnded: "A task has ended. Tap to see the result.",
   notifications: "Notifications", markAllRead: "Read all", clearAll: "Clear", noNotifications: "No notifications", notifCompleted: "Task completed", notifFailed: "Task failed",
   addProjectFolder: "Add folder on computer", cloneRepo: "Clone Git repo", addCurrentFolder: "Add this folder", parentFolder: "Up", emptyFolder: "No subfolders here",
   projectAddedToast: "Added project {name}", projectRemovedToast: "Project removed", removeProject: "Remove project", removeProjectBody: "Only removes it from PI-Desktop. Files on disk stay intact.",
