@@ -384,7 +384,7 @@ function Details({ machine, link, first, initialTab }: { machine: Machine; link:
           <SoftEnter key="overview" style={{ flex: 1 }}>
           <ScrollView
             {...underBars(contentTop, insets.bottom)}
-            refreshControl={online ? <RefreshControl refreshing={pulling} onRefresh={() => void loadOverview()} progressViewOffset={contentTop} tintColor={c.ink3} /> : undefined}
+            refreshControl={online ? <RefreshControl refreshing={pulling} onRefresh={() => void loadOverview()} progressViewOffset={contentTop} tintColor={c.ink3} colors={[c.ink]} progressBackgroundColor={c.surface} /> : undefined}
             contentContainerStyle={[column, { paddingTop: contentTop, paddingBottom: insets.bottom + space.xxl, gap: space.xl }]}
           >
             <Wire machine={machine} status={status} compact={online && (canSettings || canNotifs)} />

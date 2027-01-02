@@ -10,7 +10,7 @@ import type { MachineLink } from "@/machines/link";
 import { errorCode } from "@/machines/remote-conversation";
 import { formatDuration } from "@/machines/tool-presentation";
 import { mono, radius, space, type, useTheme } from "@/theme";
-import { Button, Empty, Field, Group, IconButton, Row, Segmented, Skeleton, Toggle } from "@/ui/controls";
+import { Button, Empty, Field, HAIR, IconButton, InsetGroup, Row, Segmented, Skeleton, Tag, Toggle } from "@/ui/controls";
 import { CopyButton } from "@/ui/Markdown";
 import { column, underBars } from "@/ui/Screen";
 import { Confirm, Sheet } from "@/ui/Sheet";
@@ -39,7 +39,8 @@ type ScheduledItem = {
 const CADENCES = ["manual", "hourly", "daily", "weekly"] as const;
 
 export function TasksTab({ link, top, bottom }: { link: MachineLink; top: number; bottom: number }) {
-  const { c } = useTheme();
+  const { c, dark } = useTheme();
+  const cardBorder = dark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.06)";
   const router = useRouter();
   const [bgTasks, setBgTasks] = useState<BgTask[] | null>(null);
   const [scheduled, setScheduled] = useState<ScheduledItem[] | null>(null);
@@ -184,15 +185,15 @@ export function TasksTab({ link, top, bottom }: { link: MachineLink; top: number
     <View style={{ flex: 1 }}>
       <ScrollView
         {...underBars(top, bottom)}
-        refreshControl={<RefreshControl refreshing={pulling} onRefresh={() => void load()} progressViewOffset={top} tintColor={c.ink3} />}
-        contentContainerStyle={[column, { paddingTop: top + space.s, paddingBottom: bottom + space.xxl, gap: space.xxl }]}
+        refreshControl={<RefreshControl refreshing={pulling} onRefresh={() => void load()} progressViewOffset={top} tintColor={c.ink3} colors={[c.ink]} progressBackgroundColor={c.surface} />}
+        contentContainerStyle={[column, { paddingTop: top + space.m, paddingBottom: bottom + space.xxl, gap: space.xl }]}
       >
         {canBg ? (
-          <Group title={t("backgroundTasks")}>
+          <InsetGroup title={t("backgroundTasks")}>
             {bgTasks === null ? (
               <Skeleton rows={2} />
             ) : !bgTasks.length ? (
-              <Text style={[type.note, { color: c.ink2, paddingHorizontal: space.xl, paddingVertical: space.s }]}>{t("noBackgroundTasks")}</Text>
+              <Text style={[type.note, { color: c.ink3, paddingHorizontal: space.l, paddingVertical: space.l }]}>{t("noBackgroundTasks")}</Text>
             ) : (
               bgTasks.map((task, index) => (
                 <Row
@@ -200,10 +201,11 @@ export function TasksTab({ link, top, bottom }: { link: MachineLink; top: number
                   icon="terminal"
                   title={task.command}
                   note={stateLabel(task)}
+                  more={canBgOutput}
                   last={index === bgTasks.length - 1}
                   right={
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                      {task.state === "running" ? <Running size={13} /> : null}
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                      {task.state === "running" ? <Running size={13} /> : task.state === "failed" ? <Tag tone="danger" label={t("taskFailed")} /> : null}
                       {task.state === "running" && canBgStop ? (
                         <IconButton name="close" label={t("stopTask")} size={17} box={36} color={c.danger} onPress={() => void stopBgTask(task)} />
                       ) : null}
@@ -213,13 +215,13 @@ export function TasksTab({ link, top, bottom }: { link: MachineLink; top: number
                 />
               ))
             )}
-          </Group>
+          </InsetGroup>
         ) : null}
 
         {canScheduled ? (
-          <Group
+          <InsetGroup
             title={t("scheduledTasks")}
-            action={canScheduledCreate ? <IconButton name="plus" label={t("createScheduled")} size={19} box={36} onPress={() => setCreating(true)} /> : undefined}
+            action={canScheduledCreate ? <IconButton name="plus" label={t("createScheduled")} size={19} box={34} onPress={() => setCreating(true)} /> : undefined}
           >
             {scheduled === null ? (
               <Skeleton rows={2} />
@@ -227,7 +229,7 @@ export function TasksTab({ link, top, bottom }: { link: MachineLink; top: number
               <Empty
                 icon="clock"
                 text={t("noScheduledTasks")}
-                action={canScheduledCreate ? <Button icon="plus" label={t("createScheduled")} onPress={() => setCreating(true)} /> : undefined}
+                action={canScheduledCreate ? <Button compact kind="primary" icon="plus" label={t("createScheduled")} onPress={() => setCreating(true)} style={{ width: "100%" }} /> : undefined}
               />
             ) : (
               scheduled.map((item, index) => {
@@ -256,24 +258,24 @@ export function TasksTab({ link, top, bottom }: { link: MachineLink; top: number
                 );
               })
             )}
-          </Group>
+          </InsetGroup>
         ) : null}
       </ScrollView>
 
       {/* Background task live output sheet */}
-      <Sheet open={activeTask !== null} title={t("taskOutput")} note={activeTask ? `${activeTask.command} · ${stateLabel(activeTask)}` : null} onClose={() => setActiveTask(null)} tall>
+      <Sheet open={activeTask !== null} docked centered title={t("taskOutput")} note={activeTask ? `${activeTask.command} · ${stateLabel(activeTask)}` : null} onClose={() => setActiveTask(null)} tall>
         {activeTask ? (
-          <View style={{ flex: 1, paddingHorizontal: space.xl, gap: space.m }}>
+          <View style={{ flex: 1, paddingHorizontal: space.l, gap: space.m }}>
             <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs }}>
                 <IconButton name="retry" label={t("retry")} size={17} box={36} onPress={() => void loadOutput(activeTask)} />
                 {combinedOut ? <CopyButton text={combinedOut} size={16} /> : null}
               </View>
               {activeTask.state === "running" && canBgStop ? (
-                <Button kind="danger" label={t("stopTask")} onPress={() => void stopBgTask(activeTask)} style={{ minHeight: 36, paddingVertical: 6, paddingHorizontal: space.m }} />
+                <Button compact kind="danger" label={t("stopTask")} onPress={() => void stopBgTask(activeTask)} />
               ) : null}
             </View>
-            <ScrollView style={{ flex: 1, borderRadius: radius.m, backgroundColor: c.fill }} contentContainerStyle={{ padding: space.m }}>
+            <ScrollView style={{ flex: 1, borderRadius: 14, borderCurve: "continuous", borderWidth: HAIR, borderColor: cardBorder, backgroundColor: dark ? c.plate : c.rail }} contentContainerStyle={{ padding: space.m + 2 }}>
               {taskOut.loading && !combinedOut ? (
                 <ActivityIndicator color={c.ink3} style={{ padding: space.l }} />
               ) : combinedOut ? (
@@ -287,12 +289,12 @@ export function TasksTab({ link, top, bottom }: { link: MachineLink; top: number
       </Sheet>
 
       {/* Create scheduled task sheet */}
-      <Sheet open={creating} title={t("createScheduled")} onClose={() => setCreating(false)} keepKeyboard>
+      <Sheet open={creating} docked centered title={t("createScheduled")} onClose={() => setCreating(false)} keepKeyboard>
         <View style={{ paddingHorizontal: space.xl, gap: space.l }}>
           <Field label={t("scheduledTitle")} value={newTitle} onChangeText={setNewTitle} maxLength={80} />
           <Field label={t("scheduledPrompt")} value={newPrompt} onChangeText={setNewPrompt} multiline numberOfLines={3} />
-          <View style={{ gap: space.s }}>
-            <Text style={[type.label, { color: c.ink2 }]}>{t("cadence")}</Text>
+          <View style={{ gap: 6 }}>
+            <Text style={[type.caption, { fontSize: 12.5, fontWeight: "600", color: c.ink2 }]}>{t("cadence")}</Text>
             <Segmented<(typeof CADENCES)[number]>
               label={t("cadence")}
               value={newCadence}
@@ -300,7 +302,7 @@ export function TasksTab({ link, top, bottom }: { link: MachineLink; top: number
               options={CADENCES.map((value) => ({ value, label: t(`cadence_${value}`) }))}
             />
           </View>
-          <Button kind="primary" label={t("save")} busy={saving} disabled={!newPrompt.trim() || saving} onPress={() => void createScheduled()} />
+          <Button compact kind="primary" label={t("save")} busy={saving} disabled={!newPrompt.trim() || saving} onPress={() => void createScheduled()} />
         </View>
       </Sheet>
 

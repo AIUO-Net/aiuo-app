@@ -26,14 +26,14 @@ function Form({ value, onSave }: { value: string; onSave(name: string): void }) 
         onSubmitEditing={() => { if (ready) onSave(trimmed); }}
         right={name ? <IconButton name="close" label={t("clear")} size={16} color={c.ink3} onPress={() => setName("")} /> : null}
       />
-      <Button kind="primary" label={t("save")} disabled={!ready} onPress={() => onSave(trimmed)} />
+      <Button compact kind="primary" label={t("save")} disabled={!ready} onPress={() => onSave(trimmed)} />
     </View>
   );
 }
 
 export function RenameSheet({ open, value, onClose, onSave }: { open: boolean; value: string; onClose(): void; onSave(name: string): void }) {
   return (
-    <Sheet open={open} title={t("rename")} onClose={onClose} keepKeyboard>
+    <Sheet open={open} docked centered title={t("rename")} onClose={onClose} keepKeyboard>
       <Form key={open ? `open:${value}` : "closed"} value={value} onSave={(name) => { onClose(); onSave(name); }} />
     </Sheet>
   );

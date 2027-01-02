@@ -1,6 +1,6 @@
 import { useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { ActivityIndicator, Keyboard, Pressable, ScrollView, Text, View, type ViewStyle } from "react-native";
+import { Keyboard, Pressable, ScrollView, Text, View, type ViewStyle } from "react-native";
 import Animated from "react-native-reanimated";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -30,7 +30,7 @@ import { ServiceError, readBaseUrl } from "@/models/protocol";
 import { ensureModelsDevCatalog, fetchModels, lookupModelMeta, modelsDevStatus } from "@/models/registry";
 import { space, type, useTheme } from "@/theme";
 import { Foot, LINE } from "@/ui/Composer";
-import { Button, Empty, Field, Group, IconButton, Row, Search, Segmented, Skeleton } from "@/ui/controls";
+import { Button, Empty, Field, HAIR, IconButton, InsetGroup, Row, RowAction, Search, Segmented, Skeleton } from "@/ui/controls";
 import { feel } from "@/ui/feel";
 import { usePressScale } from "@/ui/motion";
 import { Bar, OverForm, Screen, column, underBars, useBarInset, useLeave, useLow } from "@/ui/Screen";
@@ -48,17 +48,22 @@ function Services({ machineName, onChoose }: { machineName: string; onChoose(pre
   const insets = useSafeAreaInsets();
   return (
     <Screen bar={<Bar title={t("addProvider")} note={machineName} />}>
-      <ScrollView {...underBars(top, insets.bottom)} contentContainerStyle={[column, { paddingTop: top, paddingBottom: insets.bottom + space.xl }]}>
-        {PRESETS.map((preset) => (
-          <Row
-            key={preset.id}
-            more
-            mark={<ServiceMark id={preset.id as ServiceId} color={c.ink} />}
-            title={t(preset.nameKey)}
-            onPress={() => onChoose(preset)}
-          />
-        ))}
-        <Row last more icon="plus" title={t("customService")} note={t("customNote")} onPress={() => onChoose(CUSTOM)} />
+      <ScrollView {...underBars(top, insets.bottom)} contentContainerStyle={[column, { paddingTop: top + space.m, paddingBottom: insets.bottom + space.xxl, gap: space.xl }]}>
+        <InsetGroup title={t("providers")}>
+          {PRESETS.map((preset, index) => (
+            <Row
+              key={preset.id}
+              more
+              last={index === PRESETS.length - 1}
+              mark={<ServiceMark id={preset.id as ServiceId} color={c.ink} />}
+              title={t(preset.nameKey)}
+              onPress={() => onChoose(preset)}
+            />
+          ))}
+        </InsetGroup>
+        <InsetGroup>
+          <Row last more icon="plus" title={t("customService")} note={t("customNote")} onPress={() => onChoose(CUSTOM)} />
+        </InsetGroup>
       </ScrollView>
     </Screen>
   );
@@ -76,7 +81,7 @@ type FormInitial = {
 };
 
 function RemoteProviderForm({ link, initial }: { link: MachineLink; initial: FormInitial }) {
-  const { c } = useTheme();
+  const { c, dark } = useTheme();
   const leave = useLeave();
   const top = useBarInset();
   const low = useLow();
@@ -218,6 +223,7 @@ function RemoteProviderForm({ link, initial }: { link: MachineLink; initial: For
   const canDelete = saved && link.supports("provider/delete");
   const canEdit = saved ? link.supports("provider/update") : link.supports("provider/create");
   const fetching = <Button kind="primary" label={t("fetchModels")} busy={busy} disabled={!url || saving} onPress={() => void load()} />;
+  const divider = dark ? "rgba(255,255,255,0.07)" : "rgba(0,0,0,0.055)";
 
   return (
     <Screen
@@ -235,50 +241,49 @@ function RemoteProviderForm({ link, initial }: { link: MachineLink; initial: For
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         style={{ flex: 1 }}
-        contentContainerStyle={[column, { paddingTop: top + space.s, paddingBottom: foot + space.xl, gap: space.xl }]}
+        contentContainerStyle={[column, { paddingTop: top + space.m, paddingBottom: foot + space.xxl, gap: space.xl }]}
       >
-        <View style={{ paddingHorizontal: space.xl, gap: space.xl }}>
-          {initial.custom || saved ? (
-            <Segmented
-              label={t("protocol")}
-              value={apiStyle}
-              onChange={(value) => { setApiStyle(value); setOffered(null); }}
-              options={REMOTE_API_STYLES.map((value) => ({ value, label: t(`apiStyle_${value}`) }))}
+        <InsetGroup note={t("remoteProviderPrivacyNote", { machine: link.machine.name })}>
+          <View style={{ padding: space.l, gap: space.l }}>
+            {initial.custom || saved ? (
+              <Segmented
+                label={t("protocol")}
+                value={apiStyle}
+                onChange={(value) => { setApiStyle(value); setOffered(null); }}
+                options={REMOTE_API_STYLES.map((value) => ({ value, label: t(`apiStyle_${value}`) }))}
+              />
+            ) : null}
+            {initial.custom || saved ? <Field label={t("serviceName")} value={name} onChangeText={setName} placeholder={title} maxLength={40} /> : null}
+            {initial.custom ? null : <Field label={t("apiKey")} value={key} onChangeText={writeKey} {...secret} />}
+            <Field
+              label={t("baseUrl")}
+              value={address}
+              onChangeText={(next) => { setAddress(next); setProblem(null); }}
+              monospaced
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="url"
+              placeholder="https://"
+              error={addressProblem ?? wrong("address")}
             />
-          ) : null}
-          {initial.custom || saved ? <Field label={t("serviceName")} value={name} onChangeText={setName} placeholder={title} maxLength={40} /> : null}
-          {initial.custom ? null : <Field label={t("apiKey")} value={key} onChangeText={writeKey} {...secret} />}
-          <Field
-            label={t("baseUrl")}
-            value={address}
-            onChangeText={(next) => { setAddress(next); setProblem(null); }}
-            monospaced
-            autoCapitalize="none"
-            autoCorrect={false}
-            keyboardType="url"
-            placeholder="https://"
-            error={addressProblem ?? wrong("address")}
-          />
-          {initial.custom ? <Field label={t("apiKey")} value={key} onChangeText={writeKey} {...secret} /> : null}
-          <Text style={[type.note, { color: c.ink2, lineHeight: 19 }]}>
-            {t("remoteProviderPrivacyNote", { machine: link.machine.name })}
-          </Text>
-        </View>
+            {initial.custom ? <Field label={t("apiKey")} value={key} onChangeText={writeKey} {...secret} /> : null}
+          </View>
+        </InsetGroup>
         {problem && !problem.at ? (
           <Text accessibilityLiveRegion="polite" selectable style={[type.callout, { color: c.danger, paddingHorizontal: space.xl }]}>
             {problem.text}
           </Text>
         ) : null}
-        <Group
-          {...(all.length ? { title: models.length ? t("chosenModels", { count: models.length }) : t("model") } : {})}
+        <InsetGroup
+          title={all.length ? (models.length ? t("chosenModels", { count: models.length }) : t("model")) : t("model")}
           {...(listed ? { action: <Again busy={busy} onPress={() => void load()} /> } : {})}
         >
           {all.length > 8 ? (
-            <View style={{ flexDirection: "row", paddingHorizontal: space.xl, paddingBottom: space.xs }}>
+            <View style={{ flexDirection: "row", paddingHorizontal: space.l, paddingTop: space.m, paddingBottom: space.s, borderBottomWidth: HAIR, borderBottomColor: divider }}>
               <Search value={query} onChange={setQuery} placeholder={t("searchModels")} />
             </View>
           ) : null}
-          {matching.slice(0, SHOWN).map((id) => {
+          {matching.slice(0, SHOWN).map((id, index) => {
             const meta = lookupModelMeta(id, { baseUrl: url ?? initial.baseUrl, protocol, name: title });
             const spec = meta.source !== "default"
               ? [
@@ -296,11 +301,12 @@ function RemoteProviderForm({ link, initial }: { link: MachineLink; initial: For
                 title={id}
                 note={spec}
                 selected={models.includes(id)}
+                last={index === Math.min(matching.length, SHOWN) - 1}
                 onPress={() => toggle(id)}
               />
             );
           })}
-          <View style={{ paddingHorizontal: space.xl, paddingTop: all.length ? space.xl : 0 }}>
+          <View style={{ padding: space.l, borderTopWidth: matching.length ? HAIR : 0, borderTopColor: divider }}>
             <Field
               label={t("addModelId")}
               value={manual}
@@ -314,8 +320,12 @@ function RemoteProviderForm({ link, initial }: { link: MachineLink; initial: For
               right={<IconButton name="plus" label={t("addModelId")} disabled={!manual.trim()} onPress={add} />}
             />
           </View>
-        </Group>
-        {canDelete ? <Row danger last title={t("removeProvider")} onPress={() => setRemoving(true)} /> : null}
+        </InsetGroup>
+        {canDelete ? (
+          <InsetGroup>
+            <Row icon="remove" danger last title={t("removeProvider")} onPress={() => setRemoving(true)} />
+          </InsetGroup>
+        ) : null}
       </KeyboardAwareScrollView>
       {canEdit ? (
         <OverForm>
@@ -339,11 +349,9 @@ function RemoteProviderForm({ link, initial }: { link: MachineLink; initial: For
 }
 
 function Again({ busy, onPress }: { busy: boolean; onPress(): void }) {
-  const { c } = useTheme();
-  if (busy) return <ActivityIndicator size="small" color={c.ink3} style={{ paddingHorizontal: space.s }} />;
   return (
-    <PressText role="button" hitSlop={10} onPress={onPress} style={{ paddingHorizontal: space.s }}>
-      <Text style={[type.label, { color: c.ink }]}>{t("fetchModels")}</Text>
+    <PressText role="button" hitSlop={8} onPress={busy ? () => undefined : onPress}>
+      <RowAction busy={busy} label={busy ? t("testing") : t("fetchModels")} />
     </PressText>
   );
 }

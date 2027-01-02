@@ -4,7 +4,7 @@ import { DarkTheme, DefaultTheme, Stack, ThemeProvider, type Theme } from "expo-
 import { StatusBar } from "expo-status-bar";
 import * as SystemUI from "expo-system-ui";
 import { useEffect, useMemo } from "react";
-import { Platform, View } from "react-native";
+import { Platform, StyleSheet, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 
@@ -53,7 +53,7 @@ export default function Layout() {
           <StatusBar style={dark ? "light" : "dark"} />
           <NavigationBar style={dark ? "light" : "dark"} />
           <View key={activeLocale} style={{ flex: 1, flexDirection: "row", backgroundColor: c.plate }}>
-            {wide && started ? <View style={{ width: 348 }}><Conversations aside /></View> : null}
+            {wide && started ? <View style={{ width: 348, borderRightWidth: StyleSheet.hairlineWidth, borderRightColor: c.line }}><Conversations aside /></View> : null}
             <View style={{ flex: 1, backgroundColor: c.plate }}>
               <Stack
                 screenOptions={{

@@ -8,9 +8,10 @@ import { useStore } from "@/lib/use-store";
 import { importSkillUrl, removeSkill, saveSkill, skills } from "@/models/registry";
 import { parseSkillMarkdown } from "@/models/skills";
 import type { SkillRecord } from "@/models/types";
-import { radius, space, type, useTheme } from "@/theme";
+import { space, type, useTheme } from "@/theme";
 import { Foot, LINE } from "@/ui/Composer";
-import { Button, Field, Row, Toggle } from "@/ui/controls";
+import { Button, Field, InsetGroup, Row, Tag, Toggle } from "@/ui/controls";
+import { Icon } from "@/ui/Icon";
 import { Bar, OverForm, Screen, column, underBars, useBarInset, useLeave, useLow } from "@/ui/Screen";
 import { Confirm } from "@/ui/Sheet";
 import { toast } from "@/ui/toast";
@@ -78,49 +79,67 @@ function SkillForm({ initial, saved }: { initial: SkillRecord | null; saved: boo
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         style={{ flex: 1 }}
-        contentContainerStyle={[column, { paddingTop: top + space.s, paddingBottom: foot + space.xl, gap: space.xl }]}
+        contentContainerStyle={[column, { paddingTop: top + space.m, paddingBottom: foot + space.xxl, gap: space.xl }]}
       >
-        <View style={{ paddingHorizontal: space.xl, gap: space.m }}>
-          <Field
-            label={t("skillUrl")}
-            value={urlInput}
-            onChangeText={(next) => { setUrlInput(next); setImportError(null); }}
-            monospaced
-            autoCapitalize="none"
-            autoCorrect={false}
-            keyboardType="url"
-            placeholder="https://github.com/.../SKILL.md"
-            error={importError}
-          />
-          <Button label={t("skillImport")} busy={importing} disabled={!urlInput.trim()} onPress={() => void doImport()} />
-        </View>
+        <InsetGroup>
+          <View style={{ padding: space.l, gap: space.m }}>
+            <Field
+              label={t("skillUrl")}
+              value={urlInput}
+              onChangeText={(next) => { setUrlInput(next); setImportError(null); }}
+              monospaced
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="url"
+              placeholder="https://github.com/.../SKILL.md"
+              error={importError}
+            />
+            <Button compact icon="download" label={t("skillImport")} busy={importing} disabled={!urlInput.trim()} onPress={() => void doImport()} />
+          </View>
+        </InsetGroup>
 
         {parsed ? (
-          <View style={{ marginHorizontal: space.xl, padding: space.m, borderRadius: radius.m, backgroundColor: c.fill, gap: space.xs }}>
-            <Text style={[type.row, { color: c.ink, fontWeight: "600" }]}>{parsed.name}</Text>
-            {parsed.description ? <Text style={[type.note, { color: c.ink2 }]}>{parsed.description}</Text> : null}
-            <Text style={[type.note, { color: c.ink3 }]}>{t("skillHint", { name: parsed.name })}</Text>
-          </View>
+          <InsetGroup>
+            <View style={{ padding: space.l, gap: space.s }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: space.s }}>
+                <Icon name="sparkles" size={16} color={c.ink} />
+                <Text style={[type.row, { color: c.ink, fontWeight: "600", flex: 1 }]} numberOfLines={1}>{parsed.name}</Text>
+                <Tag label={`/${parsed.name}`} />
+              </View>
+              {parsed.description ? <Text style={[type.note, { color: c.ink2, lineHeight: 19 }]}>{parsed.description}</Text> : null}
+              <Text style={[type.caption, { color: c.ink3, fontWeight: "400" }]}>{t("skillHint", { name: parsed.name })}</Text>
+            </View>
+          </InsetGroup>
         ) : null}
 
-        <View style={{ paddingHorizontal: space.xl, gap: space.s }}>
-          <Field
-            label={t("skillContent")}
-            value={raw}
-            onChangeText={setRaw}
-            monospaced
-            multiline
-            placeholder={SAMPLE_SKILL}
-            style={{ minHeight: 220, textAlignVertical: "top" }}
+        <InsetGroup>
+          <View style={{ padding: space.l }}>
+            <Field
+              label={t("skillContent")}
+              value={raw}
+              onChangeText={setRaw}
+              monospaced
+              multiline
+              placeholder={SAMPLE_SKILL}
+              style={{ minHeight: 220, textAlignVertical: "top" }}
+            />
+          </View>
+        </InsetGroup>
+
+        <InsetGroup>
+          <Row
+            last
+            icon="sparkles"
+            title={t("skillEnabled")}
+            right={<Toggle label={t("skillEnabled")} value={enabled} onChange={setEnabled} />}
           />
-        </View>
+        </InsetGroup>
 
-        <Row
-          title={t("skillEnabled")}
-          right={<Toggle label={t("skillEnabled")} value={enabled} onChange={setEnabled} />}
-        />
-
-        {saved && initial ? <Row danger last title={t("removeSkill")} onPress={() => setRemoving(true)} /> : null}
+        {saved && initial ? (
+          <InsetGroup>
+            <Row icon="remove" danger last title={t("removeSkill")} onPress={() => setRemoving(true)} />
+          </InsetGroup>
+        ) : null}
       </KeyboardAwareScrollView>
       <OverForm>
         <Foot onSize={setFoot}>

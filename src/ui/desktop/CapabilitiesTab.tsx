@@ -10,7 +10,7 @@ import { notifyRemoteModelsChanged, remoteModelsVersion } from "@/machines/remot
 import { errorCode } from "@/machines/remote-conversation";
 import { serviceAt } from "@/models/makers";
 import { space, type, useTheme } from "@/theme";
-import { Empty, Group, IconButton, Row, Skeleton, Toggle } from "@/ui/controls";
+import { Empty, HAIR, IconButton, InsetGroup, Row, Skeleton, Tag, Toggle } from "@/ui/controls";
 import { ScalePressable, SoftEnter } from "@/ui/motion";
 import { column, underBars } from "@/ui/Screen";
 import { ServiceMark } from "@/ui/ServiceMark";
@@ -32,7 +32,8 @@ type PluginItem = { id: string; name: string; version: string; enabled: boolean;
 type SubagentItem = { id: string; name?: string; description?: string; enabled: boolean };
 
 export function CapabilitiesTab({ link, top, bottom }: { link: MachineLink; top: number; bottom: number }) {
-  const { c } = useTheme();
+  const { c, dark } = useTheme();
+  const softBorder = dark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.06)";
   const router = useRouter();
   const modelVersion = useStore(remoteModelsVersion)[link.machine.id] ?? 0;
   const tabs = useMemo((): SubTab[] => {
@@ -201,10 +202,10 @@ export function CapabilitiesTab({ link, top, bottom }: { link: MachineLink; top:
   return (
     <ScrollView
       {...underBars(top, bottom)}
-      refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load(tab)} progressViewOffset={top} tintColor={c.ink3} />}
-      contentContainerStyle={[column, { paddingTop: top + space.s, paddingBottom: bottom + space.xxl, gap: space.l }]}
+      refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load(tab)} progressViewOffset={top} tintColor={c.ink3} colors={[c.ink]} progressBackgroundColor={c.surface} />}
+      contentContainerStyle={[column, { paddingTop: top + space.m, paddingBottom: bottom + space.xxl, gap: space.l }]}
     >
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: space.s, paddingHorizontal: space.xl }}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: space.s, paddingHorizontal: space.l }}>
         {tabs.map((id) => {
           const active = id === tab;
           return (
@@ -215,15 +216,17 @@ export function CapabilitiesTab({ link, top, bottom }: { link: MachineLink; top:
               accessibilityState={{ selected: active }}
               onPress={() => { feel.select(); setTab(id); }}
               style={{
-                height: 32,
+                height: 31,
                 paddingHorizontal: 14,
-                borderRadius: 16,
+                borderRadius: 15.5,
+                borderWidth: active ? 0 : HAIR,
+                borderColor: softBorder,
                 alignItems: "center",
                 justifyContent: "center",
                 backgroundColor: active ? c.ink : c.fill,
               }}
             >
-              <Text style={[type.label, { color: active ? c.onInk : c.ink2 }]}>{tabLabel(id)}</Text>
+              <Text style={[type.note, { fontWeight: active ? "600" : "500", color: active ? c.onInk : c.ink2 }]}>{tabLabel(id)}</Text>
             </ScalePressable>
           );
         })}
@@ -235,7 +238,7 @@ export function CapabilitiesTab({ link, top, bottom }: { link: MachineLink; top:
           <View style={{ gap: space.m }}>
             {!providers.length ? <Empty icon="agent" text={t("noModels")} /> : null}
             {providers.length || link.supports("provider/create") ? (
-              <Group>
+              <InsetGroup>
                 {providers.map((p, index) => {
                   const canManage = link.supports("provider/update") || link.supports("provider/delete");
                   const isLast = index === providers.length - 1 && !link.supports("provider/create");
@@ -271,7 +274,7 @@ export function CapabilitiesTab({ link, top, bottom }: { link: MachineLink; top:
                     onPress={() => router.push(`/machine-provider/${encodeURIComponent(link.machine.id)}/new`)}
                   />
                 ) : null}
-              </Group>
+              </InsetGroup>
             ) : null}
           </View>
         )
@@ -279,7 +282,7 @@ export function CapabilitiesTab({ link, top, bottom }: { link: MachineLink; top:
 
       {tab === "mcp" ? (
         mcps === null ? <Skeleton rows={3} /> : !mcps.servers.length ? <Empty icon="tool" text={t("noItems")} /> : (
-          <Group>
+          <InsetGroup>
             {mcps.servers.map((m, index) => {
               const st = mcps.statuses.get(m.id);
               const note = [
@@ -295,6 +298,7 @@ export function CapabilitiesTab({ link, top, bottom }: { link: MachineLink; top:
                   last={index === mcps.servers.length - 1}
                   right={
                     <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                      {st?.state === "failed" ? <Tag tone="danger" label={t("stepFailed")} /> : null}
                       {link.supports("mcp/test") ? (
                         busyId === `mcp:${m.id}`
                           ? <ActivityIndicator size="small" color={c.ink3} style={{ width: 36 }} />
@@ -308,41 +312,47 @@ export function CapabilitiesTab({ link, top, bottom }: { link: MachineLink; top:
                 />
               );
             })}
-          </Group>
+          </InsetGroup>
         )
       ) : null}
 
       {tab === "skills" ? (
         skills === null ? <Skeleton rows={3} /> : !skills.length ? <Empty icon="sparkles" text={t("noItems")} /> : (
-          <Group>
+          <InsetGroup>
             {skills.map((s, index) => (
               <Row
                 key={`${s.builtin ? "b" : "u"}:${s.id}`}
                 icon="sparkles"
                 title={s.name || s.id}
-                note={[s.builtin ? t("builtinLabel") : null, s.description].filter(Boolean).join(" · ") || null}
+                note={s.description || null}
                 last={index === skills.length - 1}
-                right={(s.builtin ? link.supports("skill/builtinSetEnabled") : link.supports("skill/setEnabled")) ? (
-                  <Toggle label={s.name || s.id} value={s.enabled} onChange={(next) => void toggleSkill(s, next)} />
-                ) : null}
+                right={
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                    {s.builtin ? <Tag label={t("builtinLabel")} /> : null}
+                    {(s.builtin ? link.supports("skill/builtinSetEnabled") : link.supports("skill/setEnabled")) ? (
+                      <Toggle label={s.name || s.id} value={s.enabled} onChange={(next) => void toggleSkill(s, next)} />
+                    ) : null}
+                  </View>
+                }
               />
             ))}
-          </Group>
+          </InsetGroup>
         )
       ) : null}
 
       {tab === "plugins" ? (
         plugins === null ? <Skeleton rows={3} /> : !plugins.length ? <Empty icon="sliders" text={t("noItems")} /> : (
-          <Group>
+          <InsetGroup>
             {plugins.map((p, index) => (
               <Row
                 key={p.id}
                 icon="sliders"
                 title={p.name}
-                note={[`v${p.version}`, p.status === "error" ? t("stepFailed") : null, p.description].filter(Boolean).join(" · ")}
+                note={[`v${p.version}`, p.description].filter(Boolean).join(" · ")}
                 last={index === plugins.length - 1}
                 right={
                   <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                    {p.status === "error" ? <Tag tone="danger" label={t("stepFailed")} /> : null}
                     {p.enabled && link.supports("plugin/reload") ? (
                       busyId === `plugin:${p.id}`
                         ? <ActivityIndicator size="small" color={c.ink3} style={{ width: 36 }} />
@@ -355,13 +365,13 @@ export function CapabilitiesTab({ link, top, bottom }: { link: MachineLink; top:
                 }
               />
             ))}
-          </Group>
+          </InsetGroup>
         )
       ) : null}
 
       {tab === "subagents" ? (
         subagents === null ? <Skeleton rows={3} /> : !subagents.length ? <Empty icon="agent" text={t("noItems")} /> : (
-          <Group>
+          <InsetGroup>
             {subagents.map((s, index) => (
               <Row
                 key={s.id}
@@ -374,7 +384,7 @@ export function CapabilitiesTab({ link, top, bottom }: { link: MachineLink; top:
                 ) : null}
               />
             ))}
-          </Group>
+          </InsetGroup>
         )
       ) : null}
       </SoftEnter>

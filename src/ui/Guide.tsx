@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Text, View } from "react-native";
+import { Text, View, useWindowDimensions } from "react-native";
 import Svg, { Path } from "react-native-svg";
 
 import { t } from "@/i18n";
@@ -22,17 +22,26 @@ const CODE = (() => {
 /** Where PI-Desktop shows the pairing code, as it looks there, with the three places to press in order. */
 export function Guide() {
   const { c } = useTheme();
+  const { width: screenWidth } = useWindowDimensions();
+  const maxAvailable = Math.max(240, screenWidth - 40);
+  const scale = Math.min(1, maxAvailable / 324);
   const bar = (width: number, tint = c.pressed) => <View style={{ width, height: 6, borderRadius: 3, backgroundColor: tint }} />;
-  const word = (text: string, color = c.ink, weight: "500" | "700" = "500", size = 11) => <Text allowFontScaling={false} numberOfLines={1} style={{ fontSize: size, lineHeight: size + 4, fontWeight: weight, color }}>{text}</Text>;
+  const word = (text: string, color = c.ink, weight: "500" | "700" = "500", size = 11) => <Text allowFontScaling={false} numberOfLines={1} style={{ fontSize: size, lineHeight: size + 4, fontWeight: weight, color, includeFontPadding: false }}>{text}</Text>;
   const step = (count: number, children: ReactNode) => (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
       {children}
-      <View style={{ width: 16, height: 16, borderRadius: 8, backgroundColor: c.signal, alignItems: "center", justifyContent: "center" }}><Text allowFontScaling={false} style={{ fontSize: 10, lineHeight: 13, fontWeight: "700", color: c.onInk }}>{count}</Text></View>
+      <View style={{ width: 16, height: 16, borderRadius: 8, backgroundColor: c.signal, alignItems: "center", justifyContent: "center" }}><Text allowFontScaling={false} style={{ fontSize: 10, lineHeight: 13, fontWeight: "700", color: c.onInk, includeFontPadding: false }}>{count}</Text></View>
     </View>
   );
   const frame = { position: "absolute", borderRadius: 14, borderCurve: "continuous", borderWidth: HAIR, borderColor: c.line, boxShadow: c.float } as const;
   return (
-    <View accessible accessibilityRole="image" accessibilityLabel={t("pairPath")} style={{ width: 324, height: 282, alignSelf: "center" }}>
+    <View
+      accessible
+      accessibilityRole="image"
+      accessibilityLabel={t("pairPath")}
+      style={{ width: 324 * scale, height: 282 * scale, alignSelf: "center", alignItems: "center", justifyContent: "center" }}
+    >
+      <View style={{ width: 324, height: 282, transform: scale < 1 ? [{ scale }] : undefined }}>
       <View style={[frame, { left: 0, top: 0, width: 304, height: 204, flexDirection: "row", overflow: "hidden", backgroundColor: c.plate }]}>
         <View style={{ width: 88, backgroundColor: c.rail, padding: 9, gap: 10 }}>
           <View style={{ flexDirection: "row", gap: 4, paddingBottom: 6 }}>{[0, 1, 2].map((dot) => <View key={dot} style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: c.pressed }} />)}</View>
@@ -60,6 +69,7 @@ export function Guide() {
           <Svg width={96} height={96} viewBox={`0 0 ${GRID} ${GRID}`}><Path d={CODE} fill="#17181A" fillRule="evenodd" /></Svg>
           <View style={{ position: "absolute", left: 45, top: 44 }}><Mark size={24} color="#17181A" /></View>
         </View>
+      </View>
       </View>
     </View>
   );

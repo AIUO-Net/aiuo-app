@@ -548,9 +548,20 @@ function ImageLightbox({
         >
           <GlassButton night name="close" label={t("close")} onPress={onClose} />
           {many ? (
-            <Text style={[type.label, { color: "#FFFFFF", fontVariant: ["tabular-nums"] }]}>
-              {`${index + 1} / ${images.length}`}
-            </Text>
+            <View
+              style={{
+                paddingHorizontal: 12,
+                paddingVertical: 5,
+                borderRadius: 999,
+                backgroundColor: "rgba(28,28,30,0.78)",
+                borderWidth: 0.5,
+                borderColor: "rgba(255,255,255,0.14)",
+              }}
+            >
+              <Text style={[type.label, { color: "#FFFFFF", fontVariant: ["tabular-nums"], includeFontPadding: false }]}>
+                {`${index + 1} / ${images.length}`}
+              </Text>
+            </View>
           ) : <View />}
           {saving ? (
             <View

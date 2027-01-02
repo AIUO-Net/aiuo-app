@@ -11,7 +11,7 @@ import { mcpServers, removeMcpServer, saveMcpServer, testMcpServer } from "@/mod
 import type { McpServerConfig, McpToolInfo, McpTransport } from "@/models/types";
 import { space, type, useTheme } from "@/theme";
 import { Foot, LINE } from "@/ui/Composer";
-import { Button, Field, Group, Row, Segmented, Toggle } from "@/ui/controls";
+import { Button, Field, InsetGroup, Row, Segmented, Toggle } from "@/ui/controls";
 import { Bar, OverForm, Screen, column, underBars, useBarInset, useLeave, useLow } from "@/ui/Screen";
 import { Confirm } from "@/ui/Sheet";
 import { toast } from "@/ui/toast";
@@ -91,70 +91,84 @@ function McpForm({ initial, saved }: { initial: McpServerConfig; saved: boolean 
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         style={{ flex: 1 }}
-        contentContainerStyle={[column, { paddingTop: top + space.s, paddingBottom: foot + space.xl, gap: space.xl }]}
+        contentContainerStyle={[column, { paddingTop: top + space.m, paddingBottom: foot + space.xxl, gap: space.xl }]}
       >
-        <View style={{ paddingHorizontal: space.xl, gap: space.xl }}>
-          <Field label={t("serviceName")} value={name} onChangeText={setName} placeholder={displayName || t("mcpDefaultName")} maxLength={40} />
-          <Field
-            label={t("mcpUrl")}
-            value={urlInput}
-            onChangeText={(next) => { setUrlInput(next); setError(null); }}
-            monospaced
-            autoCapitalize="none"
-            autoCorrect={false}
-            keyboardType="url"
-            placeholder="https://example.com/mcp"
-            error={urlError}
-          />
-          <View style={{ gap: space.s }}>
-            <Text style={[type.label, { color: c.ink2 }]}>{t("mcpTransport")}</Text>
-            <Segmented<McpTransport>
-              label={t("mcpTransport")}
-              value={transport}
-              onChange={(next) => setTransport(next)}
-              options={TRANSPORTS.map((value) => ({ value, label: t(`mcpTransport_${value}`) }))}
+        <InsetGroup>
+          <View style={{ padding: space.l, gap: space.l }}>
+            <Field label={t("serviceName")} value={name} onChangeText={setName} placeholder={displayName || t("mcpDefaultName")} maxLength={40} />
+            <Field
+              label={t("mcpUrl")}
+              value={urlInput}
+              onChangeText={(next) => { setUrlInput(next); setError(null); }}
+              monospaced
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="url"
+              placeholder="https://example.com/mcp"
+              error={urlError}
+            />
+            <View style={{ gap: 6 }}>
+              <Text style={[type.caption, { fontSize: 12.5, fontWeight: "600", color: c.ink2 }]}>{t("mcpTransport")}</Text>
+              <Segmented<McpTransport>
+                label={t("mcpTransport")}
+                value={transport}
+                onChange={(next) => setTransport(next)}
+                options={TRANSPORTS.map((value) => ({ value, label: t(`mcpTransport_${value}`) }))}
+              />
+            </View>
+            <Button compact icon="retry" label={t("mcpFetchTools")} busy={busy} disabled={!validUrl} onPress={() => void testAndFetch()} />
+            {error ? <Text selectable style={[type.note, { color: c.danger, lineHeight: 19 }]}>{error}</Text> : null}
+          </View>
+        </InsetGroup>
+
+        <InsetGroup note={t("mcpSecretHint")}>
+          <View style={{ padding: space.l, gap: space.l }}>
+            <Field
+              label={t("mcpHeaderName")}
+              value={headerName}
+              onChangeText={setHeaderName}
+              monospaced
+              autoCapitalize="none"
+              autoCorrect={false}
+              placeholder="Authorization"
+            />
+            <Field
+              label={t("mcpSecret")}
+              value={secret}
+              onChangeText={setSecret}
+              monospaced
+              secureTextEntry
+              autoCapitalize="none"
+              autoCorrect={false}
+              autoComplete="off"
+              textContentType="none"
+              placeholder={saved ? t("keySaved") : ""}
             />
           </View>
-          <Field
-            label={t("mcpHeaderName")}
-            value={headerName}
-            onChangeText={setHeaderName}
-            monospaced
-            autoCapitalize="none"
-            autoCorrect={false}
-            placeholder="Authorization"
-          />
-          <Field
-            label={t("mcpSecret")}
-            value={secret}
-            onChangeText={setSecret}
-            monospaced
-            secureTextEntry
-            autoCapitalize="none"
-            autoCorrect={false}
-            autoComplete="off"
-            textContentType="none"
-            placeholder={saved ? t("keySaved") : ""}
-            hint={t("mcpSecretHint")}
-          />
-          <Button label={t("mcpFetchTools")} busy={busy} disabled={!validUrl} onPress={() => void testAndFetch()} />
-          {error ? <Text selectable style={[type.note, { color: c.danger }]}>{error}</Text> : null}
-        </View>
+        </InsetGroup>
 
-        <Row
-          title={t("mcpEnabled")}
-          right={<Toggle label={t("mcpEnabled")} value={enabled} onChange={setEnabled} />}
-        />
+        <InsetGroup>
+          <Row
+            last
+            icon="server"
+            title={t("mcpEnabled")}
+            right={<Toggle label={t("mcpEnabled")} value={enabled} onChange={setEnabled} />}
+          />
+        </InsetGroup>
 
         {tools.length ? (
-          <Group title={t("mcpDiscoveredTools", { count: tools.length })}>
+          <InsetGroup title={t("mcpDiscoveredTools", { count: tools.length })}>
             {tools.map((tool, index) => (
               <Row key={tool.name} icon="tool" title={tool.name} note={tool.description || undefined} last={index === tools.length - 1} />
             ))}
-          </Group>
+          </InsetGroup>
         ) : null}
 
-        {saved ? <Row danger last title={t("removeMcpServer")} onPress={() => setRemoving(true)} /> : null}
+        {saved ? (
+          <InsetGroup>
+            <Row icon="remove" danger last title={t("removeMcpServer")} onPress={() => setRemoving(true)} />
+          </InsetGroup>
+        ) : null}
       </KeyboardAwareScrollView>
       <OverForm>
         <Foot onSize={setFoot}>

@@ -42,7 +42,7 @@ export type Control = { name: IconName; label: string; onPress(): void; disabled
 export function GlassGroup({ controls, size = TAP, low = size === TAP, night = false }: { controls: readonly Control[]; size?: number; low?: boolean; /** Over a camera picture, which is dark in every theme. */ night?: boolean }) {
   return (
     <Glass interactive low={low} night={night} style={{ flexDirection: "row", height: size, borderRadius: size / 2 }}>
-      {controls.map((control) => <IconButton key={control.name} {...control} {...(night && GLASS ? { color: palettes.dark.ink } : {})} box={size} bare />)}
+      {controls.map((control) => <IconButton key={control.name} {...control} {...(night ? { color: palettes.dark.ink } : {})} box={size} bare />)}
     </Glass>
   );
 }
@@ -52,12 +52,22 @@ export function Button({ label, onPress, kind = "secondary", icon, busy, disable
   label: string; onPress(): void; kind?: "primary" | "secondary" | "danger" | "plain"; icon?: IconName; busy?: boolean; disabled?: boolean; compact?: boolean; style?: StyleProp<ViewStyle>;
 }) {
   const { c, dark } = useTheme();
+  const inCard = use(Inset);
   const off = Boolean(disabled || busy);
   /** Out of use it is grey like the rest, never see-through: it may float over content. */
   const idle = off && !busy;
   const ink = idle ? c.ink3 : kind === "primary" || kind === "danger" ? c.onInk : c.ink;
   const { animatedStyle, onPressIn, onPressOut } = usePressScale(0.97, off);
-  const secondaryBorder = dark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.06)";
+  const secondaryBorder = dark ? "rgba(255,255,255,0.09)" : "rgba(0,0,0,0.07)";
+  const bg = kind === "plain"
+    ? undefined
+    : idle
+      ? (inCard ? (dark ? c.plate : c.fill) : c.fill)
+      : kind === "secondary"
+        ? (inCard ? (dark ? c.pressed : c.surface) : c.fill)
+        : kind === "danger"
+          ? c.danger
+          : c.ink;
   return (
     <Animated.View style={[style, animatedStyle]}>
       <Pressable
@@ -68,18 +78,18 @@ export function Button({ label, onPress, kind = "secondary", icon, busy, disable
           paddingVertical: compact ? 10 : space.m,
           borderRadius: compact ? 14 : 15,
           borderCurve: "continuous",
-          borderWidth: kind === "secondary" && !idle ? HAIR : 0,
+          borderWidth: (kind === "secondary" && !idle) || (inCard && idle && kind !== "plain") ? HAIR : 0,
           borderColor: secondaryBorder,
           flexDirection: "row",
           gap: 7,
           alignItems: "center",
           justifyContent: "center",
-          backgroundColor: kind === "plain" ? undefined : idle || kind === "secondary" ? c.fill : kind === "danger" ? c.danger : c.ink,
+          backgroundColor: bg,
           opacity: pressed ? 0.82 : 1,
         })}
       >
         {busy ? <ActivityIndicator size="small" color={ink} /> : icon ? <Icon name={icon} size={compact ? 17 : 18} color={ink} weight={1.75} /> : null}
-        <Text numberOfLines={1} style={[type.row, { fontSize: compact ? 14.5 : 15.5, color: ink, fontWeight: "600", flexShrink: 1, textAlign: "center" }]}>{label}</Text>
+        <Text numberOfLines={1} style={[type.row, { fontSize: compact ? 14.5 : 15.5, color: ink, fontWeight: "600", flexShrink: 1, textAlign: "center", includeFontPadding: false }]}>{label}</Text>
       </Pressable>
     </Animated.View>
   );
@@ -176,38 +186,96 @@ export function InsetGroup({ title, note, children, action }: { title?: string; 
 }
 
 export function Field({ label, error, hint, monospaced, right, titled, autoFocus, ...input }: TextInputProps & { label: string; /** What stands above it says what goes in, so the label is only read out. */ titled?: boolean; error?: string | null; hint?: string; monospaced?: boolean; right?: ReactNode }) {
-  const { c } = useTheme();
+  const { c, dark } = useTheme();
+  const inCard = use(Inset);
   const look = useFieldLook();
   const [focused, setFocused] = useState(false);
   const field = useRef<TextInputInstance>(null);
   // Asked for, not handed on: with `autoFocus` iOS leaves out `selectTextOnFocus`.
   useEffect(() => { if (autoFocus) field.current?.focus(); }, []);
+  const restingBorder = dark ? "rgba(255,255,255,0.09)" : "rgba(0,0,0,0.07)";
+  const bg = inCard ? (dark ? c.plate : c.surface) : c.fill;
+  const multiline = Boolean(input.multiline);
   return (
-    <View style={{ gap: space.s }}>
-      {titled ? null : <Text style={[type.label, { color: c.ink2 }]}>{label}</Text>}
-      <View style={{ flexDirection: "row", alignItems: "center", borderRadius: radius.m, borderCurve: "continuous", backgroundColor: c.fill, borderWidth: 1.5, borderColor: error ? c.danger : focused ? c.ink : c.fill }}>
+    <View style={{ gap: 6 }}>
+      {titled ? null : <Text style={[type.caption, { fontSize: 12.5, fontWeight: "600", color: c.ink2 }]}>{label}</Text>}
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: multiline ? "flex-start" : "center",
+          borderRadius: radius.m,
+          borderCurve: "continuous",
+          backgroundColor: bg,
+          borderWidth: error || focused ? 1.5 : HAIR,
+          borderColor: error ? c.danger : focused ? c.ink : restingBorder,
+        }}
+      >
         <TextInput
-          ref={field} accessibilityLabel={label} accessibilityHint={error ?? hint} {...look}
-          {...input} onFocus={(event) => { setFocused(true); input.onFocus?.(event); }} onBlur={(event) => { setFocused(false); input.onBlur?.(event); }}
-          style={[{ flex: 1, minHeight: 48, paddingHorizontal: space.m + 2, paddingVertical: space.m, color: c.ink, fontSize: 16 }, monospaced && { ...type.code, fontSize: 15, lineHeight: undefined }, input.style]}
+          ref={field}
+          accessibilityLabel={label}
+          accessibilityHint={error ?? hint}
+          {...look}
+          {...input}
+          onFocus={(event) => { setFocused(true); input.onFocus?.(event); }}
+          onBlur={(event) => { setFocused(false); input.onBlur?.(event); }}
+          textAlignVertical={input.textAlignVertical ?? (multiline ? "top" : "center")}
+          style={[
+            {
+              flex: 1,
+              minHeight: multiline ? 96 : 48,
+              paddingHorizontal: space.m + 2,
+              paddingVertical: multiline ? space.m : Platform.OS === "android" ? 10 : space.m,
+              color: c.ink,
+              fontSize: 15.5,
+            },
+            monospaced && { ...type.code, fontSize: 14.5, lineHeight: multiline ? 21 : undefined },
+            input.style,
+          ]}
         />
-        {right}
+        {right ? <View style={multiline ? { paddingTop: space.xs } : undefined}>{right}</View> : null}
       </View>
-      {error ? <Text accessibilityLiveRegion="polite" style={[type.note, { color: c.danger }]}>{error}</Text> : hint ? <Text style={[type.note, { color: c.ink2 }]}>{hint}</Text> : null}
+      {error ? <Text accessibilityLiveRegion="polite" style={[type.note, { color: c.danger }]}>{error}</Text> : hint ? <Text style={[type.note, { color: c.ink2, lineHeight: 19 }]}>{hint}</Text> : null}
     </View>
   );
 }
 
 /** What a search field looks like wherever it stands: on `fill` in a page, or on glass at the bottom. */
 export function Search({ value, onChange, placeholder, autoFocus, onGlass }: { value: string; onChange(text: string): void; placeholder: string; autoFocus?: boolean; onGlass?: boolean }) {
-  const { c } = useTheme();
+  const { c, dark } = useTheme();
+  const inCard = use(Inset);
   const look = useFieldLook();
+  const restingBorder = dark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.06)";
   return (
-    <View style={{ flex: 1, height: onGlass ? 52 : 44, flexDirection: "row", alignItems: "center", gap: space.s, paddingLeft: space.l, paddingRight: value ? space.xs : space.l, borderRadius: 26, backgroundColor: onGlass ? undefined : c.fill }}>
-      <Icon name="search" size={18} color={c.ink2} />
+    <View
+      style={{
+        flex: 1,
+        height: onGlass ? 52 : 42,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: space.s,
+        paddingLeft: space.l,
+        paddingRight: value ? space.xs : space.l,
+        borderRadius: onGlass ? 26 : 14,
+        borderCurve: "continuous",
+        backgroundColor: onGlass ? undefined : inCard ? (dark ? c.plate : c.surface) : c.fill,
+        borderWidth: onGlass ? 0 : HAIR,
+        borderColor: restingBorder,
+      }}
+    >
+      <Icon name="search" size={17} color={c.ink3} />
       <TextInput
-        accessibilityLabel={placeholder} placeholder={placeholder} {...look} value={value} onChangeText={onChange} autoFocus={autoFocus} autoCapitalize="none" autoCorrect={false}
-        maxFontSizeMultiplier={1.6} returnKeyType="search" style={{ flex: 1, height: "100%", paddingVertical: 0, color: c.ink, fontSize: 16 }}
+        accessibilityLabel={placeholder}
+        placeholder={placeholder}
+        {...look}
+        value={value}
+        onChangeText={onChange}
+        autoFocus={autoFocus}
+        autoCapitalize="none"
+        autoCorrect={false}
+        maxFontSizeMultiplier={1.6}
+        returnKeyType="search"
+        textAlignVertical="center"
+        style={{ flex: 1, height: "100%", paddingVertical: 0, color: c.ink, fontSize: 15.5, includeFontPadding: false }}
       />
       {value ? <IconButton name="close" label={t("clear")} size={16} box={34} color={c.ink3} onPress={() => onChange("")} /> : null}
     </View>
@@ -362,12 +430,26 @@ export function Empty({ icon, text, note, meta, action }: { icon?: IconName; tex
  * the user is needed, `ink` for work in motion, `quiet` for everything else.
  */
 export function Tag({ label, tone = "quiet" }: { label: string; tone?: "signal" | "danger" | "ink" | "quiet" }) {
-  const { c } = useTheme();
-  const backgroundColor = tone === "signal" ? c.signalWash : tone === "danger" ? c.dangerWash : c.fill;
+  const { c, dark } = useTheme();
+  const inCard = use(Inset);
+  const backgroundColor = tone === "signal"
+    ? c.signalWash
+    : tone === "danger"
+      ? c.dangerWash
+      : inCard
+        ? (dark ? c.pressed : c.surface)
+        : c.fill;
   const color = tone === "signal" ? c.signal : tone === "danger" ? c.danger : tone === "ink" ? c.ink : c.ink2;
+  const borderColor = tone === "signal"
+    ? `${c.signal}28`
+    : tone === "danger"
+      ? `${c.danger}28`
+      : inCard
+        ? (dark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.06)")
+        : "transparent";
   return (
-    <View style={{ height: 18, paddingHorizontal: 6, borderRadius: 5, borderCurve: "continuous", justifyContent: "center", backgroundColor }}>
-      <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={[type.micro, { color }]}>{label}</Text>
+    <View style={{ minHeight: 20, paddingHorizontal: 7, paddingVertical: 2, borderRadius: 6, borderCurve: "continuous", borderWidth: borderColor === "transparent" ? 0 : HAIR, borderColor, justifyContent: "center", backgroundColor }}>
+      <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={[type.micro, { color, includeFontPadding: false }]}>{label}</Text>
     </View>
   );
 }
@@ -377,11 +459,27 @@ export function Tag({ label, tone = "quiet" }: { label: string; tone?: "signal" 
  * something to do rather than a value. The row itself takes the press.
  */
 export function RowAction({ label, busy }: { label: string; busy?: boolean }) {
-  const { c } = useTheme();
+  const { c, dark } = useTheme();
+  const inCard = use(Inset);
   return (
-    <View style={{ height: 30, minWidth: 56, paddingHorizontal: space.m, borderRadius: 15, borderCurve: "continuous", flexDirection: "row", gap: 6, alignItems: "center", justifyContent: "center", backgroundColor: c.fill }}>
+    <View
+      style={{
+        height: 30,
+        minWidth: 56,
+        paddingHorizontal: space.m,
+        borderRadius: 15,
+        borderCurve: "continuous",
+        borderWidth: HAIR,
+        borderColor: dark ? "rgba(255,255,255,0.10)" : "rgba(0,0,0,0.07)",
+        flexDirection: "row",
+        gap: 6,
+        alignItems: "center",
+        justifyContent: "center",
+        backgroundColor: inCard ? (dark ? c.pressed : c.surface) : c.fill,
+      }}
+    >
       {busy ? <ActivityIndicator size="small" color={c.ink2} /> : null}
-      <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={[type.label, { color: busy ? c.ink2 : c.ink }]}>{label}</Text>
+      <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={[type.label, { color: busy ? c.ink2 : c.ink, includeFontPadding: false }]}>{label}</Text>
     </View>
   );
 }
@@ -393,7 +491,7 @@ export function LinkState({ label, tone }: { label: string; tone: "online" | "wa
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
       <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: color, opacity: tone === "waiting" ? 0.6 : 1 }} />
-      <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={[type.caption, { color: tone === "needs" ? c.signal : c.ink2 }]}>{label}</Text>
+      <Text numberOfLines={1} maxFontSizeMultiplier={1.3} style={[type.caption, { color: tone === "needs" ? c.signal : c.ink2, includeFontPadding: false }]}>{label}</Text>
     </View>
   );
 }

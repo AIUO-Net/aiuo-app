@@ -1,7 +1,7 @@
 import { feel } from "./feel";
 import { useRouter } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { FlatList, View } from "react-native";
+import { FlatList, Text, View } from "react-native";
 
 import { errorText, t } from "@/i18n";
 import { handOver } from "@/lib/handoff";
@@ -28,10 +28,10 @@ import { makerOf, type ServiceId } from "@/models/makers";
 import { defaultModel, ensureModelsDevCatalog, modelsDevStatus, phoneModels, providers, startChat } from "@/models/registry";
 import type { ModelRef } from "@/models/types";
 import { LAN_TEMPORARY_PROJECT, type LanModelOption, type LanProject } from "@/racp";
-import { space, useTheme } from "@/theme";
+import { space, type, useTheme } from "@/theme";
 
 import { Choice, Composer, Dock, LINE } from "./Composer";
-import { Button, Empty, Row, Search, Skeleton } from "./controls";
+import { Button, Empty, HAIR, Row, Search, Skeleton } from "./controls";
 import { ModelSheet, useNewSessionModel } from "./ModelSheet";
 import type { RemoteModelOption } from "@/machines/remote-models";
 import { Places, troubleText } from "./Places";
@@ -46,7 +46,7 @@ type Line = { id: string; title: string; note?: string; maker?: ServiceId | null
 
 /** Where the work goes, then what it is. `on` names a place to begin with; `pane` stands beside the list and is never left. */
 export function NewConversation({ on, initialProject, pane = false, focus = true }: { on: string | undefined; initialProject?: string | undefined; pane?: boolean; focus?: boolean }) {
-  const { c } = useTheme();
+  const { c, dark } = useTheme();
   const router = useRouter();
   const top = useBarInset();
   const places = usePlaces();
@@ -171,40 +171,94 @@ export function NewConversation({ on, initialProject, pane = false, focus = true
     }
   };
 
-  const missing = phone && !lines?.length ? <Empty icon="agent" text={t("noModels")} action={<Button icon="plus" label={t("addProvider")} onPress={() => router.push("/provider/new")} />} />
-    : !phone && !online ? <Empty icon={place.status === "connecting" ? "retry" : "unplug"} text={troubleText(place.status, place.name)} />
-      : !lines && problem ? <Empty text={problem} action={<Button label={t("retry")} onPress={() => setAttempt((count) => count + 1)} />} />
+  const missing = phone && !lines?.length ? <Empty icon="agent" text={t("noModels")} action={<Button compact kind="primary" icon="plus" label={t("addProvider")} onPress={() => router.push("/provider/new")} style={{ width: "100%" }} />} />
+    : !phone && !online ? (
+      <Empty
+        icon={place.status === "connecting" ? "retry" : place.status === "refused" || place.status === "identity" ? "warning" : "unplug"}
+        text={troubleText(place.status, place.name)}
+        {...(place.status === "offline" ? { note: t("offlineHint") } : {})}
+        action={place.status === "refused" || place.status === "identity" ? (
+          <Button compact kind="primary" label={t("pairAgain")} onPress={() => router.push("/pair")} style={{ width: "100%" }} />
+        ) : place.status === "offline" ? (
+          <View style={{ width: "100%", flexDirection: "row", gap: 10 }}>
+            <Button compact kind="primary" icon="retry" label={t("reconnect")} onPress={() => { feel.select(); link?.wake(); toast(t("reconnectingToast")); }} style={{ flex: 1 }} />
+            <Button compact label={t("changeAddress")} onPress={() => router.push(`/machine/${encodeURIComponent(place.id)}?address=1`)} style={{ flex: 1 }} />
+          </View>
+        ) : undefined}
+      />
+    )
+      : !lines && problem ? <Empty text={problem} action={<Button compact kind="primary" label={t("retry")} onPress={() => setAttempt((count) => count + 1)} style={{ width: "100%" }} />} />
         : !lines ? <Skeleton />
           : <Empty icon="search" text={t("noMatches")} />;
   const barNote = phone
     ? usable?.modelId ?? t("phone")
     : [place.name, projectId ? (project ?? t("temporary")) : ""].filter(Boolean).join(" · ");
+  const cardBorder = dark ? "rgba(255,255,255,0.07)" : "rgba(0,0,0,0.055)";
+  const hasList = (phone || online) && shown.length > 0;
   return (
     <View style={{ flex: 1 }}>
       <Screen bar={<Bar close title={t("newTitle")} note={barNote} {...(pane ? { leave: null } : {})} />}>
         <Body>
           <FlatList
             accessibilityRole="radiogroup" data={!phone && !online ? [] : shown} keyExtractor={({ id }) => id} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" {...underBars(top, foot)}
-            style={{ flex: 1 }} contentContainerStyle={[column, { paddingTop: top + space.xs, paddingBottom: foot + space.l }]}
+            style={{ flex: 1 }} contentContainerStyle={[column, { paddingTop: top + space.xs, paddingBottom: foot + space.l, flexGrow: hasList ? 0 : 1 }]}
             ListHeaderComponent={(
-              <View style={{ paddingBottom: space.s }}>
+              <View style={{ paddingBottom: space.s, gap: space.xs }}>
                 <Places places={places} selected={place.id} onSelect={(id) => { setChosen(id); setProjectId(null); setQuery(""); setModelSheet(false); }} />
-                {(lines?.length ?? 0) >= SEARCH_FROM ? <View style={{ flexDirection: "row", paddingHorizontal: space.xl, paddingTop: space.xs }}><Search value={query} onChange={setQuery} placeholder={t(phone ? "searchModels" : "searchProjects")} /></View> : null}
+                {(lines?.length ?? 0) >= SEARCH_FROM ? <View style={{ flexDirection: "row", paddingHorizontal: space.l, paddingTop: space.xs }}><Search value={query} onChange={setQuery} placeholder={t(phone ? "searchModels" : "searchProjects")} /></View> : null}
+                {hasList ? (
+                  <View style={{ paddingHorizontal: space.xl, paddingTop: space.s }}>
+                    <Text accessibilityRole="header" style={[type.caption, { fontSize: 12.5, fontWeight: "600", color: c.ink3 }]}>
+                      {phone ? t("model") : t("tabProjects")}
+                    </Text>
+                  </View>
+                ) : null}
               </View>
             )}
-            ListEmptyComponent={missing}
-            renderItem={({ item, index }) => (
-              <Row role="radio" title={item.title} note={item.note ?? null} {...(phone ? makers > 1 ? { mark: <ServiceMark id={item.maker ?? null} size={20} color={c.ink} fallback="agent" /> } : {} : { icon: item.id === LAN_TEMPORARY_PROJECT ? "temporary" as const : "folder" as const })}
-                selected={item.id === selected} last={index === shown.length - 1} onPress={() => pick(item.id)} />
-            )}
+            ListEmptyComponent={<View style={{ flex: 1, justifyContent: "center" }}>{missing}</View>}
+            renderItem={({ item, index }) => {
+              const first = index === 0;
+              const last = index === shown.length - 1;
+              return (
+                <View
+                  style={{
+                    marginHorizontal: space.l,
+                    backgroundColor: dark ? c.fill : c.rail,
+                    borderLeftWidth: HAIR,
+                    borderRightWidth: HAIR,
+                    borderTopWidth: first ? HAIR : 0,
+                    borderBottomWidth: last ? HAIR : 0,
+                    borderColor: cardBorder,
+                    borderTopLeftRadius: first ? 18 : 0,
+                    borderTopRightRadius: first ? 18 : 0,
+                    borderBottomLeftRadius: last ? 18 : 0,
+                    borderBottomRightRadius: last ? 18 : 0,
+                    borderCurve: "continuous",
+                    overflow: "hidden",
+                  }}
+                >
+                  <Row
+                    role="radio"
+                    title={item.title}
+                    note={item.note ?? null}
+                    {...(phone ? makers > 1 ? { mark: <ServiceMark id={item.maker ?? null} size={20} color={c.ink} fallback="agent" /> } : {} : { icon: item.id === LAN_TEMPORARY_PROJECT ? "temporary" as const : "folder" as const })}
+                    selected={item.id === selected}
+                    last={last}
+                    onPress={() => pick(item.id)}
+                  />
+                </View>
+              );
+            }}
           />
-          <Dock onSize={setFoot}>
-            <Composer id="new" autoFocus={focus} expanded={modelSheet} placeholder={phone ? t("askHint") : project ? t("taskIn", { name: project }) : t("taskHint")} disabled={!ready || creating} onSend={send}>
-              {(short) => (!phone && activeRemoteOption ? (
-                <Choice short={short} mark={remoteMaker ? <ServiceMark id={remoteMaker} size={15} color={c.ink2} /> : null} name={t("model")} label={activeRemoteOption.label} disabled={!online || creating} onPress={() => setModelSheet(true)} />
-              ) : null)}
-            </Composer>
-          </Dock>
+          {ready || creating ? (
+            <Dock onSize={setFoot}>
+              <Composer id="new" autoFocus={focus && ready} expanded={modelSheet} placeholder={phone ? t("askHint") : project ? t("taskIn", { name: project }) : t("taskHint")} disabled={!ready || creating} onSend={send}>
+                {(short) => (!phone && activeRemoteOption ? (
+                  <Choice short={short} mark={remoteMaker ? <ServiceMark id={remoteMaker} size={15} color={c.ink2} /> : null} name={t("model")} label={activeRemoteOption.label} disabled={!online || creating} onPress={() => setModelSheet(true)} />
+                ) : null)}
+              </Composer>
+            </Dock>
+          ) : null}
         </Body>
       </Screen>
       {!phone ? (

@@ -2,7 +2,7 @@ import { GlassView, isGlassEffectAPIAvailable, isLiquidGlassAvailable } from "ex
 import { createContext, use, type ReactNode } from "react";
 import { StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
 
-import { useTheme } from "@/theme";
+import { palettes, useTheme } from "@/theme";
 
 import { buildEdgeFadeGradient, buildTopVeilGradient, withAlpha } from "./glass-gradients";
 
@@ -22,13 +22,15 @@ export function Glass({ children, style, tint, dense, low, night, interactive = 
     return <GlassView isInteractive={interactive} tintColor={tint ?? (dense ? withAlpha(c.surface, 0.85) : undefined)} colorScheme={dark || night ? "dark" : "light"} style={[styles.shape, style]}>{children}</GlassView>;
   }
   const fallbackAlpha = dense ? 0.94 : low ? 0.9 : 0.92;
+  const surfaceColor = night ? palettes.dark.surface : c.surface;
+  const shadow = night ? (low ? palettes.dark.lift : palettes.dark.float) : (low ? c.lift : c.float);
   return (
     <View
       style={[
         styles.shape,
         {
-          backgroundColor: tint ?? withAlpha(c.surface, fallbackAlpha),
-          boxShadow: low ? c.lift : c.float,
+          backgroundColor: tint ?? withAlpha(surfaceColor, night ? 0.84 : fallbackAlpha),
+          boxShadow: shadow,
         },
         style,
       ]}

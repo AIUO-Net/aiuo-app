@@ -1,7 +1,7 @@
 import { feel } from "../feel";
 import { useRouter } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, FlatList, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
+import { FlatList, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 
 import { errorText, t } from "@/i18n";
 import { newId } from "@/lib/id";
@@ -9,9 +9,8 @@ import type { MachineLink } from "@/machines/link";
 import { errorCode } from "@/machines/remote-conversation";
 import type { LanProject } from "@/racp";
 import { mono, radius, space, type, useTheme } from "@/theme";
-import { Button, Empty, Field, Group, HAIR, IconButton, Row, Skeleton } from "@/ui/controls";
+import { Button, Empty, Field, HAIR, IconButton, InsetGroup, Row, Segmented, Skeleton } from "@/ui/controls";
 import { Icon } from "@/ui/Icon";
-import { ScalePressable } from "@/ui/motion";
 import { RenameSheet } from "@/ui/RenameSheet";
 import { column, underBars } from "@/ui/Screen";
 import { Confirm, Sheet } from "@/ui/Sheet";
@@ -69,7 +68,7 @@ function FolderBrowserSheet({
   };
 
   return (
-    <Sheet open={open} title={title} note={dir?.path ?? null} onClose={onClose} tall>
+    <Sheet open={open} docked centered title={title} note={dir?.path ?? null} onClose={onClose} tall>
       {dir?.parent ? (
         <Pressable
           accessibilityRole="button"
@@ -96,7 +95,7 @@ function FolderBrowserSheet({
       {loading && !dir ? (
         <Skeleton rows={6} />
       ) : error ? (
-        <Empty text={error} action={<Button label={t("retry")} onPress={() => void load(dir?.path)} />} />
+        <Empty text={error} action={<Button compact kind="primary" label={t("retry")} onPress={() => void load(dir?.path)} style={{ width: "100%" }} />} />
       ) : (
         <FlatList
           data={dir?.entries ?? []}
@@ -117,7 +116,7 @@ function FolderBrowserSheet({
 
       {dir ? (
         <View style={{ paddingHorizontal: space.xl, paddingTop: space.m, borderTopWidth: HAIR, borderTopColor: c.line }}>
-          <Button kind="primary" label={actionLabel} busy={busy} disabled={loading || busy} onPress={() => void confirm()} />
+          <Button compact kind="primary" label={actionLabel} busy={busy} disabled={loading || busy} onPress={() => void confirm()} />
         </View>
       ) : null}
     </Sheet>
@@ -221,43 +220,30 @@ export function ProjectsTab({ link, top, bottom }: { link: MachineLink; top: num
     <View style={{ flex: 1 }}>
       <ScrollView
         {...underBars(top, bottom)}
-        refreshControl={<RefreshControl refreshing={pulling} onRefresh={() => void load()} progressViewOffset={top} tintColor={c.ink3} />}
-        contentContainerStyle={[column, { paddingTop: top + space.s, paddingBottom: bottom + space.xxl, gap: space.l }]}
+        refreshControl={<RefreshControl refreshing={pulling} onRefresh={() => void load()} progressViewOffset={top} tintColor={c.ink3} colors={[c.ink]} progressBackgroundColor={c.surface} />}
+        contentContainerStyle={[column, { paddingTop: top + space.m, paddingBottom: bottom + space.xxl, gap: space.l }]}
       >
         {(canBrowse || canClone) ? (
-          <View style={{ flexDirection: "row", gap: space.s, paddingHorizontal: space.xl }}>
+          <View style={{ flexDirection: "row", gap: 10, paddingHorizontal: space.l }}>
             {canBrowse ? (
-              <Button icon="folderPlus" label={t("addProjectFolder")} onPress={() => setSheet("browse")} style={{ flex: 1 }} />
+              <Button compact icon="folderPlus" label={t("addProjectFolder")} onPress={() => setSheet("browse")} style={{ flex: 1 }} />
             ) : null}
             {canClone ? (
-              <Button icon="branch" label={t("cloneRepo")} onPress={() => setSheet("clone")} style={{ flex: 1 }} />
+              <Button compact icon="branch" label={t("cloneRepo")} onPress={() => setSheet("clone")} style={{ flex: 1 }} />
             ) : null}
           </View>
         ) : null}
 
-        <View style={{ flexDirection: "row", gap: space.s, paddingHorizontal: space.xl }}>
-          {([false, true] as const).map((flag) => {
-            const active = archived === flag;
-            return (
-              <ScalePressable
-                key={String(flag)}
-                scaleTo={0.95}
-                accessibilityRole="button"
-                accessibilityState={{ selected: active }}
-                onPress={() => { feel.select(); setArchived(flag); }}
-                style={{
-                  height: 32,
-                  paddingHorizontal: 14,
-                  borderRadius: 16,
-                  alignItems: "center",
-                  justifyContent: "center",
-                  backgroundColor: active ? c.ink : c.fill,
-                }}
-              >
-                <Text style={[type.label, { color: active ? c.onInk : c.ink2 }]}>{t(flag ? "archivedProjects" : "activeProjects")}</Text>
-              </ScalePressable>
-            );
-          })}
+        <View style={{ paddingHorizontal: space.l }}>
+          <Segmented<"active" | "archived">
+            label={t("tabProjects")}
+            value={archived ? "archived" : "active"}
+            onChange={(next) => setArchived(next === "archived")}
+            options={[
+              { value: "active", label: t("activeProjects") },
+              { value: "archived", label: t("archivedProjects") },
+            ]}
+          />
         </View>
 
         {projects === null ? (
@@ -265,7 +251,7 @@ export function ProjectsTab({ link, top, bottom }: { link: MachineLink; top: num
         ) : !projects.length ? (
           <Empty icon="folder" text={t("noProjects")} />
         ) : (
-          <Group>
+          <InsetGroup>
             {projects.map((project, index) => {
               const path = pathsById.get(project.id);
               return (
@@ -276,8 +262,8 @@ export function ProjectsTab({ link, top, bottom }: { link: MachineLink; top: num
                   note={path ?? null}
                   last={index === projects.length - 1}
                   right={
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                      {project.pinned ? <Icon name="pin" size={14} color={c.ink2} /> : null}
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                      {project.pinned ? <Icon name="pin" size={14} color={c.ink3} /> : null}
                       {!archived ? (
                         <IconButton
                           name="compose"
@@ -298,34 +284,38 @@ export function ProjectsTab({ link, top, bottom }: { link: MachineLink; top: num
                 />
               );
             })}
-          </Group>
+          </InsetGroup>
         )}
       </ScrollView>
 
-      <Sheet open={sheet === "action" && selected !== null} title={selected?.label ?? ""} note={selectedPath ?? null} onClose={() => setSheet(null)}>
+      <Sheet open={sheet === "action" && selected !== null} docked centered title={selected?.label ?? ""} note={selectedPath ?? null} onClose={() => setSheet(null)}>
         {selected ? (
-          <>
-            {!archived ? (
-              <Row icon="compose" title={t("startInProject")} onPress={() => { setSheet(null); router.push(`/new?on=${encodeURIComponent(link.machine.id)}&project=${encodeURIComponent(selected.id)}`); }} />
-            ) : null}
-            {canOrganize ? (
-              <Row icon={selected.pinned ? "unpin" : "pin"} title={t(selected.pinned ? "unpin" : "pin")} onPress={() => { setSheet(null); void organize(selected, { pinned: !selected.pinned }); }} />
-            ) : null}
-            {canOrganize ? (
-              <Row icon="rename" title={t("rename")} onPress={() => setSheet("rename")} />
-            ) : null}
-            {canOrganize ? (
-              <Row
-                last={!(canRemove && selectedPath)}
-                icon={archived ? "restore" : "archive"}
-                title={t(archived ? "restore" : "archive")}
-                onPress={() => { setSheet(null); void organize(selected, { archived: !archived }); }}
-              />
-            ) : null}
+          <View style={{ paddingTop: space.xs, gap: space.m }}>
+            <InsetGroup>
+              {!archived ? (
+                <Row icon="compose" title={t("startInProject")} last={!canOrganize} onPress={() => { setSheet(null); router.push(`/new?on=${encodeURIComponent(link.machine.id)}&project=${encodeURIComponent(selected.id)}`); }} />
+              ) : null}
+              {canOrganize ? (
+                <Row icon={selected.pinned ? "unpin" : "pin"} title={t(selected.pinned ? "unpin" : "pin")} onPress={() => { setSheet(null); void organize(selected, { pinned: !selected.pinned }); }} />
+              ) : null}
+              {canOrganize ? (
+                <Row icon="rename" title={t("rename")} onPress={() => setSheet("rename")} />
+              ) : null}
+              {canOrganize ? (
+                <Row
+                  last
+                  icon={archived ? "restore" : "archive"}
+                  title={t(archived ? "restore" : "archive")}
+                  onPress={() => { setSheet(null); void organize(selected, { archived: !archived }); }}
+                />
+              ) : null}
+            </InsetGroup>
             {canRemove && selectedPath ? (
-              <Row last danger icon="remove" title={t("removeProject")} onPress={() => setSheet("remove")} />
+              <InsetGroup>
+                <Row last danger icon="remove" title={t("removeProject")} onPress={() => setSheet("remove")} />
+              </InsetGroup>
             ) : null}
-          </>
+          </View>
         ) : null}
       </Sheet>
 
@@ -354,7 +344,7 @@ export function ProjectsTab({ link, top, bottom }: { link: MachineLink; top: num
         onSelect={registerFolder}
       />
 
-      <Sheet open={sheet === "clone"} title={t("cloneRepo")} onClose={() => setSheet(null)} keepKeyboard>
+      <Sheet open={sheet === "clone"} docked centered title={t("cloneRepo")} onClose={() => setSheet(null)} keepKeyboard>
         <View style={{ paddingHorizontal: space.xl, gap: space.l }}>
           <Field
             label={t("repoUrl")}
@@ -374,8 +364,11 @@ export function ProjectsTab({ link, top, bottom }: { link: MachineLink; top: num
               alignItems: "center",
               gap: space.m,
               minHeight: 48,
-              paddingHorizontal: space.m,
+              paddingHorizontal: space.m + 2,
               borderRadius: radius.m,
+              borderCurve: "continuous",
+              borderWidth: HAIR,
+              borderColor: c.line,
               backgroundColor: pressed ? c.pressed : c.fill,
             })}
           >
@@ -385,7 +378,7 @@ export function ProjectsTab({ link, top, bottom }: { link: MachineLink; top: num
             </Text>
             <Icon name="next" size={16} color={c.ink3} />
           </Pressable>
-          <Button kind="primary" label={cloning ? t("cloning") : t("cloneRepo")} busy={cloning} disabled={!cloneUrl.trim() || !cloneParent.trim() || cloning} onPress={() => void runClone()} />
+          <Button compact kind="primary" label={cloning ? t("cloning") : t("cloneRepo")} busy={cloning} disabled={!cloneUrl.trim() || !cloneParent.trim() || cloning} onPress={() => void runClone()} />
         </View>
       </Sheet>
 

@@ -11,7 +11,7 @@ import { needsUser } from "@/machines/types";
 import { useLinkStates } from "@/machines/use-links";
 import { chats } from "@/models/registry";
 import type { LanSession } from "@/racp";
-import { radius, space, type, useTheme } from "@/theme";
+import { space, type, useTheme } from "@/theme";
 
 import { Empty, HAIR, Search } from "./controls";
 import { Icon } from "./Icon";
@@ -56,7 +56,7 @@ export function QuickSwitchSheet({
   onClose(): void;
   onNew(): void;
 }) {
-  const { c } = useTheme();
+  const { c, dark } = useTheme();
   const router = useRouter();
   const places = usePlaces();
   const local = useStore(chats);
@@ -105,9 +105,11 @@ export function QuickSwitchSheet({
     router.replace(pathOf(machineId, sessionId));
   };
 
+  const softBorder = dark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.06)";
+
   return (
-    <Sheet open={open} title={t("switchSession")} onClose={onClose} tall={rows.length > 5}>
-      <View style={{ paddingHorizontal: space.xl, paddingBottom: space.s, gap: space.s }}>
+    <Sheet open={open} docked centered title={t("switchSession")} onClose={onClose} tall={rows.length > 5}>
+      <View style={{ paddingHorizontal: space.l, paddingBottom: space.s, gap: space.s }}>
         {rows.length > 6 ? (
           <View style={{ flexDirection: "row" }}>
             <Search value={query} onChange={setQuery} placeholder={t("search")} />
@@ -121,16 +123,18 @@ export function QuickSwitchSheet({
             flexDirection: "row",
             alignItems: "center",
             gap: space.m,
-            minHeight: 44,
-            paddingHorizontal: space.m,
-            borderRadius: radius.m,
+            minHeight: 46,
+            paddingHorizontal: space.l,
+            borderRadius: 14,
             borderCurve: "continuous",
-            backgroundColor: pressed ? c.pressed : c.fill,
+            borderWidth: HAIR,
+            borderColor: softBorder,
+            backgroundColor: pressed ? c.pressed : dark ? c.fill : c.rail,
           })}
         >
           <Icon name="compose" size={18} color={c.ink} />
-          <Text style={[type.row, { color: c.ink, fontSize: 15, flex: 1 }]}>{t("newTitle")}</Text>
-          <Icon name="next" size={16} color={c.ink3} />
+          <Text style={[type.row, { color: c.ink, fontSize: 15, fontWeight: "600", flex: 1 }]}>{t("newTitle")}</Text>
+          <Icon name="next" size={15} color={c.ink3} />
         </Pressable>
       </View>
 
@@ -139,41 +143,62 @@ export function QuickSwitchSheet({
         keyExtractor={({ machineId, session }) => `${machineId}/${session.id}`}
         keyboardShouldPersistTaps="handled"
         style={{ flexGrow: 0, flexShrink: 1 }}
+        contentContainerStyle={{ paddingBottom: space.xs }}
         ListEmptyComponent={<Empty icon="search" text={t("noMatches")} />}
         renderItem={({ item: { machineId, session }, index }) => {
           const active = machineId === currentMachineId && session.id === currentSessionId;
           const waitText = waiting.get(`${machineId}/${session.id}`);
           const running = session.status === "running";
           const note = [several ? placeName(machineId) : "", machineId === PHONE ? "" : session.projectLabel ?? t("temporary")].filter(Boolean).join(" · ");
+          const first = index === 0;
+          const last = index === items.length - 1;
           return (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityState={{ selected: active }}
-              onPress={() => pick(machineId, session.id)}
-              style={({ pressed }) => ({
-                paddingHorizontal: space.xl,
-                backgroundColor: waitText ? c.signalWash : active ? c.pressed : pressed ? c.fill : undefined,
-              })}
+            <View
+              style={{
+                marginHorizontal: space.l,
+                backgroundColor: dark ? c.fill : c.rail,
+                borderLeftWidth: HAIR,
+                borderRightWidth: HAIR,
+                borderTopWidth: first ? HAIR : 0,
+                borderBottomWidth: last ? HAIR : 0,
+                borderColor: softBorder,
+                borderTopLeftRadius: first ? 16 : 0,
+                borderTopRightRadius: first ? 16 : 0,
+                borderBottomLeftRadius: last ? 16 : 0,
+                borderBottomRightRadius: last ? 16 : 0,
+                borderCurve: "continuous",
+                overflow: "hidden",
+              }}
             >
-              <View style={{ flexDirection: "row", alignItems: "center", gap: space.m, minHeight: 56, paddingVertical: space.s + 2, borderBottomWidth: index === items.length - 1 ? 0 : HAIR, borderBottomColor: c.line }}>
-                {waitText ? <Needed size={18} /> : null}
-                <View style={{ flex: 1, gap: 2 }}>
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: space.s }}>
-                    <Text numberOfLines={1} style={[type.row, { color: c.ink, flex: 1, fontWeight: active || waitText ? "600" : "500" }]}>
-                      {session.title || t("untitled")}
-                    </Text>
-                    {session.pinned ? <Icon name="pin" size={13} color={c.ink2} /> : null}
-                    {running ? <Running size={13} /> : <Text style={[type.note, { color: c.ink2, fontVariant: ["tabular-nums"] }]}>{when(session.updatedAt)}</Text>}
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ selected: active }}
+                onPress={() => pick(machineId, session.id)}
+                style={({ pressed }) => ({
+                  paddingHorizontal: space.l,
+                  backgroundColor: waitText ? c.signalWash : active ? (dark ? c.pressed : c.fill) : pressed ? c.pressed : undefined,
+                })}
+              >
+                <View style={{ flexDirection: "row", alignItems: "center", gap: space.m, minHeight: 56, paddingVertical: space.s + 2, borderBottomWidth: last ? 0 : HAIR, borderBottomColor: dark ? "rgba(255,255,255,0.07)" : "rgba(0,0,0,0.055)" }}>
+                  {waitText ? <Needed size={18} /> : null}
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: space.s }}>
+                      <Text numberOfLines={1} style={[type.row, { fontSize: 15.5, color: c.ink, flex: 1, fontWeight: active || waitText ? "600" : "500" }]}>
+                        {session.title || t("untitled")}
+                      </Text>
+                      {session.pinned ? <Icon name="pin" size={13} color={c.ink3} /> : null}
+                      {running ? <Running size={13} /> : <Text style={[type.caption, { color: c.ink3, fontWeight: "400", fontVariant: ["tabular-nums"] }]}>{when(session.updatedAt)}</Text>}
+                    </View>
+                    {waitText ? (
+                      <Text numberOfLines={1} style={[type.note, { color: c.signal }]}>{waitText}</Text>
+                    ) : note ? (
+                      <Text numberOfLines={1} style={[type.note, { color: c.ink2 }]}>{note}</Text>
+                    ) : null}
                   </View>
-                  {waitText ? (
-                    <Text numberOfLines={1} style={[type.note, { color: c.signal }]}>{waitText}</Text>
-                  ) : note ? (
-                    <Text numberOfLines={1} style={[type.note, { color: c.ink2 }]}>{note}</Text>
-                  ) : null}
+                  {active ? <Icon name="check" size={18} color={c.ink} weight={2.2} /> : null}
                 </View>
-                {active ? <Icon name="check" size={18} color={c.ink} weight={2.2} /> : null}
-              </View>
-            </Pressable>
+              </Pressable>
+            </View>
           );
         }}
       />

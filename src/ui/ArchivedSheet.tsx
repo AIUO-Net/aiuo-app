@@ -146,7 +146,7 @@ export function ArchivedSheet({
 
   return (
     <>
-      <Sheet open={open && !removing} title={t("archivedSessions")} onClose={onClose} tall={(rows?.length ?? 0) > 4}>
+      <Sheet open={open && !removing} docked centered title={t("archivedSessions")} onClose={onClose} tall={(rows?.length ?? 0) > 4}>
         {showSearch ? (
           <View style={{ flexDirection: "row", paddingHorizontal: space.xl, paddingBottom: space.s }}>
             <Search value={query} onChange={setQuery} placeholder={t("search")} />

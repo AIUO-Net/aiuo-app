@@ -5,9 +5,9 @@ import { t } from "@/i18n";
 import type { RichMessage } from "@/machines/messages";
 import { formatDuration } from "@/machines/tool-presentation";
 import type { RacpResult } from "@/racp";
-import { mono, radius, space, type, useTheme } from "@/theme";
+import { space, type, useTheme } from "@/theme";
 
-import { HAIR } from "./controls";
+import { HAIR, InsetGroup } from "./controls";
 import { Sheet } from "./Sheet";
 
 type SessionUsageCost = RacpResult<"session/usageCost">;
@@ -18,21 +18,22 @@ function formatUsd(amount: number): string {
   return `$${amount.toFixed(3)}`;
 }
 
-function MetricRow({ label, value, last }: { label: string; value: string; last?: boolean }) {
-  const { c } = useTheme();
+function MetricRow({ label, value, bold, last }: { label: string; value: string; bold?: boolean; last?: boolean }) {
+  const { c, dark } = useTheme();
   return (
     <View
       style={{
         flexDirection: "row",
         justifyContent: "space-between",
         alignItems: "center",
-        paddingVertical: space.s + 2,
+        paddingHorizontal: space.l,
+        paddingVertical: space.m,
         borderBottomWidth: last ? 0 : HAIR,
-        borderBottomColor: c.line,
+        borderBottomColor: dark ? "rgba(255,255,255,0.07)" : "rgba(0,0,0,0.055)",
       }}
     >
-      <Text style={[type.note, { color: c.ink2 }]}>{label}</Text>
-      <Text style={[type.code, { color: c.ink, fontVariant: ["tabular-nums"] }]}>{value}</Text>
+      <Text style={[bold ? type.row : type.note, { fontSize: bold ? 14.5 : 13.5, color: bold ? c.ink : c.ink2 }]}>{label}</Text>
+      <Text style={[type.code, { color: c.ink, fontWeight: bold ? "600" : "400", fontVariant: ["tabular-nums"] }]}>{value}</Text>
     </View>
   );
 }
@@ -71,39 +72,37 @@ export function UsageSheet({
   const sessionTotalUsd = sessionCost?.providers.reduce((sum, p) => sum + p.total, 0) ?? 0;
 
   return (
-    <Sheet open={message !== null} title={t("usageDetailsTitle")} note={modelLabel || undefined} onClose={onClose}>
-      <ScrollView style={{ maxHeight: 420 }} contentContainerStyle={{ paddingHorizontal: space.xl, paddingBottom: space.l, gap: space.l }}>
+    <Sheet open={message !== null} docked centered title={t("usageDetailsTitle")} note={modelLabel || undefined} onClose={onClose}>
+      <ScrollView style={{ maxHeight: 420 }} contentContainerStyle={{ paddingTop: space.xs, paddingBottom: space.m, gap: space.l }}>
         {usage ? (
-          <View style={{ backgroundColor: c.fill, borderRadius: radius.m, paddingHorizontal: space.m + 2 }}>
+          <InsetGroup>
             <MetricRow label={t("usageInput")} value={usage.inputTokens.toLocaleString()} />
             <MetricRow label={t("usageOutput")} value={usage.outputTokens.toLocaleString()} />
             {usage.cacheReadTokens ? <MetricRow label={t("usageCacheRead")} value={usage.cacheReadTokens.toLocaleString()} /> : null}
             {usage.reasoningTokens ? <MetricRow label={t("usageReasoning")} value={usage.reasoningTokens.toLocaleString()} /> : null}
-            <MetricRow label={t("usageTotal")} value={usage.totalTokens.toLocaleString()} last={!usage.costTotal && !duration} />
-            {usage.costTotal ? <MetricRow label={t("usageCost")} value={formatUsd(usage.costTotal)} last={!duration} /> : null}
+            <MetricRow bold label={t("usageTotal")} value={usage.totalTokens.toLocaleString()} last={!usage.costTotal && !duration} />
+            {usage.costTotal ? <MetricRow bold label={t("usageCost")} value={formatUsd(usage.costTotal)} last={!duration} /> : null}
             {duration ? <MetricRow label={t("usageDuration")} value={duration} last /> : null}
-          </View>
+          </InsetGroup>
         ) : duration ? (
-          <View style={{ backgroundColor: c.fill, borderRadius: radius.m, paddingHorizontal: space.m + 2 }}>
+          <InsetGroup>
             <MetricRow label={t("usageDuration")} value={duration} last />
-          </View>
+          </InsetGroup>
         ) : null}
 
         {loadSessionCost ? (
-          <View style={{ gap: space.xs }}>
-            <Text style={[type.label, { color: c.ink2 }]}>{t("usageSessionCost")}</Text>
+          <InsetGroup title={t("usageSessionCost")}>
             {loading && !sessionCost ? (
               <ActivityIndicator color={c.ink3} style={{ padding: space.m }} />
             ) : sessionCost ? (
-              <View style={{ backgroundColor: c.fill, borderRadius: radius.m, paddingHorizontal: space.m + 2 }}>
-                <MetricRow
-                  label={t("usageTurnsRequests", { turns: sessionCost.turnCount, requests: sessionCost.requestCount })}
-                  value={formatUsd(sessionTotalUsd)}
-                  last
-                />
-              </View>
+              <MetricRow
+                bold
+                label={t("usageTurnsRequests", { turns: sessionCost.turnCount, requests: sessionCost.requestCount })}
+                value={formatUsd(sessionTotalUsd)}
+                last
+              />
             ) : null}
-          </View>
+          </InsetGroup>
         ) : null}
       </ScrollView>
     </Sheet>

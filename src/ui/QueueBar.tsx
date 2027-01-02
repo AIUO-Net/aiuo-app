@@ -8,7 +8,7 @@ import type { DraftAttachment } from "@/machines/attachments";
 import { pickDeviceAttachment } from "@/models/native-device-files";
 import { space, type, useTheme } from "@/theme";
 
-import { HAIR, IconButton } from "./controls";
+import { HAIR, IconButton, Tag } from "./controls";
 import { useArrival } from "./motion";
 import { toast } from "./toast";
 
@@ -50,18 +50,16 @@ export function QueueBar({
           style={{
             flexDirection: "row",
             alignItems: "center",
-            gap: 2,
-            minHeight: 42,
-            paddingLeft: space.l,
-            paddingRight: space.xs,
+            gap: 4,
+            minHeight: 44,
+            paddingLeft: space.m + 2,
+            paddingRight: space.xs + 2,
             borderBottomWidth: HAIR,
             borderBottomColor: c.line,
           }}
         >
-          <Text style={[type.caption, { color: c.ink3, marginRight: space.xs, fontVariant: ["tabular-nums"] }]}>
-            {items.length > 1 ? `${t("queued")} ${index + 1}` : t("queued")}
-          </Text>
-          <Text numberOfLines={1} style={[type.note, { color: c.ink, flex: 1 }]}>
+          <Tag label={items.length > 1 ? `${t("queued")} ${index + 1}` : t("queued")} />
+          <Text numberOfLines={1} style={[type.note, { color: c.ink, flex: 1, marginLeft: 2 }]}>
             {item.text}
           </Text>
           {canReorder && onMove && items.length > 1 ? (
@@ -70,7 +68,7 @@ export function QueueBar({
                 name="up"
                 label={t("moveQueuedUp")}
                 size={14}
-                box={30}
+                box={32}
                 color={c.ink2}
                 disabled={index === 0}
                 onPress={() => { feel.select(); onMove(item.id, "up"); }}
@@ -79,7 +77,7 @@ export function QueueBar({
                 name="down"
                 label={t("moveQueuedDown")}
                 size={14}
-                box={30}
+                box={32}
                 color={c.ink2}
                 disabled={index === items.length - 1}
                 onPress={() => { feel.select(); onMove(item.id, "down"); }}
@@ -91,7 +89,7 @@ export function QueueBar({
               name="zap"
               label={t("sendNow")}
               size={14}
-              box={30}
+              box={32}
               color={c.ink}
               onPress={() => { feel.tap(); onPrioritize(item.id); }}
             />
@@ -101,7 +99,7 @@ export function QueueBar({
               name="rename"
               label={t("editQueued")}
               size={14}
-              box={30}
+              box={32}
               color={c.ink2}
               onPress={() => { feel.select(); onEdit(item.id); }}
             />
@@ -110,7 +108,7 @@ export function QueueBar({
             name="close"
             label={t("cancelQueued")}
             size={15}
-            box={30}
+            box={32}
             color={c.ink2}
             onPress={() => { feel.tap(); onCancel(item.id); }}
           />

@@ -64,7 +64,7 @@ export function ProjectPickerSheet({
   const selectedKey = currentProjectId ?? LAN_TEMPORARY_PROJECT;
 
   return (
-    <Sheet open={open} title={title} onClose={onClose} tall={(projects?.length ?? 0) > 6}>
+    <Sheet open={open} docked centered title={title} onClose={onClose} tall={(projects?.length ?? 0) > 6}>
       {(projects?.length ?? 0) >= 8 ? (
         <View style={{ flexDirection: "row", paddingHorizontal: space.xl, paddingBottom: space.s }}>
           <Search value={query} onChange={setQuery} placeholder={t("searchProjects")} />

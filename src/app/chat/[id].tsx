@@ -2,7 +2,7 @@ import * as Clipboard from "expo-clipboard";
 import { feel } from "@/ui/feel";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Share, StyleSheet, Text, View } from "react-native";
+import { ScrollView, Share, StyleSheet, Text, View } from "react-native";
 
 import { errorText, t } from "@/i18n";
 import { newId } from "@/lib/id";
@@ -34,9 +34,9 @@ import {
   workspaceFiles,
 } from "@/models/registry";
 import type { ApprovalPolicy, ChatAttachment, ChatMessage } from "@/models/types";
-import { radius, space, type, useTheme } from "@/theme";
+import { space, type, useTheme } from "@/theme";
 import { Choice, Composer, Dock, LINE, type ComposerHandle, type ComposerSuggestion } from "@/ui/Composer";
-import { Empty, GlassGroup, OlderSkeleton, Row, Segmented } from "@/ui/controls";
+import { Empty, GlassGroup, HAIR, InsetGroup, OlderSkeleton, Row, Segmented } from "@/ui/controls";
 import { MediaProvider } from "@/ui/ImageViewer";
 import { LocalDecision } from "@/ui/LocalDecision";
 import { ModelSheet } from "@/ui/ModelSheet";
@@ -425,38 +425,51 @@ function Talk({ talk }: { talk: LocalConversation }) {
         />
       ) : null}
       <ModelSheet open={sheet === "model"} onClose={close} options={phoneModels(services)} selected={chat.model} empty={t("noModels")} onChoose={({ providerId, modelId }) => { close(); talk.choose({ providerId, modelId }); rememberModel({ providerId, modelId }); }} />
-      <Sheet open={sheet === "more"} title={chat.title || t("untitled")} note={chat.model.modelId} onClose={close}>
-        <View style={{ marginHorizontal: space.xl, marginBottom: space.s, padding: space.m, borderRadius: radius.m, backgroundColor: c.fill, gap: space.xs }}>
-          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-            <Text style={[type.label, { color: c.ink }]}>{t("contextUsageTitle")}</Text>
-            <Text style={[type.note, { color: ctxUsage.tokens >= ctxUsage.autoThreshold ? c.signal : c.ink2 }]}>
-              {`${formatTokenCount(ctxUsage.tokens)} / ${formatTokenCount(ctxUsage.contextWindow)} (${pct}%)`}
-            </Text>
-          </View>
-          <View style={{ height: 5, borderRadius: 3, backgroundColor: c.pressed, overflow: "hidden" }}>
-            <View style={{ width: `${Math.max(pct, ctxUsage.tokens > 0 ? 2 : 0)}%`, height: "100%", borderRadius: 3, backgroundColor: ctxUsage.tokens >= ctxUsage.autoThreshold ? c.signal : c.ink }} />
-          </View>
-          <Text style={[type.note, { color: c.ink2 }]}>{specLine}</Text>
-        </View>
-        <View style={{ paddingHorizontal: space.xl, paddingVertical: space.m, gap: space.s }}>
-          <Text style={[type.label, { color: c.ink2 }]}>{t("localApproval")}</Text>
-          <Segmented
-            label={t("localApproval")}
-            value={policy}
-            onChange={(next) => { talk.setApprovalPolicy(next); toast(t("permissionUpdatedToast")); }}
-            options={POLICIES.map((value) => ({ value, label: t(`approval_${value}`) }))}
-          />
-        </View>
-        <Row icon="folder" more title={t("localWorkspace")} onPress={() => { close(); router.push("/workspace"); }} />
-        <Row icon="copy" title={t("copyConversation")} onPress={() => void copyWholeConversation()} />
-        <Row icon="compact" title={t("compactContext")} onPress={doCompact} />
-        <Row icon="branch" title={t("forkSession")} onPress={() => doFork()} />
-        <Row icon="download" title={t("exportMarkdown")} onPress={() => void doExport("md")} />
-        <Row icon="code" title={t("exportJson")} onPress={() => void doExport("json")} />
-        <Row icon={chat.pinned ? "unpin" : "pin"} title={t(chat.pinned ? "unpin" : "pin")} onPress={() => { close(); const next = !chat.pinned; pinChat(chat.id, next); toast(t(next ? "pinnedToast" : "unpinnedToast")); }} />
-        <Row icon="rename" title={t("rename")} onPress={() => setSheet("rename")} />
-        <Row icon={archived ? "restore" : "archive"} title={t(archived ? "restore" : "archive")} onPress={toggleArchive} />
-        <Row last danger icon="remove" title={t("deleteChat")} onPress={() => setSheet("remove")} />
+      <Sheet open={sheet === "more"} docked centered title={chat.title || t("untitled")} note={chat.model.modelId} onClose={close}>
+        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingTop: space.xs, paddingBottom: space.s, gap: space.m }}>
+          <InsetGroup>
+            <View style={{ padding: space.l, gap: space.s, borderBottomWidth: HAIR, borderBottomColor: c.line }}>
+              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: space.s }}>
+                <Text style={[type.label, { color: c.ink }]}>{t("contextUsageTitle")}</Text>
+                <Text style={[type.note, { color: ctxUsage.tokens >= ctxUsage.autoThreshold ? c.signal : c.ink2, fontVariant: ["tabular-nums"] }]}>
+                  {`${formatTokenCount(ctxUsage.tokens)} / ${formatTokenCount(ctxUsage.contextWindow)} (${pct}%)`}
+                </Text>
+              </View>
+              <View style={{ height: 6, borderRadius: 3, backgroundColor: c.pressed, overflow: "hidden" }}>
+                <View style={{ width: `${Math.max(pct, ctxUsage.tokens > 0 ? 2 : 0)}%`, height: "100%", borderRadius: 3, backgroundColor: ctxUsage.tokens >= ctxUsage.autoThreshold ? c.signal : c.ink }} />
+              </View>
+              <Text style={[type.caption, { color: c.ink3, fontWeight: "400" }]}>{specLine}</Text>
+            </View>
+            <View style={{ padding: space.l, gap: space.s }}>
+              <Text style={[type.caption, { fontSize: 12.5, fontWeight: "600", color: c.ink3 }]}>{t("localApproval")}</Text>
+              <Segmented
+                label={t("localApproval")}
+                value={policy}
+                onChange={(next) => { talk.setApprovalPolicy(next); toast(t("permissionUpdatedToast")); }}
+                options={POLICIES.map((value) => ({ value, label: t(`approval_${value}`) }))}
+              />
+            </View>
+          </InsetGroup>
+
+          <InsetGroup>
+            <Row icon="folder" more title={t("localWorkspace")} onPress={() => { close(); router.push("/workspace"); }} />
+            <Row icon="copy" title={t("copyConversation")} onPress={() => void copyWholeConversation()} />
+            <Row icon="compact" title={t("compactContext")} onPress={doCompact} />
+            <Row icon="branch" title={t("forkSession")} onPress={() => doFork()} />
+            <Row icon="download" title={t("exportMarkdown")} onPress={() => void doExport("md")} />
+            <Row last icon="code" title={t("exportJson")} onPress={() => void doExport("json")} />
+          </InsetGroup>
+
+          <InsetGroup>
+            <Row icon={chat.pinned ? "unpin" : "pin"} title={t(chat.pinned ? "unpin" : "pin")} onPress={() => { close(); const next = !chat.pinned; pinChat(chat.id, next); toast(t(next ? "pinnedToast" : "unpinnedToast")); }} />
+            <Row icon="rename" title={t("rename")} onPress={() => setSheet("rename")} />
+            <Row last icon={archived ? "restore" : "archive"} title={t(archived ? "restore" : "archive")} onPress={toggleArchive} />
+          </InsetGroup>
+
+          <InsetGroup>
+            <Row last danger icon="remove" title={t("deleteChat")} onPress={() => setSheet("remove")} />
+          </InsetGroup>
+        </ScrollView>
       </Sheet>
       <Confirm open={sheet === "remove"} title={t("deleteChat")} text={t("deleteChatConfirm")} action={t("deleteIt")} onClose={close} onConfirm={() => { if (wide) router.replace("/"); else router.dismissTo("/"); removeChat(chat.id); toast(t("deletedToast")); }} />
       <Confirm open={resendConfirmOpen} title={t("resendConfirmTitle")} text={t("resendConfirmBody")} action={t("resendConfirmAction")} onClose={closeResendConfirm} onConfirm={confirmResend} />

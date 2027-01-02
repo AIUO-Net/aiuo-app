@@ -1,6 +1,6 @@
 import { feel } from "../feel";
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, RefreshControl, ScrollView, Text, View } from "react-native";
+import { RefreshControl, ScrollView, Text, View } from "react-native";
 
 import { errorText, locale, t } from "@/i18n";
 import { when } from "@/lib/time";
@@ -9,7 +9,7 @@ import { errorCode } from "@/machines/remote-conversation";
 import { formatBytes } from "@/machines/tool-presentation";
 import { deviceAccessLevel, type RacpRole } from "@/racp";
 import { space, type, useTheme } from "@/theme";
-import { Button, Group, Row, Skeleton } from "@/ui/controls";
+import { Button, InsetGroup, Row, RowAction, Skeleton, Tag } from "@/ui/controls";
 import { column, underBars } from "@/ui/Screen";
 import { Confirm, Sheet } from "@/ui/Sheet";
 import { toast } from "@/ui/toast";
@@ -141,18 +141,17 @@ export function SystemTab({ link, top, bottom }: { link: MachineLink; top: numbe
     <View style={{ flex: 1 }}>
       <ScrollView
         {...underBars(top, bottom)}
-        refreshControl={<RefreshControl refreshing={pulling} onRefresh={() => void load()} progressViewOffset={top} tintColor={c.ink3} />}
-        contentContainerStyle={[column, { paddingTop: top + space.s, paddingBottom: bottom + space.xxl, gap: space.xxl }]}
+        refreshControl={<RefreshControl refreshing={pulling} onRefresh={() => void load()} progressViewOffset={top} tintColor={c.ink3} colors={[c.ink]} progressBackgroundColor={c.surface} />}
+        contentContainerStyle={[column, { paddingTop: top + space.m, paddingBottom: bottom + space.xxl, gap: space.xl }]}
       >
         {canDevices ? (
-          <Group title={t("pairedDevices")}>
+          <InsetGroup title={t("pairedDevices")}>
             {devices === null ? (
               <Skeleton rows={2} />
             ) : (
               devices.map((device, index) => {
                 const level = deviceAccessLevel(device.roles);
                 const note = [
-                  device.current ? t("currentDevice") : null,
                   t(`access_${level}`),
                   when(device.lastSeenAt),
                 ].filter(Boolean).join(" · ");
@@ -162,6 +161,7 @@ export function SystemTab({ link, top, bottom }: { link: MachineLink; top: numbe
                     icon={device.kind === "app" ? "phone" : device.kind === "browser" ? "globe" : "desktop"}
                     title={device.label}
                     note={note}
+                    right={device.current ? <Tag label={t("currentDevice")} /> : undefined}
                     more={!device.current && (canSetRoles || canRevoke)}
                     last={index === devices.length - 1}
                     onPress={!device.current && (canSetRoles || canRevoke) ? () => {
@@ -172,54 +172,78 @@ export function SystemTab({ link, top, bottom }: { link: MachineLink; top: numbe
                 );
               })
             )}
-          </Group>
+          </InsetGroup>
         ) : null}
 
         {canUpdate && update ? (
-          <Group title={t("desktopUpdate")}>
-            <View style={{ paddingHorizontal: space.xl, gap: space.m }}>
-              <Text style={[type.callout, { color: c.ink2 }]}>{updateSummary}</Text>
+          <InsetGroup title={t("desktopUpdate")}>
+            <View style={{ padding: space.l, gap: space.m }}>
+              <View style={{ gap: 6 }}>
+                <Text style={[type.callout, { color: c.ink, fontWeight: "500" }]}>{updateSummary}</Text>
+                {update.status === "downloading" ? (
+                  <View style={{ height: 5, borderRadius: 3, backgroundColor: c.pressed, overflow: "hidden" }}>
+                    <View style={{ width: `${Math.max(4, Math.min(100, Math.round(update.progressPercent ?? 0)))}%`, height: "100%", borderRadius: 3, backgroundColor: c.ink }} />
+                  </View>
+                ) : null}
+              </View>
               <View style={{ flexDirection: "row", gap: space.s }}>
                 {update.status === "downloaded" && link.supports("update/install") ? (
-                  <Button kind="primary" icon="download" label={t("installUpdate")} busy={busyUpdate} onPress={() => void runUpdate("update/install")} style={{ flex: 1 }} />
+                  <Button compact kind="primary" icon="download" label={t("installUpdate")} busy={busyUpdate} onPress={() => void runUpdate("update/install")} style={{ flex: 1 }} />
                 ) : update.status === "available" && link.supports("update/download") ? (
-                  <Button kind="primary" icon="download" label={t("downloadUpdate")} busy={busyUpdate} onPress={() => void runUpdate("update/download")} style={{ flex: 1 }} />
+                  <Button compact kind="primary" icon="download" label={t("downloadUpdate")} busy={busyUpdate} onPress={() => void runUpdate("update/download")} style={{ flex: 1 }} />
                 ) : link.supports("update/check") ? (
-                  <Button icon="retry" label={t("checkUpdate")} busy={busyUpdate} onPress={() => void runUpdate("update/check")} style={{ flex: 1 }} />
+                  <Button compact icon="retry" label={t("checkUpdate")} busy={busyUpdate} onPress={() => void runUpdate("update/check")} style={{ flex: 1 }} />
                 ) : null}
               </View>
             </View>
-          </Group>
+          </InsetGroup>
         ) : null}
 
         {canStorage && storage ? (
-          <Group title={t("desktopStorage")}>
-            <Row icon="hardDrive" title={t("cacheSize")} note={storage.dataPath} right={<Text style={[type.note, { color: c.ink2, fontVariant: ["tabular-nums"] }]}>{formatBytes(storage.cacheBytes) || "0 B"}</Text>} />
+          <InsetGroup title={t("desktopStorage")}>
+            <Row
+              icon="hardDrive"
+              title={t("cacheSize")}
+              note={storage.dataPath}
+              last={!link.supports("storage/clearCache")}
+              right={<Text style={[type.note, { color: c.ink2, fontVariant: ["tabular-nums"] }]}>{formatBytes(storage.cacheBytes) || "0 B"}</Text>}
+            />
             {link.supports("storage/clearCache") ? (
-              <View style={{ paddingHorizontal: space.xl, paddingTop: space.m }}>
-                <Button label={t("clearCache")} busy={busyCache} onPress={() => void clearCache()} />
-              </View>
+              <Row
+                last
+                icon="remove"
+                title={t("clearCache")}
+                right={<RowAction busy={busyCache} label={busyCache ? t("testing") : t("clear")} />}
+                onPress={busyCache ? undefined : () => void clearCache()}
+              />
             ) : null}
-          </Group>
+          </InsetGroup>
         ) : null}
       </ScrollView>
 
-      <Sheet open={deviceSheet === "edit" && selectedDevice !== null} title={selectedDevice?.label ?? ""} note={t("changeAccess")} onClose={() => setDeviceSheet(null)}>
+      <Sheet open={deviceSheet === "edit" && selectedDevice !== null} docked centered title={selectedDevice?.label ?? ""} note={t("changeAccess")} onClose={() => setDeviceSheet(null)}>
         {selectedDevice ? (
-          <>
-            {canSetRoles ? ROLE_PRESETS.map(({ key, roles }) => (
-              <Row
-                key={key}
-                role="radio"
-                title={t(`access_${key}`)}
-                selected={deviceAccessLevel(selectedDevice.roles) === key}
-                onPress={() => void setRoles(selectedDevice, roles)}
-              />
-            )) : null}
-            {canRevoke ? (
-              <Row last danger icon="remove" title={t("revokeDevice")} onPress={() => setDeviceSheet("revoke")} />
+          <View style={{ paddingTop: space.xs, gap: space.m }}>
+            {canSetRoles ? (
+              <InsetGroup>
+                {ROLE_PRESETS.map(({ key, roles }, index) => (
+                  <Row
+                    key={key}
+                    role="radio"
+                    title={t(`access_${key}`)}
+                    selected={deviceAccessLevel(selectedDevice.roles) === key}
+                    last={index === ROLE_PRESETS.length - 1}
+                    onPress={() => void setRoles(selectedDevice, roles)}
+                  />
+                ))}
+              </InsetGroup>
             ) : null}
-          </>
+            {canRevoke ? (
+              <InsetGroup>
+                <Row last danger icon="remove" title={t("revokeDevice")} onPress={() => setDeviceSheet("revoke")} />
+              </InsetGroup>
+            ) : null}
+          </View>
         ) : null}
       </Sheet>
 

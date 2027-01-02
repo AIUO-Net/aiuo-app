@@ -721,7 +721,7 @@ export function Composer({
           textAlignVertical={twoRows ? "top" : "center"}
           style={twoRows
             ? { width: "100%", minWidth: 0, minHeight: 44, maxHeight: low ? 84 : 172, paddingLeft: 18, paddingRight: 16, paddingTop: 14, paddingBottom: 8, color: c.ink, fontSize: 16, lineHeight: 22 }
-            : { flex: 1, minWidth: 0, minHeight: LINE, maxHeight: LINE, paddingLeft: 18, paddingRight: space.s, paddingTop: 15, paddingBottom: 15, color: c.ink, fontSize: 16, lineHeight: 22 }}
+            : { flex: 1, minWidth: 0, minHeight: LINE, maxHeight: LINE, paddingLeft: 18, paddingRight: space.s, paddingTop: Platform.OS === "android" ? 11 : 15, paddingBottom: Platform.OS === "android" ? 11 : 15, color: c.ink, fontSize: 16, lineHeight: 22, includeFontPadding: false }}
         />
         <View
           style={twoRows

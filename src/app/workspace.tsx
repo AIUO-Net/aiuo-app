@@ -22,7 +22,7 @@ import { normalizeWorkspacePath } from "@/models/tools";
 import type { WorkspaceFile } from "@/models/types";
 import { space, type, useTheme } from "@/theme";
 import { Foot, LINE } from "@/ui/Composer";
-import { Button, Empty, Field, GlassButton, Row, Search, Segmented, Skeleton } from "@/ui/controls";
+import { Button, Empty, Field, GlassButton, HAIR, InsetGroup, Row, Search, Segmented, Skeleton, Tag } from "@/ui/controls";
 import { Bar, OverForm, Screen, column, underBars, useBarInset, useLow } from "@/ui/Screen";
 import { Confirm } from "@/ui/Sheet";
 import { toast } from "@/ui/toast";
@@ -98,31 +98,37 @@ function FileEditor({
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         style={{ flex: 1 }}
-        contentContainerStyle={[column, { paddingTop: top + space.s, paddingBottom: foot + space.xl, gap: space.xl }]}
+        contentContainerStyle={[column, { paddingTop: top + space.m, paddingBottom: foot + space.xxl, gap: space.xl }]}
       >
-        <View style={{ paddingHorizontal: space.xl, gap: space.xl }}>
-          <Field
-            label={t("workspaceFilePath")}
-            value={pathInput}
-            onChangeText={setPathInput}
-            monospaced
-            autoCapitalize="none"
-            autoCorrect={false}
-            editable={mode === "sandbox" || isNew}
-            placeholder={mode === "sandbox" ? "notes/todo.md" : "device://Documents/note.md"}
-            error={pathError}
-          />
-          <Field
-            label={t("workspaceFileContent")}
-            value={content}
-            onChangeText={setContent}
-            monospaced
-            multiline
-            placeholder={t("workspaceContentHint")}
-            style={{ minHeight: 280, textAlignVertical: "top" }}
-          />
-        </View>
-        {!isNew && onDelete ? <Row danger last title={t("workspaceDeleteFile")} onPress={() => setRemoving(true)} /> : null}
+        <InsetGroup>
+          <View style={{ padding: space.l, gap: space.l }}>
+            <Field
+              label={t("workspaceFilePath")}
+              value={pathInput}
+              onChangeText={setPathInput}
+              monospaced
+              autoCapitalize="none"
+              autoCorrect={false}
+              editable={mode === "sandbox" || isNew}
+              placeholder={mode === "sandbox" ? "notes/todo.md" : "device://Documents/note.md"}
+              error={pathError}
+            />
+            <Field
+              label={t("workspaceFileContent")}
+              value={content}
+              onChangeText={setContent}
+              monospaced
+              multiline
+              placeholder={t("workspaceContentHint")}
+              style={{ minHeight: 280, textAlignVertical: "top" }}
+            />
+          </View>
+        </InsetGroup>
+        {!isNew && onDelete ? (
+          <InsetGroup>
+            <Row icon="remove" danger last title={t("workspaceDeleteFile")} onPress={() => setRemoving(true)} />
+          </InsetGroup>
+        ) : null}
       </KeyboardAwareScrollView>
       <OverForm>
         <Foot onSize={setFoot}>
@@ -149,7 +155,8 @@ function FileEditor({
 }
 
 export default function WorkspaceScreen() {
-  const { c } = useTheme();
+  const { c, dark } = useTheme();
+  const cardBorder = dark ? "rgba(255,255,255,0.07)" : "rgba(0,0,0,0.055)";
   const top = useBarInset();
   const insets = useSafeAreaInsets();
   const files = useStore(workspaceFiles);
@@ -257,7 +264,7 @@ export default function WorkspaceScreen() {
   };
 
   const tabSwitcher = showTabs ? (
-    <View style={{ paddingHorizontal: space.xl, paddingBottom: space.m }}>
+    <View style={{ paddingHorizontal: space.l, paddingBottom: space.m }}>
       <Segmented<Tab>
         label={t("localWorkspace")}
         value={tab}
@@ -266,6 +273,22 @@ export default function WorkspaceScreen() {
       />
     </View>
   ) : undefined;
+
+  const cardShell = (first: boolean, last: boolean) => ({
+    marginHorizontal: space.l,
+    backgroundColor: dark ? c.fill : c.rail,
+    borderLeftWidth: HAIR,
+    borderRightWidth: HAIR,
+    borderTopWidth: first ? HAIR : 0,
+    borderBottomWidth: last ? HAIR : 0,
+    borderColor: cardBorder,
+    borderTopLeftRadius: first ? 18 : 0,
+    borderTopRightRadius: first ? 18 : 0,
+    borderBottomLeftRadius: last ? 18 : 0,
+    borderBottomRightRadius: last ? 18 : 0,
+    borderCurve: "continuous" as const,
+    overflow: "hidden" as const,
+  });
 
   return (
     <Screen
@@ -285,35 +308,39 @@ export default function WorkspaceScreen() {
           keyExtractor={(item) => item.path}
           {...underBars(top, insets.bottom)}
           keyboardShouldPersistTaps="handled"
-          contentContainerStyle={[column, { paddingTop: top + space.s, paddingBottom: insets.bottom + space.xxl }]}
+          contentContainerStyle={[column, { paddingTop: top + space.m, paddingBottom: insets.bottom + space.xxl, flexGrow: filteredSandbox.length ? 0 : 1 }]}
           ListHeaderComponent={(
             <View>
               {tabSwitcher}
               {files.length > 4 || query.trim() ? (
-                <View style={{ flexDirection: "row", paddingHorizontal: space.xl, paddingBottom: space.m }}>
+                <View style={{ flexDirection: "row", paddingHorizontal: space.l, paddingBottom: space.m }}>
                   <Search value={query} onChange={setQuery} placeholder={t("workspaceSearch")} />
                 </View>
               ) : null}
             </View>
           )}
           ListEmptyComponent={(
-            <Empty
-              icon="folder"
-              text={query.trim() ? t("noMatches") : t("workspaceEmpty")}
-              note={query.trim() ? undefined : t("workspaceEmptyNote")}
-              action={!query.trim() ? <Button kind="primary" icon="plus" label={t("workspaceNewFile")} onPress={createFile} /> : undefined}
-            />
+            <View style={{ flex: 1, justifyContent: "center" }}>
+              <Empty
+                icon="folder"
+                text={query.trim() ? t("noMatches") : t("workspaceEmpty")}
+                note={query.trim() ? undefined : t("workspaceEmptyNote")}
+                action={!query.trim() ? <Button compact kind="primary" icon="plus" label={t("workspaceNewFile")} onPress={createFile} style={{ width: "100%" }} /> : undefined}
+              />
+            </View>
           )}
           renderItem={({ item, index }) => (
-            <Row
-              icon="file"
-              more
-              title={item.path}
-              note={`${formatBytes(byteLength(item.content)) || "0 B"} · ${when(new Date(item.updatedAt).toISOString())}`}
-              right={<Text style={[type.note, { color: c.ink3 }]}>{`${item.content.split("\n").length}L`}</Text>}
-              last={index === filteredSandbox.length - 1}
-              onPress={() => setEditing({ mode: "sandbox", path: item.path, content: item.content, isNew: false })}
-            />
+            <View style={cardShell(index === 0, index === filteredSandbox.length - 1)}>
+              <Row
+                icon="file"
+                more
+                title={item.path}
+                note={`${formatBytes(byteLength(item.content)) || "0 B"} · ${when(new Date(item.updatedAt).toISOString())}`}
+                right={<Tag label={`${item.content.split("\n").length}L`} />}
+                last={index === filteredSandbox.length - 1}
+                onPress={() => setEditing({ mode: "sandbox", path: item.path, content: item.content, isNew: false })}
+              />
+            </View>
           )}
         />
       ) : dirPath === null ? (
@@ -321,21 +348,23 @@ export default function WorkspaceScreen() {
           data={realStatus?.authorizedFolders ?? []}
           keyExtractor={(item) => item.id}
           {...underBars(top, insets.bottom)}
-          contentContainerStyle={[column, { paddingTop: top + space.s, paddingBottom: insets.bottom + space.xxl }]}
+          contentContainerStyle={[column, { paddingTop: top + space.m, paddingBottom: insets.bottom + space.xxl, flexGrow: (realStatus?.authorizedFolders.length ?? 0) ? 0 : 1 }]}
           ListHeaderComponent={tabSwitcher}
-          ListEmptyComponent={<Empty icon="folder" text={t("noItems")} />}
+          ListEmptyComponent={<View style={{ flex: 1, justifyContent: "center" }}><Empty icon="folder" text={t("noItems")} /></View>}
           renderItem={({ item, index }) => (
-            <Row
-              icon="folder"
-              more
-              title={item.name}
-              note={item.path}
-              last={index === (realStatus?.authorizedFolders.length ?? 0) - 1}
-              onPress={() => {
-                setDirStack([]);
-                void loadDir(item.path);
-              }}
-            />
+            <View style={cardShell(index === 0, index === (realStatus?.authorizedFolders.length ?? 0) - 1)}>
+              <Row
+                icon="folder"
+                more
+                title={item.name}
+                note={item.path}
+                last={index === (realStatus?.authorizedFolders.length ?? 0) - 1}
+                onPress={() => {
+                  setDirStack([]);
+                  void loadDir(item.path);
+                }}
+              />
+            </View>
           )}
         />
       ) : (
@@ -343,39 +372,44 @@ export default function WorkspaceScreen() {
           data={entries}
           keyExtractor={(item) => item.path}
           {...underBars(top, insets.bottom)}
-          contentContainerStyle={[column, { paddingTop: top + space.s, paddingBottom: insets.bottom + space.xxl }]}
+          contentContainerStyle={[column, { paddingTop: top + space.m, paddingBottom: insets.bottom + space.xxl, flexGrow: entries.length ? 0 : 1 }]}
           ListHeaderComponent={(
-            <View>
+            <View style={{ paddingBottom: space.m }}>
               {tabSwitcher}
-              <Row
-                icon="back"
-                title={t("workspaceParentDir")}
-                note={dirPath}
-                onPress={() => {
-                  const prev = dirStack.at(-1);
-                  if (prev) {
-                    setDirStack((stack) => stack.slice(0, -1));
-                    void loadDir(prev);
-                  } else {
-                    setDirPath(null);
-                    setEntries([]);
-                  }
-                }}
-              />
+              <InsetGroup>
+                <Row
+                  last
+                  icon="back"
+                  title={t("workspaceParentDir")}
+                  note={dirPath}
+                  onPress={() => {
+                    const prev = dirStack.at(-1);
+                    if (prev) {
+                      setDirStack((stack) => stack.slice(0, -1));
+                      void loadDir(prev);
+                    } else {
+                      setDirPath(null);
+                      setEntries([]);
+                    }
+                  }}
+                />
+              </InsetGroup>
             </View>
           )}
           ListEmptyComponent={loadingDir
             ? <Skeleton />
-            : <Empty icon="folder" text={dirError ?? t("emptyFolder")} />}
+            : <View style={{ flex: 1, justifyContent: "center" }}><Empty icon="folder" text={dirError ?? t("emptyFolder")} /></View>}
           renderItem={({ item, index }) => (
-            <Row
-              icon={item.isDirectory ? "folder" : "file"}
-              more={item.isDirectory}
-              title={item.name}
-              note={item.isDirectory ? undefined : `${formatBytes(item.size) || "0 B"}`}
-              last={index === entries.length - 1}
-              onPress={() => void openDeviceFile(item)}
-            />
+            <View style={cardShell(index === 0, index === entries.length - 1)}>
+              <Row
+                icon={item.isDirectory ? "folder" : "file"}
+                more={item.isDirectory}
+                title={item.name}
+                note={item.isDirectory ? undefined : `${formatBytes(item.size) || "0 B"}`}
+                last={index === entries.length - 1}
+                onPress={() => void openDeviceFile(item)}
+              />
+            </View>
           )}
         />
       )}

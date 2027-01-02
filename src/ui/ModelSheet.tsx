@@ -153,8 +153,8 @@ export function Levels({ levels, value, onChange }: { levels: readonly string[];
         {...pan.panHandlers}
         style={{
           flex: 1,
-          height: 32,
-          borderRadius: radius.s + 2,
+          height: 36,
+          borderRadius: radius.s + 4,
           borderCurve: "continuous",
           backgroundColor: c.fill,
           padding: gutter,
@@ -171,7 +171,7 @@ export function Levels({ levels, value, onChange }: { levels: readonly string[];
                 top: gutter,
                 bottom: gutter,
                 width: stepWidth,
-                borderRadius: radius.s,
+                borderRadius: radius.s + 1,
                 borderCurve: "continuous",
                 backgroundColor: dark ? c.pressed : c.surface,
                 boxShadow: "0 1px 3px rgba(0,0,0,0.12)",
@@ -195,6 +195,7 @@ export function Levels({ levels, value, onChange }: { levels: readonly string[];
                     color: active ? c.ink : c.ink2,
                     fontWeight: active ? "600" : "400",
                     textAlign: "center",
+                    includeFontPadding: false,
                   }}
                 >
                   {levelName(level)}
@@ -223,7 +224,7 @@ export function ModelSheet({ open, onClose, options, selected, problem, onRetry,
   // Marks tell makers apart; one repeated on every line says nothing.
   const makers = new Set(options?.map(({ modelId }) => makerOf(modelId))).size;
   return (
-    <Sheet open={open} title={t("model")} onClose={onClose} tall={(options?.length ?? 0) > 6}>
+    <Sheet open={open} docked centered title={t("model")} onClose={onClose} tall={(options?.length ?? 0) > 6}>
       {(options?.length ?? 0) > 8 ? <View style={{ flexDirection: "row", paddingHorizontal: space.xl, paddingBottom: space.s }}><Search value={query} onChange={setQuery} placeholder={t("searchModels")} /></View> : null}
       {problem ? <Empty text={problem} action={onRetry ? <Button label={t("retry")} onPress={onRetry} /> : null} />
         : !options ? <Skeleton />

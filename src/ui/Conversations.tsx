@@ -21,7 +21,7 @@ import { TAP, mono, radius, space, type, useTheme } from "@/theme";
 
 import { ArchivedSheet } from "./ArchivedSheet";
 import { Foot, LINE } from "./Composer";
-import { Button, Empty, GlassButton, GlassGroup, HAIR, Row, Search, Tag } from "./controls";
+import { Button, Empty, GlassButton, GlassGroup, HAIR, InsetGroup, Row, Search, Tag } from "./controls";
 import { Fade, GLASS, Glass, Ground } from "./Glass";
 import { Icon, type IconName } from "./Icon";
 import { Breathe, CRISP_EASE, DURATION, PRESS_SPRING, SLIDE_SPRING, ScalePressable, SoftEnter } from "./motion";
@@ -247,18 +247,21 @@ function WaitingItem({ title, where, waiting, first, onPress }: { title: string;
         paddingHorizontal: space.l,
       })}
     >
-      <View style={{ gap: space.xs + 1, paddingVertical: space.m, borderTopWidth: first ? 0 : HAIR, borderTopColor: `${c.signal}35` }}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space.s }}>
-          <Text numberOfLines={1} style={[type.row, { color: c.ink, fontWeight: "600", flex: 1 }]}>{title || label}</Text>
-          <Tag label={label} tone="signal" />
-        </View>
-        {body ? (
-          <View style={{ flexDirection: "row", gap: 6 }}>
-            {kind === "tool" ? <View style={{ paddingTop: 3 }}><Icon name={toolIcon(subject)} size={14} color={c.ink} /></View> : null}
-            <Text numberOfLines={2} style={[kind === "tool" ? type.code : type.callout, { color: c.ink, flex: 1 }]}>{body}</Text>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space.s, paddingVertical: space.m, borderTopWidth: first ? 0 : HAIR, borderTopColor: `${c.signal}30` }}>
+        <View style={{ flex: 1, gap: space.xs + 1 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space.s }}>
+            <Text numberOfLines={1} style={[type.row, { color: c.ink, fontWeight: "600", flex: 1 }]}>{title || label}</Text>
+            <Tag label={label} tone="signal" />
           </View>
-        ) : null}
-        {where ? <Text numberOfLines={1} style={[type.caption, { color: c.ink2, fontWeight: "400" }]}>{where}</Text> : null}
+          {body ? (
+            <View style={{ flexDirection: "row", gap: 6 }}>
+              {kind === "tool" ? <View style={{ paddingTop: 3 }}><Icon name={toolIcon(subject)} size={14} color={c.ink} /></View> : null}
+              <Text numberOfLines={2} style={[kind === "tool" ? type.code : type.callout, { color: c.ink, flex: 1 }]}>{body}</Text>
+            </View>
+          ) : null}
+          {where ? <Text numberOfLines={1} style={[type.caption, { color: c.ink2, fontWeight: "400" }]}>{where}</Text> : null}
+        </View>
+        <Icon name="next" size={14} color={c.signal} weight={1.8} />
       </View>
     </Pressable>
   );
@@ -1310,7 +1313,7 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
                 ) : null}
                 {waiting.length && !selecting ? (
                   <SoftEnter duration={180}>
-                    <View style={{ marginHorizontal: aside ? space.s : GUTTER, marginTop: space.xs, marginBottom: space.m, borderRadius: radius.l, borderCurve: "continuous", overflow: "hidden", backgroundColor: c.signalWash }}>
+                    <View style={{ marginHorizontal: aside ? space.s : GUTTER, marginTop: space.xs, marginBottom: space.m, borderRadius: 18, borderCurve: "continuous", overflow: "hidden", backgroundColor: c.signalWash, borderWidth: HAIR, borderColor: `${c.signal}28` }}>
                       <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: space.l, paddingVertical: space.s + 1, borderBottomWidth: HAIR, borderBottomColor: `${c.signal}30` }}>
                         <Needed size={13} />
                   <Text accessibilityRole="header" style={[type.caption, { fontWeight: "600", color: c.signal, flex: 1 }]}>{t("waiting")}</Text>
@@ -1450,44 +1453,52 @@ export function Conversations({ aside = false }: { aside?: boolean }) {
       </View>
 
       {/* Top-right session management sheet */}
-      <Sheet open={sheet === "manage"} title={t("manageSessions")} onClose={() => setSheet(null)}>
-        {consoleTarget ? (
-          <Row
-            icon="sliders"
-            more
-            title={t("manageComputer", { name: consoleTarget.name })}
-            last={list.length === 0 && !computers.length}
-            onPress={() => { setSheet(null); router.push(`/machine/${encodeURIComponent(consoleTarget.id)}`); }}
-          />
-        ) : null}
-        {list.length > 0 ? <Row icon="list" title={t("batchManage")} last={!computers.length} onPress={() => enterSelect()} /> : null}
-        {computers.length > 0 ? <Row icon="archive" title={t("archivedSessions")} last onPress={() => setSheet("archived")} /> : null}
+      <Sheet open={sheet === "manage"} docked centered title={t("manageSessions")} onClose={() => setSheet(null)}>
+        <View style={{ paddingTop: space.xs }}>
+          <InsetGroup>
+            {consoleTarget ? (
+              <Row
+                icon="sliders"
+                more
+                title={t("manageComputer", { name: consoleTarget.name })}
+                last={list.length === 0 && !computers.length}
+                onPress={() => { setSheet(null); router.push(`/machine/${encodeURIComponent(consoleTarget.id)}`); }}
+              />
+            ) : null}
+            {list.length > 0 ? <Row icon="list" title={t("batchManage")} last={!computers.length} onPress={() => enterSelect()} /> : null}
+            {computers.length > 0 ? <Row icon="archive" more title={t("archivedSessions")} last onPress={() => setSheet("archived")} /> : null}
+          </InsetGroup>
+        </View>
       </Sheet>
 
       {/* Long-press session action sheet */}
-      <Sheet open={sheet === "action" && activeRow !== null} title={activeRow?.session.title || t("untitled")} note={actionNote} onClose={() => setSheet(null)}>
+      <Sheet open={sheet === "action" && activeRow !== null} docked centered title={activeRow?.session.title || t("untitled")} note={actionNote} onClose={() => setSheet(null)}>
         {activeRow ? (
-          <>
-            {actionCanOrganize ? (
-              <Row icon={activeRow.session.pinned ? "unpin" : "pin"} title={t(activeRow.session.pinned ? "unpin" : "pin")} onPress={() => { setSheet(null); void handlePin(activeRow); }} />
-            ) : null}
-            {actionCanOrganize ? (
-              <Row icon="rename" title={t("rename")} onPress={() => setSheet("rename")} />
-            ) : null}
-            {actionCanMove ? (
-              <Row icon="folderMove" title={t("moveProject")} onPress={() => setSheet("moveProject")} />
-            ) : null}
-            {actionCanFork ? (
-              <Row icon="branch" title={t("forkSession")} onPress={() => { setSheet(null); void handleFork(activeRow); }} />
-            ) : null}
-            {activeRow.machineId !== PHONE && actionCanOrganize ? (
-              <Row icon="archive" title={t("archive")} onPress={() => { setSheet(null); void handleArchive(activeRow); }} />
-            ) : null}
-            <Row icon="list" title={t("batchManage")} last={!actionCanDelete} onPress={() => enterSelect(activeRow)} />
+          <View style={{ paddingTop: space.xs, gap: space.m }}>
+            <InsetGroup>
+              {actionCanOrganize ? (
+                <Row icon={activeRow.session.pinned ? "unpin" : "pin"} title={t(activeRow.session.pinned ? "unpin" : "pin")} onPress={() => { setSheet(null); void handlePin(activeRow); }} />
+              ) : null}
+              {actionCanOrganize ? (
+                <Row icon="rename" title={t("rename")} onPress={() => setSheet("rename")} />
+              ) : null}
+              {actionCanMove ? (
+                <Row icon="folderMove" title={t("moveProject")} onPress={() => setSheet("moveProject")} />
+              ) : null}
+              {actionCanFork ? (
+                <Row icon="branch" title={t("forkSession")} onPress={() => { setSheet(null); void handleFork(activeRow); }} />
+              ) : null}
+              {activeRow.machineId !== PHONE && actionCanOrganize ? (
+                <Row icon="archive" title={t("archive")} onPress={() => { setSheet(null); void handleArchive(activeRow); }} />
+              ) : null}
+              <Row icon="list" title={t("batchManage")} last onPress={() => enterSelect(activeRow)} />
+            </InsetGroup>
             {actionCanDelete ? (
-              <Row last danger icon="remove" title={t("deleteChat")} onPress={() => setSheet("removeOne")} />
+              <InsetGroup>
+                <Row last danger icon="remove" title={t("deleteChat")} onPress={() => setSheet("removeOne")} />
+              </InsetGroup>
             ) : null}
-          </>
+          </View>
         ) : null}
       </Sheet>
 

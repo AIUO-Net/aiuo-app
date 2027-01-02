@@ -31,7 +31,7 @@ import { LAN_TEMPORARY_PROJECT, type LanModelOption, type LanProject } from "@/r
 import { radius, space, type, useTheme } from "@/theme";
 
 import { Choice, Composer, LINE } from "./Composer";
-import { Button, Empty, Row, Search, Skeleton } from "./controls";
+import { Button, Empty, HAIR, Row, Search, Skeleton } from "./controls";
 import { GlassPanel } from "./Glass";
 import { Icon } from "./Icon";
 import { ModelSheet, useNewSessionModel } from "./ModelSheet";
@@ -326,8 +326,8 @@ export function QuickComposeSheets({ state }: { state: QuickComposeState }) {
 
   return (
     <>
-      <Sheet open={sheet === "target"} title={t("chooseTarget")} onClose={() => setSheet(null)} tall={!phone && (ownProjects?.length ?? 0) > 5}>
-        <View style={{ paddingBottom: space.xs }}>
+      <Sheet open={sheet === "target"} docked centered title={t("chooseTarget")} note={place.name} onClose={() => setSheet(null)} tall={!phone && (ownProjects?.length ?? 0) > 5}>
+        <View style={{ paddingBottom: space.s, borderBottomWidth: HAIR, borderBottomColor: c.line }}>
           <Places places={places} selected={place.id} onSelect={(id) => { pickPlace(id); setQuery(""); }} />
           {!phone && (ownProjects?.length ?? 0) >= 8 ? (
             <View style={{ flexDirection: "row", paddingHorizontal: space.xl, paddingTop: space.xs }}>
@@ -335,6 +335,13 @@ export function QuickComposeSheets({ state }: { state: QuickComposeState }) {
             </View>
           ) : null}
         </View>
+        {(phone ? services.length > 0 : online && ownProjects !== null) ? (
+          <View style={{ paddingHorizontal: space.xl, paddingTop: space.m, paddingBottom: space.xs }}>
+            <Text accessibilityRole="header" style={[type.caption, { fontSize: 12.5, fontWeight: "600", color: c.ink3 }]}>
+              {phone ? t("model") : t("tabProjects")}
+            </Text>
+          </View>
+        ) : null}
         {phone ? (
           services.length ? (
             <FlatList

@@ -113,7 +113,18 @@ export function Sheet({ open, title, note, onClose, onBack, centered, docked, mi
   });
   const panel = useAnimatedStyle(() => ({ transform: [{ translateY: pulled.value + away.value * size.value }] }));
   const hang = useAnimatedStyle(() => ({ paddingBottom: docked ? interpolate(keyboard.progress.value, [0, 1], [lift, 0]) : EDGE + interpolate(keyboard.progress.value, [0, 1], [lift, 0]) }));
-  const rest = useAnimatedStyle(() => ({ height: interpolate(keyboard.progress.value, [0, 1], [docked ? Math.max(insets.bottom, space.l) : lift ? space.m : Math.max(insets.bottom - EDGE, space.m), space.s]) }));
+  const rest = useAnimatedStyle(() => ({
+    height: interpolate(
+      keyboard.progress.value,
+      [0, 1],
+      [
+        docked
+          ? (lift ? space.l : Math.max(insets.bottom, space.l))
+          : (lift ? space.m : Math.max(insets.bottom - EDGE, space.m)),
+        space.s,
+      ],
+    ),
+  }));
   const circleBorder = dark ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.08)";
   const circleSurface = dark ? c.fill : c.surface;
   const header = (
@@ -212,12 +223,12 @@ export function Sheet({ open, title, note, onClose, onBack, centered, docked, mi
 export function Confirm({ open, title, text, action, onClose, onConfirm }: { open: boolean; title: string; text: string; action: string; onClose(): void; onConfirm(): void }) {
   const { c } = useTheme();
   return (
-    <Sheet open={open} title={title} onClose={onClose}>
-      <View style={{ paddingHorizontal: space.xl, gap: space.xl }}>
-        <Text style={[type.callout, { color: c.ink2, fontSize: 15, lineHeight: 22 }]}>{text}</Text>
-        <View style={{ flexDirection: "row", gap: space.s }}>
-          <Button label={t("cancel")} onPress={onClose} style={{ flex: 1 }} />
-          <Button kind="danger" label={action} onPress={() => { feel.warn(); onClose(); onConfirm(); }} style={{ flex: 1.6 }} />
+    <Sheet open={open} docked centered title={title} onClose={onClose}>
+      <View style={{ paddingHorizontal: space.xl, paddingTop: space.xs, gap: space.xl }}>
+        <Text style={[type.callout, { color: c.ink2, fontSize: 15, lineHeight: 22, textAlign: "center" }]}>{text}</Text>
+        <View style={{ flexDirection: "row", gap: space.s + 2 }}>
+          <Button compact label={t("cancel")} onPress={onClose} style={{ flex: 1 }} />
+          <Button compact kind="danger" label={action} onPress={() => { feel.warn(); onClose(); onConfirm(); }} style={{ flex: 1.4 }} />
         </View>
       </View>
     </Sheet>
